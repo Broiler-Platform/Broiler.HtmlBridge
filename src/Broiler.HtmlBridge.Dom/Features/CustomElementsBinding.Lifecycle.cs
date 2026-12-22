@@ -23,7 +23,8 @@ internal sealed partial class CustomElementsBinding
     /// An element already being upgraded is returned as it is — that is the construction stack, and
     /// it is what lets an upgrade run the author's constructor against the node already in the tree
     /// rather than a replacement. Otherwise a fresh element is minted for the definition's
-    /// <em>local</em> name, which is the extended tag for a customized built-in.
+    /// <em>local</em> name, which is the extended tag for a customized built-in, in the document whose
+    /// script is running.
     /// </para>
     /// <para>
     /// Argument zero is the <c>new.target</c> its JavaScript caller read; see the class remarks for
@@ -73,7 +74,7 @@ internal sealed partial class CustomElementsBinding
             return _host.WrapNode(pending);
         }
 
-        var created = _host.CreateBridgeElement(definition.LocalName);
+        var created = _host.ScriptDocument.CreateElementNS(DomNamespaces.Html, definition.LocalName);
         if (definition.IsCustomizedBuiltIn)
         {
             // The is value, not an `is` attribute: a constructed customized built-in reports
@@ -85,42 +86,53 @@ internal sealed partial class CustomElementsBinding
         // it here is what makes its reactions fire: without it a `document.createElement('x-thing')`
         // instance took no attributeChangedCallback, because the reaction dispatch only knows about
         // elements that went through an upgrade.
-        _upgraded.Add(created);
+        _upgraded.Add(created, definition);
         return _host.WrapNode(created);
     }
 
     /// <summary>
-    /// Creates an element for a defined custom tag by running its constructor, which is what makes
-    /// <c>document.createElement('x-thing')</c> hand back an instance of the class rather than a
+    /// Creates an element for a tag <paramref name="document"/> has defined by running its constructor, which is
+    /// what makes <c>document.createElement('x-thing')</c> hand back an instance of the class rather than a
     /// plain element. <paramref name="isValue"/> is <c>createElement</c>'s <c>is</c> option, which
     /// selects a customized built-in. Returns <see cref="JsValue.Missing"/> when nothing matches, so
     /// the ordinary path takes over.
     /// </summary>
-    internal JsValue CreateDefinedElement(string tagName, string? isValue)
+    internal JsValue CreateDefinedElement(DomDocument document, string tagName, string? isValue)
     {
         var lookup = isValue ?? tagName;
-        if (!_byName.TryGetValue(lookup, out var definition) ||
+        if (!RegistryOf(document).ByName.TryGetValue(lookup, out var definition) ||
             !string.Equals(definition.LocalName, tagName, StringComparison.Ordinal) ||
             (isValue is null && definition.IsCustomizedBuiltIn))
             return JsValue.Missing;
 
-        var created = _host.Realm.Construct(definition.Constructor);
+        var created = Construct(definition);
         return created.IsObject ? created : JsValue.Missing;
     }
 
+    /// <summary>Runs <paramref name="definition"/>'s constructor, as the script of the document that defined it.</summary>
+    private JsValue Construct(CustomElementDefinition definition)
+    {
+        var constructed = JsValue.Missing;
+        _host.RunAsScriptOf(definition.Document, () => constructed = _host.Realm.Construct(definition.Constructor));
+        return constructed;
+    }
+
     /// <summary>Upgrades every element in the document that this definition now names, in tree
-    /// order — the elements a page parsed before the definition landed.</summary>
+    /// order — the elements it parsed before the definition landed.</summary>
     private void UpgradeDefined(CustomElementDefinition definition)
     {
-        foreach (var element in _host.Elements)
+        foreach (var element in InclusiveElements(definition.Document).ToList())
         {
             if (ReferenceEquals(DefinitionFor(element), definition))
                 TryUpgrade(element, definition);
         }
     }
 
-    /// <summary>The elements already marked as upgraded, so an element is never upgraded twice.</summary>
-    private readonly HashSet<DomElement> _upgraded = [];
+    /// <summary>
+    /// The elements already marked as upgraded, so an element is never upgraded twice, with the definition each
+    /// was upgraded with. It stays theirs in whatever document they are moved to.
+    /// </summary>
+    private readonly Dictionary<DomElement, CustomElementDefinition> _upgraded = [];
 
     /// <summary>
     /// Runs <paramref name="definition"/>'s constructor against <paramref name="element"/>, then the
@@ -135,13 +147,13 @@ internal sealed partial class CustomElementsBinding
     /// </remarks>
     private void TryUpgrade(DomElement element, CustomElementDefinition definition)
     {
-        if (!_upgraded.Add(element))
+        if (!_upgraded.TryAdd(element, definition))
             return;
 
         _constructionStack.Add(element);
         try
         {
-            _host.Realm.Construct(definition.Constructor);
+            Construct(definition);
         }
         catch (Exception)
         {
@@ -248,14 +260,20 @@ internal sealed partial class CustomElementsBinding
 
     /// <summary>Runs a reaction callback on an upgraded element, if its class declares one.</summary>
     /// <remarks>
+    /// <para>
     /// Looked up on the element itself rather than on the definition's prototype: the element's
     /// prototype <em>is</em> the class's after an upgrade, so this finds an override on the instance
     /// and an inherited callback alike, and calls it with <c>this</c> bound to the element the way
     /// the author wrote it expecting.
+    /// </para>
+    /// <para>
+    /// As the script of the document that defined the class, whatever changed the element: the Escape that
+    /// closes a frame's dialog is the host's, and the callback that heard of it ran as the page's script.
+    /// </para>
     /// </remarks>
     private void InvokeReaction(DomElement element, string callback, params JsValue[] arguments)
     {
-        if (!_upgraded.Contains(element) || !_host.TryGetWrapper(element, out var wrapper))
+        if (!_upgraded.TryGetValue(element, out var definition) || !_host.TryGetWrapper(element, out var wrapper))
             return;
 
         var realm = _host.Realm;
@@ -265,7 +283,7 @@ internal sealed partial class CustomElementsBinding
 
         try
         {
-            realm.Invoke(reaction, wrapper, arguments);
+            _host.RunAsScriptOf(definition.Document, () => realm.Invoke(reaction, wrapper, arguments));
         }
         catch (Exception)
         {
@@ -292,7 +310,7 @@ internal sealed partial class CustomElementsBinding
                 // now — the shape a page produces with `innerHTML` or by appending parsed markup
                 // after its component script ran. Upgrading dispatches the connected reaction itself,
                 // so it must not be dispatched twice.
-                if (!_upgraded.Contains(element) && DefinitionFor(element) is { } definition)
+                if (!_upgraded.ContainsKey(element) && DefinitionFor(element) is { } definition)
                 {
                     TryUpgrade(element, definition);
                     continue;
@@ -307,8 +325,7 @@ internal sealed partial class CustomElementsBinding
     /// <summary>Dispatches <c>attributeChangedCallback</c> for an observed attribute.</summary>
     internal void OnAttributeMutation(DomElement element, string attributeName, string? oldValue)
     {
-        if (!_upgraded.Contains(element) ||
-            DefinitionFor(element) is not { } definition ||
+        if (!_upgraded.TryGetValue(element, out var definition) ||
             !definition.ObservedAttributes.Contains(attributeName))
             return;
 

@@ -6,7 +6,7 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// <summary>
 /// The host surface <see cref="DocumentLevelFactoryBinding"/> needs from the bridge: the JS-wrapper
 /// factory and reverse lookup, the node-construction funnels (doctype / element / namespaced element /
-/// text), the browsing-context document-root factory, the sub-document builder that wraps a document
+/// text), the factory for a document a script makes, the sub-document builder that wraps a document
 /// root into its JS object, and the two name validations. The neutral tree helpers are the bridge's
 /// <c>internal static</c> helpers, called directly.
 /// </summary>
@@ -24,6 +24,7 @@ internal interface IDocumentLevelFactoryHost : IJsObjectHost, INameValidationHos
     DomElement CreateBridgeElement(string tagName);
     DomElement CreateBridgeElementNS(string? namespaceUri, string tagName);
 
-    DomDocument CreateBrowsingContextDocument();
+    /// <summary>Mints the document a script makes through the page's <c>document.implementation</c>.</summary>
+    DomDocument CreateScriptMadeDocument();
     JsValue BuildDocument(DomNode docRoot);
 }

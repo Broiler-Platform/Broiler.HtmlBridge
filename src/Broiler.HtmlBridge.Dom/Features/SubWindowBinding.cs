@@ -849,7 +849,7 @@ internal sealed class SubWindowBinding(
     /// <summary>The parent of the frame <paramref name="container"/> holds, as the running script may have it.</summary>
     private JsValue ParentAsSeen(DomElement container)
     {
-        var parentFrame = _host.GetFrameForContentDocument(DomBridgeUtils.GetOwningDocument(container));
+        var parentFrame = _host.ParentFrameOf(container);
         return parentFrame is null ? TopWindowAsSeen() : WindowAsSeen(parentFrame);
     }
 
@@ -909,7 +909,7 @@ internal sealed class SubWindowBinding(
     // frame's script answers for the frame.
     private static readonly string[] TopWindowOwnMembers =
         ["window", "self", "top", "parent", "globalThis", "location", "document", "name", "postMessage", "frameElement",
-         "isSecureContext", "localStorage", "sessionStorage", "frames"];
+         "isSecureContext", "localStorage", "sessionStorage", "frames", "getSelection"];
 
     /// <summary>The top window as a frame of its origin has it: the whole window, through a forwarding view.</summary>
     private JsValue SameOriginTopView()
@@ -930,6 +930,8 @@ internal sealed class SubWindowBinding(
             // The page's areas, which are not the frame's own when its storage is partitioned.
             "localStorage" => _host.PageStorage(session: false),
             "sessionStorage" => _host.PageStorage(session: true),
+            // The global's answers for the running script's document; the page's document has its own.
+            "getSelection" => realm.GetProperty(_host.MainDocument, "getSelection"),
             // The page's onload, onmessage, …: the global's answer for the frame's script is the frame's.
             var handler when DomBridge.IsWindowEventHandlerName(handler) => _host.PageWindowHandler(handler),
             _ => view,

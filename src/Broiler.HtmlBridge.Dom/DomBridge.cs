@@ -497,10 +497,10 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
         NodeFactoryDocument.CreateDocumentType(name.ToLowerInvariant(), publicId, systemId);
 
     /// <summary>Mints a canonical <see cref="DomDocumentFragment"/>.
-    /// The single funnel for fragment construction over
-    /// the canonical document factory (used by <c>createDocumentFragment</c>, Range clone/extract
-    /// results, and a template's contents). A parsed HTML fragment is the shared parser's own
-    /// fragment instead.</summary>
+    /// The funnel for the page's <c>createDocumentFragment</c> over the canonical document factory. The
+    /// fragment of <c>new DocumentFragment()</c> or of a range is made by the document it belongs to, which
+    /// a frame's script makes another than the page's (DomBridge/DocumentOwnership.cs), and a parsed HTML
+    /// fragment is the shared parser's own.</summary>
     private DomDocumentFragment CreateBridgeDocumentFragment() => NodeFactoryDocument.CreateDocumentFragment();
 
     /// <summary>Mints a canonical <see cref="DomDocument"/> for a detached browsing context

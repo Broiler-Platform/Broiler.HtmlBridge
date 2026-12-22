@@ -383,7 +383,11 @@ public sealed partial class DomBridge
                     break;
 
                 // An empty text is in every selector: what an @scope holds depends on the prelude, whatever it selects.
-                case CssAtRule { Rules.Count: > 0 } atRule when MovesBoxes(atRule.Rules, Mentions(atRule.Prelude) ? [""] : pseudoClasses):
+                // Another at-rule selects nothing by its own: `@media (hover:hover)` asks about the device, and
+                // `@supports selector(:focus-visible)` about the browser.
+                case CssAtRule { Rules.Count: > 0 } atRule when MovesBoxes(
+                    atRule.Rules,
+                    atRule.Name.Equals("scope", StringComparison.OrdinalIgnoreCase) && Mentions(atRule.Prelude) ? [""] : pseudoClasses):
                     return true;
             }
         }

@@ -52,8 +52,10 @@ internal sealed class EventDispatchBinding(IEventDispatchHost host)
     /// did a page that listens at the component.
     /// </para>
     /// <para>
-    /// A node in no document still gets the top document at the head of its path, as it always did, and no
-    /// window.
+    /// A node of the page's that is in no document still gets the page's document at the head of its path, as it
+    /// always did, and no window. The path of any other ends where its tree does, as every such path does in
+    /// Chromium: a frame's node in no document, or in one its script made, had the page's document on its path,
+    /// for the frame to find in <c>composedPath()</c> and for the page's listeners to hear the frame by.
     /// </para>
     /// </remarks>
     internal JsValue DispatchEventOnElement(DomNode target, JsValue evt)
@@ -88,7 +90,7 @@ internal sealed class EventDispatchBinding(IEventDispatchHost host)
                 if (!string.Equals(eventType, "load", StringComparison.Ordinal))
                     window = connectedWindow;
             }
-            else if (top is not DomShadowRoot)
+            else if (top is not DomShadowRoot && ReferenceEquals(DomBridgeUtils.GetOwningDocument(target), documentNode))
             {
                 if (!stops.Any(stop => ReferenceEquals(stop.Node, documentNode)))
                     path.Append(documentNode);

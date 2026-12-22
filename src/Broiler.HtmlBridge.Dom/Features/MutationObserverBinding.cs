@@ -1,4 +1,5 @@
-﻿using Broiler.JSeal;
+﻿using System.Runtime.CompilerServices;
+using Broiler.JSeal;
 using Broiler.HtmlBridge.Dom.Runtime;
 using Broiler.Dom;
 
@@ -37,6 +38,11 @@ internal sealed class MutationObserverBinding(IMutationObserverHost host)
     // document construction. NodeIterator and Range self-manage their own canonical Mutated
     // subscriptions; this is the MutationObserver half.
     private readonly HashSet<DomDocument> _subscribedDocuments = [];
+
+    // The document whose script each observer is, by the observer's identity. Its callback runs as that script
+    // whatever made the change: a dialog in a frame that the user's Escape closes loses its open attribute
+    // by the host, and the frame's observer of it ran as the page's script.
+    private readonly ConditionalWeakTable<object, DomDocument> _observerDocuments = new();
 
     // -------- Registration --------
 
@@ -109,6 +115,8 @@ internal sealed class MutationObserverBinding(IMutationObserverHost host)
         if (target == null)
             return JsValue.Undefined;
         EnsureSubscribed(target.OwnerDocument);
+        if (call[0].ObjectIdentity is { } identity)
+            _observerDocuments.TryAdd(identity, _host.ScriptDocument);
         // call[2] is Missing when observe() passed no options — which CreateMutationObserverOptions
         // reads as "not an object" and answers with the all-false default, exactly as the explicit
         // `a.Length > 2 ? a[2] : undefined` did.
@@ -238,7 +246,11 @@ internal sealed class MutationObserverBinding(IMutationObserverHost host)
                 continue;
 
             var record = buildRecord(realm, options);
-            realm.Invoke(notifyFunction, observer, [realm.NewArray([record])]);
+            void Notify() => realm.Invoke(notifyFunction, observer, [realm.NewArray([record])]);
+            if (observer.ObjectIdentity is { } identity && _observerDocuments.TryGetValue(identity, out var document))
+                _host.RunAsScriptOf(document, Notify);
+            else
+                Notify();
         }
     }
 

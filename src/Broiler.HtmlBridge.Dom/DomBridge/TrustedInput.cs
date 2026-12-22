@@ -826,15 +826,10 @@ public sealed partial class DomBridge
     private bool DispatchTrusted(InputHit hit, JsValue evt)
     {
         var allowed = true;
-        void Dispatch() => allowed = _eventDispatch.DispatchEventOnElement(hit.Target, evt).AsBoolean;
-
         try
         {
-            // As the target's window's script, so a frame's listeners see the frame's globals.
-            if (hit.InFrame && hit.Window.IsObject)
-                RunWithWindowContext(hit.Window, Dispatch);
-            else
-                Dispatch();
+            // As the target's document's script, so a frame's listeners see the frame's globals.
+            allowed = DispatchAsScriptOfTarget(hit.Target, evt);
         }
         catch (Exception ex)
         {
