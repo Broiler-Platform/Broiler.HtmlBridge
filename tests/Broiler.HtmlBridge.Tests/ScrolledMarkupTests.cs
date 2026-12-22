@@ -145,6 +145,20 @@ public class ScrolledMarkupTests
         Assert.Matches("top: calc\\((3em|48px) \\+ 120px\\) !important", Style(page, "m"));
     }
 
+    /// <summary>One that is scrolled itself is moved back once, for the box it is in, and marked for what is in it.</summary>
+    [Fact]
+    public void WhatIsMovedBackCanBeScrolledItself()
+    {
+        using var page = Page("<div id=\"b\" style=\"overflow: hidden; position: static\"><div id=\"m\" style=\"position: absolute; overflow-y: auto; top: 50px\"><div id=\"in\" style=\"position: static\"></div></div><div id=\"fill\" style=\"position: static\"></div></div>",
+            "b 0,0,300,200 m 0,50,100,40 in 0,50,100,900 fill 0,0,1,2000");
+
+        page.Do("$('b').scrollTop = 120; $('m').scrollTop = 30");
+
+        Assert.Equal("b: top 120, m: top 30", Marks(page));
+        Assert.Contains("top: calc(50px + 120px) !important", Style(page, "m").Split("; "));
+        Assert.Contains("overflow: hidden !important", Style(page, "m").Split("; "));
+    }
+
     /// <summary>What the box does move is left alone, and so is what the engine leaves where it is: what is fixed, but for one that a transform has the box move.</summary>
     [Theory]
     [InlineData("position: relative", "position: absolute; top: 50px", false)]

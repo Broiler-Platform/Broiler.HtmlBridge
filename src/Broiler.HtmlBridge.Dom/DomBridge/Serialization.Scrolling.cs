@@ -181,7 +181,8 @@ public sealed partial class DomBridge
         if (_drawnScrolls is not { } scrolls)
             return;
 
-        foreach (var element in scrolls.Shifts.Keys.Concat(scrolls.Moves.Keys))
+        // One that is scrolled can be moved as well, and is so once.
+        foreach (var element in new HashSet<DomElement>(scrolls.Shifts.Keys.Concat(scrolls.Moves.Keys), ReferenceEqualityComparer.Instance))
         {
             if (!projected.TryGetValue(element, out var target))
                 continue;
