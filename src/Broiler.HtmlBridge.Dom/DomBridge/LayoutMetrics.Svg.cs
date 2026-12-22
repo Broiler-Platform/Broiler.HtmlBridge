@@ -295,10 +295,15 @@ public sealed partial class DomBridge
 /// </para>
 /// <para>
 /// This resolves a shape's own geometry attributes into client space, which is the piece those two
-/// answers were missing. Three mappings compose, outermost first: the viewport's rendered origin
-/// (from the box tree), the <c>viewBox</c> transform, and the accumulated <c>translate()</c> of the
-/// ancestor <c>&lt;g&gt;</c> chain. A group's rect stays the union of its children's — it already
+/// answers were missing. The mappings compose, innermost first: the accumulated <c>translate()</c> of the
+/// ancestor <c>&lt;g&gt;</c> chain, the <c>viewBox</c> transform into the content box that the layout gave the
+/// drawing, and from there the way of any other box (<see cref="WhereDrawn"/>): the transforms, scrolled
+/// boxes and frames around it. A group's rect stays the union of its children's — it already
 /// was — which now works because the children have rects at all.
+/// </para>
+/// <para>
+/// <b>A shape was put at the corner of the rect its drawing is seen in</b>, as big as its attributes say: beside
+/// what is drawn when the drawing has a border or a padding, is transformed, or is on a page with a <c>zoom</c>.
 /// </para>
 /// <para>
 /// <b>What is modelled and what is not.</b> Shapes with explicit geometry attributes resolve
@@ -360,18 +365,18 @@ public sealed partial class DomBridge
         // viewBox scale rather than after it.
         var (offsetX, offsetY) = AccumulatedSvgTranslate(element, viewport);
         var map = GetSvgViewBoxMapping(viewport);
-        var origin = ComputeRenderedRect(viewport);
+        var drawing = GetSvgViewportBox(viewport);
 
         var width = user.Width * map.ScaleX;
         var height = user.Height * map.ScaleY;
         if (width <= 0 || height <= 0)
             return false;
 
-        rect = (
-            origin.Left + map.OffsetX + ((user.X + offsetX) * map.ScaleX),
-            origin.Top + map.OffsetY + ((user.Y + offsetY) * map.ScaleY),
+        rect = WhereDrawn(viewport, (
+            drawing.Left + map.OffsetX + ((user.X + offsetX) * map.ScaleX),
+            drawing.Top + map.OffsetY + ((user.Y + offsetY) * map.ScaleY),
             width,
-            height);
+            height));
 
         // One test on the way out, on the resolved rect rather than on any one input. Every input
         // above is finite by now, but the mapping between them is a multiplication: a viewBox
@@ -492,15 +497,22 @@ public sealed partial class DomBridge
     }
 
     /// <summary>The viewport's own extent in user units — the <c>viewBox</c> when there is one, and
-    /// the rendered size otherwise. This is what a percentage inside it resolves against.</summary>
+    /// the size it has in its own pixels otherwise. This is what a percentage inside it resolves against.</summary>
     private double GetSvgViewportUserLength(DomElement viewport, bool vertical)
     {
         if (TryGetSvgViewBox(viewport, out var box))
             return vertical ? box.Height : box.Width;
 
-        var rendered = ComputeRenderedRect(viewport);
-        return vertical ? rendered.Height : rendered.Width;
+        var drawing = GetSvgViewportBox(viewport);
+        return UnzoomSharedExtent(vertical ? drawing.Height : drawing.Width, viewport);
     }
+
+    /// <summary>
+    /// The box a drawing has its shapes in, by the coordinates of the layout: its content box; nothing, at the corner
+    /// of the page, when it has none.
+    /// </summary>
+    private RectangleF GetSvgViewportBox(DomElement viewport) =>
+        TryGetSharedLayoutGeometry(viewport, out var geometry) ? geometry.ContentBox : default;
 
     /// <summary>
     /// The user-space to viewport-space mapping a <c>viewBox</c> establishes, under this
@@ -517,21 +529,23 @@ public sealed partial class DomBridge
     /// the default, which is what this answered for every value before.
     /// <para>
     /// The viewport rectangle is passed at the origin because the caller adds the viewport's own
-    /// rendered position separately, on the outside of the <c>&lt;g&gt;</c> translate chain.
+    /// position separately, on the outside of the <c>&lt;g&gt;</c> translate chain. Without a <c>viewBox</c> a user
+    /// unit is one of the drawing's own pixels, which its <c>zoom</c> and the page's make bigger.
     /// </para>
     /// </remarks>
     private (double ScaleX, double ScaleY, double OffsetX, double OffsetY) GetSvgViewBoxMapping(DomElement viewport)
     {
-        if (!TryGetSvgViewBox(viewport, out var box) || box.Width <= 0 || box.Height <= 0)
-            return (1, 1, 0, 0);
-
-        var rendered = ComputeRenderedRect(viewport);
-        if (rendered.Width <= 0 || rendered.Height <= 0)
-            return (1, 1, 0, 0);
+        var drawing = GetSvgViewportBox(viewport);
+        if (!TryGetSvgViewBox(viewport, out var box) || box.Width <= 0 || box.Height <= 0 ||
+            drawing.Width <= 0 || drawing.Height <= 0)
+        {
+            var zoom = GetUsedZoomForElement(viewport);
+            return (zoom, zoom, 0, 0);
+        }
 
         var map = Layout.IR.SvgViewBox.Resolve(
             GetAttr(viewport, "preserveAspectRatio"),
-            new RectangleF(0, 0, (float)rendered.Width, (float)rendered.Height),
+            new RectangleF(0, 0, drawing.Width, drawing.Height),
             new RectangleF((float)box.X, (float)box.Y, (float)box.Width, (float)box.Height));
 
         return (map.ScaleX, map.ScaleY, map.TranslateX, map.TranslateY);
