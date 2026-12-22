@@ -226,7 +226,9 @@ and where the fix would go.
   with that, where Chromium has it stay.
 - **What a page measures when it is scrolled itself.** `getBoundingClientRect()` and `elementFromPoint()` count
   from the top of the page, as a host does that delivers a pointer, and Chromium counts from the top of the
-  window. The pointer's events have that right, and so has all that is in a frame.
+  window. The pointer's events have that right, and so has all that is in a frame. What is `position: fixed` is
+  hit where the page has it before it is scrolled: after that, a press on a fixed header goes to what the page
+  has there.
 - **Where a scroll to the focus still differs** from Chromium's, measured. A `position: sticky` box is taken to
   be where it is laid out and not where it sticks, so a page scrolls up to a field in a header that is on the
   screen already. The layout does not say where text is, so the lines a text area wraps into do not count, the
