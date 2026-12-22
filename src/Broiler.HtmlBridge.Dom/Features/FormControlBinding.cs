@@ -6,7 +6,8 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// <summary>
 /// The form-control IDL reflectors — <c>value</c>,
 /// <c>checked</c>, <c>type</c>, <c>name</c>, <c>disabled</c> and <c>required</c> on every element
-/// wrapper, and <c>hidden</c>/<c>tabIndex</c> on <c>HTMLElement.prototype</c>.
+/// wrapper, <c>indeterminate</c> on an input's, and <c>hidden</c>/<c>tabIndex</c> on
+/// <c>HTMLElement.prototype</c>.
 /// <c>value</c>/<c>checked</c> read and write the input's dirty IDL state (and, for
 /// <c>&lt;select&gt;</c>, delegate to <see cref="SelectBinding"/>) via the named primitives of the
 /// <see cref="IFormControlHost"/> contract; the remaining members are plain
@@ -52,6 +53,20 @@ internal sealed class FormControlBinding(IFormControlHost host)
         realm.DefineAccessor(obj, "checked",
             (in _) => JsValue.Boolean(GetChecked(element)),
             (in call) => SetChecked(element, in call));
+
+        // indeterminate (read/write) — on an input alone: a checkbox that stands for some of what it
+        // checks. No attribute reflects it. It was absent, so a script that set it made a property of its
+        // own, and :indeterminate matched nothing.
+        if (string.Equals(element.TagName, "input", StringComparison.OrdinalIgnoreCase))
+        {
+            realm.DefineAccessor(obj, "indeterminate",
+                (in _) => JsValue.Boolean(_host.IsIndeterminate(element)),
+                (in call) =>
+                {
+                    _host.SetIndeterminate(element, call[0].AsBoolean);
+                    return JsValue.Undefined;
+                });
+        }
 
         // defaultValue (read/write) — the value a reset restores, and the counterpart to the dirty
         // IDL `value` above. It was absent, so `input.defaultValue` read `undefined`: a page

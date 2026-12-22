@@ -502,8 +502,8 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// The legacy-pre-activation behaviour of a checkbox or a radio button: it changes before the
-    /// click is dispatched, so the click's listeners see it changed. Answers how to change it back if
-    /// the click is cancelled, and whether it changed at all.
+    /// click is dispatched, so the click's listeners see it changed, and a checkbox is not indeterminate
+    /// any more. Answers how to change it back if the click is cancelled, and whether it changed at all.
     /// </summary>
     private Action? PreActivate(DomElement? activation, out bool changed)
     {
@@ -514,9 +514,15 @@ public sealed partial class DomBridge
         var wasChecked = IsChecked(activation);
         if (!isRadio)
         {
+            var wasIndeterminate = IsIndeterminate(activation);
             _formState.SetDirtyChecked(activation, !wasChecked);
+            SetIndeterminate(activation, false);
             changed = true;
-            return () => _formState.SetDirtyChecked(activation, wasChecked);
+            return () =>
+            {
+                _formState.SetDirtyChecked(activation, wasChecked);
+                SetIndeterminate(activation, wasIndeterminate);
+            };
         }
 
         if (wasChecked)
