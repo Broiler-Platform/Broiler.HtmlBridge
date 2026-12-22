@@ -215,14 +215,14 @@ public sealed partial class DomBridge : Dom.Features.IElementContentHost
 }
 
 // Explicit IElementReflectionHost implementation for the ElementReflectionBinding feature module:
-// the bridge exposes only the current page URL (read at call time) so the URL-typed IDL
-// getters resolve relative content attributes against the live document base; everything else the
-// module needs is a neutral internal static bridge helper it calls directly.
+// the bridge exposes only the base URL of an element's document (read at call time) so the URL-typed
+// IDL getters resolve relative content attributes against it; everything else the module needs is a
+// neutral internal static bridge helper it calls directly.
 public sealed partial class DomBridge : Dom.Features.IElementReflectionHost
 {
-    string Dom.Features.IElementReflectionHost.DocumentBaseUrl => DocumentBaseUrl();
+    string Dom.Features.IElementReflectionHost.BaseUrlOf(DomElement element) => BaseUrlOf(element);
 
-    string Dom.Features.IElementReflectionHost.DocumentUrl => CurrentPageUrl;
+    string Dom.Features.IElementReflectionHost.FallbackBaseUrlOf(DomElement element) => FallbackBaseUrlOf(BaseDocumentOf(element));
 }
 
 // Explicit IElementTraversalHost implementation for the ElementTraversalBinding feature module:

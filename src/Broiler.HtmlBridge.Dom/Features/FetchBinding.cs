@@ -251,9 +251,9 @@ internal sealed partial class FetchBinding(IFetchHost host, ResourceLoader resou
         if (string.IsNullOrWhiteSpace(redirectUrl))
             throw realm.Error(JsErrorKind.Error, "Failed to execute 'redirect' on 'Response': Invalid URL");
 
-        // fetch uses the one shared resolver — absolute stays, relative resolves
-        // against the page URL; an unresolvable URL is the spec's "Invalid URL" TypeError.
-        return (UrlResolver.Resolve(redirectUrl, _host.PageUrl)
+        // fetch uses the one shared resolver — absolute stays, relative resolves against the base URL of
+        // the document whose script this is; an unresolvable URL is the spec's "Invalid URL" TypeError.
+        return (UrlResolver.Resolve(redirectUrl, _host.FetchBaseUrl)
                 ?? throw realm.Error(JsErrorKind.Error, "Failed to execute 'redirect' on 'Response': Invalid URL"))
             .AbsoluteUri;
     }

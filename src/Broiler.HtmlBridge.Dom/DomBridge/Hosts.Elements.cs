@@ -133,10 +133,11 @@ public sealed partial class DomBridge : Dom.Features.IFormSubmitHost
     void Dom.Features.IFormSubmitHost.SubmitFromSubmitMethod(DomElement form) => SubmitFromSubmitMethod(form);
 
     /// <summary>
-    /// Asks the host to submit <paramref name="form"/> as <paramref name="submitter"/>, with what its
-    /// <c>formdata</c> listeners did to its entry list (<paramref name="edits"/>).
+    /// Asks the host to submit <paramref name="form"/> to <paramref name="action"/> as <paramref name="submitter"/>,
+    /// with what its <c>formdata</c> listeners did to its entry list (<paramref name="edits"/>).
     /// </summary>
-    private void RequestFormSubmission(DomElement form, DomElement? submitter, (int X, int Y) imagePoint, IReadOnlyList<FormDataEdit> edits)
+    private void RequestFormSubmission(
+        string action, DomElement form, DomElement? submitter, (int X, int Y) imagePoint, IReadOnlyList<FormDataEdit> edits)
     {
         var index = IndexOfForm(form);
         if (index < 0)
@@ -149,7 +150,6 @@ public sealed partial class DomBridge : Dom.Features.IFormSubmitHost
             return;
         }
 
-        var action = ResolveFormAction(form, submitter);
         RenderLogger.LogDebug(LogCategory.JavaScript, FormSubmitLogContext,
             $"A submission of form {index} to {action}; the host decides whether to follow it");
 
@@ -230,19 +230,22 @@ public sealed partial class DomBridge : Dom.Features.IFormSubmitHost
 
     /// <summary>
     /// The submission's action -- the submitter's <c>formaction</c>, else the form's <c>action</c> --
-    /// resolved against the document, falling back to the document's own URL — which is what an absent
-    /// or empty action means (HTML §4.10.21.3).
+    /// resolved against the form's document, the page's or a frame's, falling back to the document's own URL
+    /// — which is what an absent or empty action means (HTML §4.10.21.3). Null for one that names nothing
+    /// there, as a relative one in a <c>data:</c> document does: the form is not submitted. It is as written
+    /// only in a page that has no URL to resolve it against.
     /// </summary>
-    private string ResolveFormAction(DomElement form, DomElement? submitter = null)
+    private string? ResolveFormAction(DomElement form, DomElement? submitter)
     {
         var action = submitter?.GetAttribute("formaction") ?? form.GetAttribute("action");
         if (string.IsNullOrWhiteSpace(action))
-            return CurrentPageUrl;
+            return DocumentUrlOf(GetOwningDocument(form));
 
-        return Uri.TryCreate(DocumentBaseUrl(), UriKind.Absolute, out var baseUri)
-            && Uri.TryCreate(baseUri, action, out var resolved)
-                ? resolved.ToString()
-                : action;
+        var baseUrl = BaseUrlOf(form);
+        if (Internal.Scripting.UrlResolver.Resolve(action, baseUrl) is { } resolved)
+            return resolved.ToString();
+
+        return Uri.TryCreate(baseUrl, UriKind.Absolute, out _) ? null : action;
     }
 }
 
