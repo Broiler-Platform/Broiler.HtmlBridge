@@ -305,7 +305,7 @@ public sealed partial class DomBridge : ISubDocumentHost
         };
 
     IReadOnlyList<DomElement> ISubDocumentHost.HitTestDocumentPoint(DomNode docRoot, double x, double y) =>
-        HitTestDocumentPoint(docRoot, x, y);
+        ElementsAt(docRoot, x, y);
 
     JsValue ISubDocumentHost.BuildStyleSheetObject(DomElement styleElement) =>
         BuildStyleSheet(styleElement);

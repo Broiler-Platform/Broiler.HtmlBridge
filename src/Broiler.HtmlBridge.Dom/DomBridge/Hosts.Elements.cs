@@ -469,9 +469,15 @@ public sealed partial class DomBridge : IDialogHost
     void IDialogHost.SetFullscreen(DomElement element, bool fullscreen)
     {
         if (fullscreen)
+        {
             DialogStateFor(element).Fullscreen.Set(true);
+            _fullscreenElements.Add(element);
+        }
         else
+        {
             DialogStateFor(element).Fullscreen.Remove();
+            _fullscreenElements.Remove(element);
+        }
     }
 
     DomElement? IDialogHost.GetFullscreenElement() => FindFullscreenElement();
@@ -674,5 +680,5 @@ public sealed partial class DomBridge : Dom.Features.IElementGeometryHost
 public sealed partial class DomBridge : Dom.Features.IHitTestHost
 {
     IReadOnlyList<DomElement> Dom.Features.IHitTestHost.HitTestDocumentPoint(DomNode docRoot, double x, double y)
-        => HitTestDocumentPoint(docRoot, x, y);
+        => ElementsAt(docRoot, x, y);
 }

@@ -62,20 +62,46 @@ public sealed partial class DomBridge
         // Nested calls already share the outermost pass, so every inner read now reuses this one
         // snapshot. Wrapping the private method covers both public entries (ISubDocumentHost and
         // IHitTestHost), which delegate here.
-        return WithLayoutGeometryCache<IReadOnlyList<DomElement>>(() =>
-        {
-            var hits = new List<DomElement>();
-            CollectHitTestMatches(documentElement, x, y, hits);
-            return InPaintOrder(documentElement, hits);
-        });
+        return WithLayoutGeometryCache<IReadOnlyList<DomElement>>(() => HitTest(documentElement, x, y));
+    }
+
+    /// <summary>
+    /// What <c>elementsFromPoint</c> of <paramref name="scope"/>, a document or a shadow root, answers: the
+    /// elements at the point as they are seen from there, topmost first.
+    /// </summary>
+    private IReadOnlyList<DomElement> ElementsAt(DomNode scope, double x, double y) =>
+    [
+        .. HitTestDocumentPoint(scope is DomShadowRoot ? GetOwningDocument(scope) : scope, x, y)
+            .Select(hit => Retarget(hit, scope)).OfType<DomElement>().Distinct(),
+    ];
+
+    /// <summary>
+    /// The elements under <paramref name="root"/> that cover a point, topmost first, those in shadow trees
+    /// included.
+    /// </summary>
+    /// <remarks>
+    /// <b>It went by the children of each element</b>, and so stopped at the host of a shadow tree: whatever of a
+    /// component was pressed, its host was hit, and no button in one could be clicked. It goes by what is drawn
+    /// now. Where the renderer draws the text of a host in place of the slot that shows it, the slot is hit.
+    /// </remarks>
+    private List<DomElement> HitTest(DomElement root, double x, double y)
+    {
+        var hits = new List<DomElement>();
+        CollectHitTestMatches(root, x, y, hits);
+        hits = InPaintOrder(root, hits);
+        if (hits.Count > 0 && SlotOfTextIn(hits[0]) is { } slot)
+            hits.Insert(0, slot);
+
+        return hits;
     }
 
     private void CollectHitTestMatches(DomElement element, double x, double y, List<DomElement> hits)
     {
-        for (var i = element.ChildNodes.Count - 1; i >= 0; i--)
+        var content = DrawnContentOf(element);
+        for (var i = content.ChildNodes.Count - 1; i >= 0; i--)
         {
             // Only element children are hit-test candidates (skip text/comment).
-            if (ChildAt(element, i) is DomElement child && !child.TagName.StartsWith('#'))
+            if (ChildAt(content, i) is DomElement child && !child.TagName.StartsWith('#'))
                 CollectHitTestMatches(child, x, y, hits);
         }
 
@@ -158,7 +184,7 @@ public sealed partial class DomBridge
     private bool IsClippedAwayAt(DomElement element, double x, double y)
     {
         var escape = ClipEscapeOf(GetComputedProps(element));
-        for (var ancestor = ParentEl(element); ancestor is not null && !IsDocumentElement(ancestor); ancestor = ParentEl(ancestor))
+        for (var ancestor = DrawnParentOf(element); ancestor is not null && !IsDocumentElement(ancestor); ancestor = DrawnParentOf(ancestor))
         {
             // GetComputedProps has seeded the user-agent display, so an absent one is the initial inline.
             var props = GetComputedProps(ancestor);
@@ -469,7 +495,7 @@ public sealed partial class DomBridge
 
     private bool IsElementRenderedForHitTesting(DomElement element)
     {
-        for (var current = element; current != null; current = ParentEl(current))
+        for (var current = element; current != null; current = DrawnParentOf(current))
         {
             if (current.TagName.StartsWith('#'))
                 continue;

@@ -110,7 +110,8 @@ public sealed partial class DomBridge
     /// </summary>
     private bool DispatchScriptClick(DomElement target, JsValue evt)
     {
-        var activation = ActivationElementOf(target);
+        var realm = Realm;
+        var activation = ActivationElementOf(target, realm.GetProperty(evt, "bubbles").AsBoolean, realm.GetProperty(evt, "composed").AsBoolean);
         var undo = PreActivate(activation, out var changed);
 
         if (!DispatchKeyboardEvent(target, evt))
@@ -125,17 +126,27 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// The element a click at <paramref name="target"/> activates: the target or its nearest ancestor
-    /// with an activation behaviour -- an input, a button, a label or a link -- or null.
+    /// The element a click at <paramref name="target"/> activates: the target or the nearest element after it on
+    /// the event's path with an activation behaviour -- an input, a button, a label or a link -- or null. A
+    /// user's click bubbles and is composed. One a script made need not be.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// <b>An event that does not come to an element does not activate it</b> (DOM "dispatch", step 5.9;
+    /// measured). A click that does not bubble activates its target alone, and one that is not composed nothing
+    /// outside the shadow tree it is in. The bridge activated the button around the target of a click that does
+    /// not bubble.
+    /// </para>
+    /// <para>
     /// An input or a button that does nothing when clicked still stops the search, as it does a user's
     /// click (<see cref="ActivationTargetOf"/>): a click on a text field inside a label does not click the
     /// label's control.
+    /// </para>
     /// </remarks>
-    private static DomElement? ActivationElementOf(DomElement target)
+    private static DomElement? ActivationElementOf(DomElement target, bool bubbles = true, bool composed = true)
     {
-        for (var current = target; current != null; current = ParentEl(current))
+        var beyond = !bubbles ? FlatParentOf(target) : !composed ? GetShadowHost(target) : null;
+        for (var current = target; current != null && !ReferenceEquals(current, beyond); current = FlatParentOf(current))
         {
             if (current.TagName.ToLowerInvariant() is "input" or "button" or "label" || IsHyperlink(current))
                 return current;

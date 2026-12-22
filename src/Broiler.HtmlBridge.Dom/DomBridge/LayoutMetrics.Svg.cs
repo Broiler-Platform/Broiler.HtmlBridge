@@ -20,7 +20,7 @@ public sealed partial class DomBridge
     {
         var props = GetComputedProps(element);
         var specifiedZoom = props.GetValueOrDefault("zoom");
-        var parentZoom = ParentEl(element) != null ? GetUsedZoomForElement(ParentEl(element)) : RootUsedZoomBase();
+        var parentZoom = DrawnParentOf(element) is { } parent ? GetUsedZoomForElement(parent) : RootUsedZoomBase();
         return ResolveUsedZoom(specifiedZoom, parentZoom);
     }
 

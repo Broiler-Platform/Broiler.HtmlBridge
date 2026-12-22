@@ -85,8 +85,8 @@ public sealed partial class DomBridge
         // document.elementFromPoint / elementsFromPoint (hit-testing), co-located in the HitTestBinding
         // feature module. The two keep the name, arity and constructable shape they had, and
         // the module coerces its two coordinates through the realm.
-        realm.DefineMethod(document, "elementFromPoint", 2, (in c) => Dom.Features.HitTestBinding.ElementFromPoint(this, in c));
-        realm.DefineMethod(document, "elementsFromPoint", 2, (in c) => Dom.Features.HitTestBinding.ElementsFromPoint(this, in c));
+        realm.DefineMethod(document, "elementFromPoint", 2, (in c) => Dom.Features.HitTestBinding.ElementFromPoint(this, DocumentElement, in c));
+        realm.DefineMethod(document, "elementsFromPoint", 2, (in c) => Dom.Features.HitTestBinding.ElementsFromPoint(this, DocumentElement, in c));
 
         // document.getAnimations() — minimal Web Animations API support used by WPT.
         realm.DefineMethod(document, "getAnimations", 0, (in _) => BuildAnimationList(null));

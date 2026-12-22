@@ -277,6 +277,37 @@ public sealed partial class DomBridge
         return candidates;
     }
 
+    /// <summary>
+    /// <see cref="CollectStyleSheetCandidatesInTree"/> with the sheets of every shadow tree in the tree, each
+    /// tree's in document order. <paramref name="hasShadowTrees"/> says whether there is a shadow tree, with
+    /// a sheet in it or without one.
+    /// </summary>
+    private static List<DomElement> CollectStyleSheetCandidatesUnder(DomElement root, out bool hasShadowTrees)
+    {
+        var candidates = new List<DomElement>();
+        var shadowRoots = new Queue<DomNode>();
+        hasShadowTrees = root.InternalShadowRoot is not null;
+        if (root.InternalShadowRoot is { } own)
+            shadowRoots.Enqueue(own);
+
+        for (DomNode? tree = root; tree is not null; shadowRoots.TryDequeue(out tree))
+        {
+            foreach (var element in tree.Descendants().OfType<DomElement>())
+            {
+                if (IsStyleSheetOwner(element))
+                    candidates.Add(element);
+
+                if (element.InternalShadowRoot is { } shadowRoot)
+                {
+                    hasShadowTrees = true;
+                    shadowRoots.Enqueue(shadowRoot);
+                }
+            }
+        }
+
+        return candidates;
+    }
+
     // The getComputedStyle result object is built by the StyleDeclarationBinding
     // feature module; the bridge still produces the engine-cascaded computed map here. The name keeps
     // saying "object" because that is what it builds — the JSEAL handle is over the realm's own object,

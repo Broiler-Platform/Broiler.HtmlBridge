@@ -97,11 +97,11 @@ public sealed partial class DomBridge
         return true;
     }
 
-    /// <summary>The page's file input <paramref name="index"/>, counted in tree order, or null.</summary>
+    /// <summary>The page's file input <paramref name="index"/>, counted in the tree order of the page the host is handed, or null.</summary>
     private DomElement? FileInputAt(int index) =>
         index < 0
             ? null
-            : _document.Descendants().OfType<DomElement>()
+            : DrawnDescendantsOf(_document)
                 .Where(static element => element.TagName.Equals("input", StringComparison.OrdinalIgnoreCase) &&
                                          TryGetAttribute(element, "type", out var type) &&
                                          type.Trim().Equals("file", StringComparison.OrdinalIgnoreCase))
