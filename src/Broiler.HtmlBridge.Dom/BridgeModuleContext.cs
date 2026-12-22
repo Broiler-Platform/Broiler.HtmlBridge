@@ -364,23 +364,10 @@ internal sealed class BridgeModuleContext : JSModuleContext
         }
     }
 
-    private static string? ResolveKey(string dirPath, string relativePath)
-    {
-        if (relativePath.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
-            return relativePath;
-
-        // "/lib.js" resolves against the importer even where Uri.TryCreate calls it an absolute file
-        // path (Unix): see UrlResolver.IsPathAbsoluteReference.
-        if (!Internal.Scripting.UrlResolver.IsPathAbsoluteReference(relativePath) &&
-            Uri.TryCreate(relativePath, UriKind.Absolute, out var abs))
-            return abs.AbsoluteUri;
-
-        if (!string.IsNullOrEmpty(dirPath) && Uri.TryCreate(dirPath, UriKind.Absolute, out var baseUri)
-            && Uri.TryCreate(baseUri, relativePath, out var resolved))
-            return resolved.AbsoluteUri;
-
-        return null;
-    }
+    private static string? ResolveKey(string dirPath, string relativePath) =>
+        relativePath.StartsWith("data:", StringComparison.OrdinalIgnoreCase)
+            ? relativePath
+            : Internal.Scripting.UrlResolver.Resolve(relativePath, dirPath)?.AbsoluteUri;
 
     // A resolved module's own relative imports resolve against its full URL (URL relative-reference
     // semantics), not a filesystem directory; a frame root's against the base it was registered with.
