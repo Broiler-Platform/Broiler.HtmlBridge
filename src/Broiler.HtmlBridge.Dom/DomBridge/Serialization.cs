@@ -656,11 +656,11 @@ public sealed partial class DomBridge
     private IEnumerable<KeyValuePair<string, string>> DrawnInlineStyle(DomElement element)
     {
         var style = EffectiveInlineStyle(element);
-        if (!_stampUserActionInMarkup || _drawnScrolls?.Moves.ContainsKey(element) != true)
+        if (!_stampUserActionInMarkup || _drawnScrolls is not { } scrolls || !scrolls.Shifts.ContainsKey(element) && !scrolls.Moves.ContainsKey(element))
             return style;
 
         var drawn = new Dictionary<string, string>(style, StringComparer.OrdinalIgnoreCase);
-        foreach (var (name, value) in DeclarationsToPlace(element, name => style.GetValueOrDefault(name)))
+        foreach (var (name, value) in DrawnDeclarationsOf(element, name => style.GetValueOrDefault(name)))
             drawn[name] = value;
         return drawn;
     }

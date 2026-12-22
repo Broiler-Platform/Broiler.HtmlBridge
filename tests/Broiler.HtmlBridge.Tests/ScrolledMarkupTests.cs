@@ -145,6 +145,20 @@ public class ScrolledMarkupTests
         Assert.Matches("top: calc\\((3em|48px) \\+ 120px\\) !important", Style(page, "m"));
     }
 
+    /// <summary>One that is scrolled itself is moved back once, for the box it is in, and marked for what is in it.</summary>
+    [Fact]
+    public void WhatIsMovedBackCanBeScrolledItself()
+    {
+        using var page = Page("<div id=\"b\" style=\"overflow: hidden; position: static\"><div id=\"m\" style=\"position: absolute; overflow-y: auto; top: 50px\"><div id=\"in\" style=\"position: static\"></div></div><div id=\"fill\" style=\"position: static\"></div></div>",
+            "b 0,0,300,200 m 0,50,100,40 in 0,50,100,900 fill 0,0,1,2000");
+
+        page.Do("$('b').scrollTop = 120; $('m').scrollTop = 30");
+
+        Assert.Equal("b: top 120, m: top 30", Marks(page));
+        Assert.Contains("top: calc(50px + 120px) !important", Style(page, "m").Split("; "));
+        Assert.Contains("overflow: hidden !important", Style(page, "m").Split("; "));
+    }
+
     /// <summary>What the box does move is left alone, and so is what the engine leaves where it is: what is fixed, but for one that a transform has the box move.</summary>
     [Theory]
     [InlineData("position: relative", "position: absolute; top: 50px", false)]
@@ -182,6 +196,52 @@ public class ScrolledMarkupTests
         Assert.Equal(by + expected, Style(page, "m"));
     }
 
+    /// <summary>
+    /// A box that is scrolled cuts off what it has moved out of it on both axes, however its <c>overflow</c> is written.
+    /// The engine knows that as one keyword alone, and is given one.
+    /// </summary>
+    [Theory]
+    [InlineData("overflow: hidden", "hidden")]
+    [InlineData("overflow: auto", "auto")]
+    [InlineData("overflow-y: auto", "hidden !important")]
+    [InlineData("overflow-x: hidden", "hidden !important")]
+    [InlineData("overflow: hidden auto", "hidden !important")]
+    public void AScrolledBoxCutsOffWhatIsMovedOutOfIt(string overflow, string expected)
+    {
+        using var page = Page(Box.Replace("overflow: auto", overflow, StringComparison.Ordinal), Boxes);
+        Assert.DoesNotContain("important", Style(page, "b"));
+
+        page.Do("$('b').scrollTop = 900");
+
+        Assert.Equal("b: top 900", Marks(page));
+        Assert.Contains($"overflow: {expected}", Style(page, "b").Split("; "));
+    }
+
+    /// <summary>
+    /// What the engine has on the wrong side of a box that runs from right to left is moved to the other: a block by its
+    /// margins, and what is in a row by a transform, before its own. What fits beside it is left alone.
+    /// </summary>
+    [Theory]
+    [InlineData("width: 1000px", "", "margin-left: calc(0px + -700px) !important; margin-right: calc(0px + 700px) !important")]
+    [InlineData("width: 1000px; margin: 0 auto", "", "margin-left: calc(0px + -700px) !important; margin-right: calc(0px + 700px) !important")]
+    [InlineData("display: table; width: 1000px", "", "transform: translate(-700px, 0px) !important")]
+    [InlineData("display: inline-block; width: 1000px; transform: scale(.5)", "", "transform: translate(-700px, 0px) scale(.5) !important")]
+    [InlineData("width: 1000px", "display: flex", "transform: translate(-700px, 0px) !important")]
+    public void WhatIsOnTheWrongSideOfARightToLeftBoxIsMovedToTheOther(string wide, string around, string expected)
+    {
+        using var page = Page($"<div id=\"b\" style=\"overflow: hidden; direction: rtl; {around}\"><div id=\"m\" style=\"position: static; {wide}\"></div><div id=\"n\" style=\"position: static\"></div></div>",
+            "b 0,0,300,200 m 0,0,1000,40 n 200,40,100,40");
+        Assert.DoesNotContain("-700", Style(page, "m"));
+
+        page.Do("$('b').scrollLeft = -500");
+
+        Assert.Equal("b: left -500", Marks(page));
+        foreach (var declaration in expected.Split("; "))
+            Assert.Contains(declaration, Style(page, "m").Split("; "));
+        if (around.Length == 0)
+            Assert.DoesNotContain("important", Style(page, "n"));
+    }
+
     /// <summary>What sticks to the edge of a box is a stacking context, over what comes by. It says so for the renderer, which does not take it for one.</summary>
     [Theory]
     [InlineData("$('b').scrollTop = 50", "position: sticky; top: 0; isolation: isolate !important")]
@@ -198,7 +258,7 @@ public class ScrolledMarkupTests
     [Fact]
     public void WhatABoxInAFrameDoesNotMoveIsMovedBack()
     {
-        using var page = Page("<iframe id=\"f\" srcdoc=\"<html id='in'><body><div id='q' style='overflow: auto'><div id='m' style='position: absolute; top: 40px'></div><p id='n' style='position: sticky; top: 0'></p><div id='fill'></div></div></body></html>\"></iframe>",
+        using var page = Page("<iframe id=\"f\" srcdoc=\"<html id='in'><body><div id='q' style='overflow-y: auto'><div id='m' style='position: absolute; top: 40px'></div><p id='n' style='position: sticky; top: 0'></p><div id='fill'></div></div></body></html>\"></iframe>",
             "f 20,100,300,200 in 20,100,300,200 q 20,100,200,100 m 20,140,50,20 fill 20,100,1,900");
 
         page.Do("$('f').contentDocument.getElementById('q').scrollTop = 80");
@@ -206,6 +266,7 @@ public class ScrolledMarkupTests
         Assert.Equal("q: top 80", Marks(page));
         Assert.Equal("position: absolute; top: calc(40px + 80px) !important", Style(page, "m"));
         Assert.Equal("position: sticky; top: 0; isolation: isolate !important", Style(page, "n"));
+        Assert.Equal("overflow-y: auto; overflow: hidden !important", Style(page, "q"));
     }
 
     /// <summary>

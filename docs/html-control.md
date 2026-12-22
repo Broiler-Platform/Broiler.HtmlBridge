@@ -230,7 +230,8 @@ and where the fix would go.
   script and a press have these right. Broiler.HTML cuts off an absolutely positioned element at the edge of a
   box that it is in and not laid out in, and draws a table row by row, so a cell that sticks to the edge goes
   under the rows that come by. Broiler.Browser draws a frame over the page: the box around it does not cut it
-  off, and a transform does not make it smaller.
+  off, and a transform does not make it smaller. Broiler.Layout knows `overflow` as one keyword alone, so a box
+  with an `overflow-y: auto` cuts off nothing before it is scrolled; then the markup gives it such a keyword.
 - **What is somewhere else in a scrolled box**, to a script and a press too, because the layout has it there.
   A `thead`, `tbody`, `tfoot` or `tr` measures nothing, and one that sticks is off its place, scrolled or not: they
   have no boxes, and neither have the options of a list box, which do not move. The margin of a frame's body collapses
@@ -258,9 +259,9 @@ and where the fix would go.
 - **What is too wide for a box or a page that runs from right to left is on the wrong side of it.** The layout
   engine puts it to the right, where Chromium has it to the left, and what is in a flex box or in a line that is
   too long it puts from left to right. The box and the page scroll to the positions they have in Chromium
-  (`LaidOutTooFar`, `DomBridge/FocusScrolling.cs`). Once a box is scrolled across, what is in it is drawn, hit and
-  measured where Chromium has the widest of it, and what is less wide goes along, too far to the left
-  (`LaidOutPastTheStartOf`, `DomBridge/ScrolledBoxes.cs`); before that, and on a page, it is where the layout has it.
+  (`LaidOutTooFar`, `DomBridge/FocusScrolling.cs`). Once a box or a frame is scrolled to the left, what is in it
+  is drawn, hit and measured where Chromium has it (`LaidOutAstray`, `DomBridge/ScrolledBoxes.cs`); before that,
+  and on the page itself, it is where the layout has it. The text of a line that is too long stays there.
 - **What a page that is scrolled itself looks like.** A script and a press have it as Chromium does, and the renderer
   draws some of it elsewhere, for the host scrolls the page as it paints it and does not lay it out again. What sticks
   to the window is not held there and goes away with the page, so a press at the top of the window can be on a header

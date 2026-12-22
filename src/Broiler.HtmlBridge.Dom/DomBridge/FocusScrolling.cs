@@ -144,9 +144,8 @@ public sealed partial class DomBridge
             return;
 
         // Worked out in one geometry pass, in which no script may run, and done after it: a scroll of the page
-        // runs the listeners of its visualViewport. From where things are with nothing scrolled: what each box has
-        // to be scrolled to does not depend on what it is scrolled to but for the rule.
-        var (scrolls, box) = MeasuredAsLaidOut(() =>
+        // runs the listeners of its visualViewport.
+        var (scrolls, box) = WithLayoutGeometryCache(() =>
             (byCaret ? CaretLineOf(element) : DrawnBoxOf(element, insideBorder) ?? (inWindow ? DeclaredBoxOf(element) : null)) is { } drawn
                 ? ScrollsThatShow(drawn, element, byCaret ? null : element, scrollers, across, down)
                 : ([], null));
@@ -242,17 +241,16 @@ public sealed partial class DomBridge
     }
 
     /// <summary>Where <paramref name="scroller"/> has to be scrolled to on one axis for <paramref name="element"/>, which it scrolls, to be where <paramref name="alignment"/> has it.</summary>
-    private double ScrollOffsetToAlign(DomElement scroller, DomElement element, bool vertical, ScrollAlignment alignment) =>
-        MeasuredAsLaidOut(() =>
-        {
-            if (DrawnBoxOf(element, insideBorder: false) is not { } box || ViewOf(scroller) is not { } view)
-                return double.NaN;
+    private double ScrollOffsetToAlign(DomElement scroller, DomElement element, bool vertical, ScrollAlignment alignment)
+    {
+        if (DrawnBoxOf(element, insideBorder: false) is not { } box || ViewOf(scroller) is not { } view)
+            return double.NaN;
 
-            var (target, scale) = vertical
-                ? (new Stretch(box.Top, box.Top + box.Height), view.ScaleDown)
-                : (new Stretch(box.Left, box.Left + box.Width), view.ScaleAcross);
-            return ScrollOffsetToShow(scroller, target.MovedBy(-LaidOutTooFar(element, scroller, vertical) * scale), view, element, vertical, alignment);
-        });
+        var (target, scale) = vertical
+            ? (new Stretch(box.Top, box.Top + box.Height), view.ScaleDown)
+            : (new Stretch(box.Left, box.Left + box.Width), view.ScaleAcross);
+        return ScrollOffsetToShow(scroller, target.MovedBy(-LaidOutTooFar(element, scroller, vertical) * scale), view, element, vertical, alignment);
+    }
 
     /// <summary><paramref name="target"/> with the <c>scroll-margin</c> of <paramref name="element"/> around it.</summary>
     private Stretch WithScrollMargin(Stretch target, DomElement element, bool vertical) =>
@@ -453,19 +451,20 @@ public sealed partial class DomBridge
     /// A row of a table, or a link in an SVG image, has none in the layout, or an empty one at the top of the page:
     /// it is where what is in it is.
     /// </remarks>
-    private (double Left, double Top, double Width, double Height)? DrawnBoxOf(DomElement element, bool insideBorder)
-    {
-        if (TryGetSvgClientRect(element, out var shape))
-            return shape;
-
-        if (TryGetLaidOutBox(element, out var geometry))
+    private (double Left, double Top, double Width, double Height)? DrawnBoxOf(DomElement element, bool insideBorder) =>
+        AsLaidOut<(double, double, double, double)?>(() =>
         {
-            var box = insideBorder && IsScrollContainer(element, GetComputedProps(element)) ? geometry.PaddingBox : geometry.BorderBox;
-            return ApplyTransformChain(element, (box.Left, box.Top, box.Width, box.Height));
-        }
+            if (TryGetSvgClientRect(element, out var shape))
+                return shape;
 
-        return TryGetSvgChildrenUnionRect(element, out var union) ? union : null;
-    }
+            if (TryGetLaidOutBox(element, out var geometry))
+            {
+                var box = insideBorder && IsScrollContainer(element, GetComputedProps(element)) ? geometry.PaddingBox : geometry.BorderBox;
+                return ApplyTransformChain(element, (box.Left, box.Top, box.Width, box.Height));
+            }
+
+            return TryGetSvgChildrenUnionRect(element, out var union) ? union : null;
+        });
 
     /// <summary>The box the styles of <paramref name="element"/> give it, at the top left of the window: without a layout there is no other.</summary>
     private (double Left, double Top, double Width, double Height)? DeclaredBoxOf(DomElement element)

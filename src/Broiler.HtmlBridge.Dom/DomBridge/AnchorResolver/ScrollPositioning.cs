@@ -186,10 +186,14 @@ public sealed partial class DomBridge
 
                 if ((isDocScrollingElement || IsScrollContainer(el, GetComputedProps(el))) && el.ChildNodes.Count > 0)
                 {
-                    // The engine moves what is in the box by how far that is from where it laid it out,
-                    // which for a right-to-left box is not what its scrollLeft counts (ScrolledBoxes.cs).
-                    if (scrollLeft != 0)
-                        scrollLeft += WithLayoutGeometryCache(() => LaidOutPastTheStartOf(el, GetComputedProps(el))) * scrollScale;
+                    // The engine moves all that is in the box by one distance, from where it laid it out. What is
+                    // too wide for a right-to-left box it has on the wrong side (LaidOutTooFar), so the widest
+                    // of it says how far that is.
+                    if (scrollLeft < 0)
+                    {
+                        scrollLeft += scrollScale * WithLayoutGeometryCache(() => EnumerateScrollableOverflowDescendants(el, vertical: false)
+                            .Max(inside => (double?)LaidOutTooFar(inside.Element, el, vertical: false)) ?? 0);
+                    }
 
                     // Hand the scroll offset to the Broiler.Layout engine via data attributes
                     // instead of DOM-shifting the content. The engine's scroll post-pass

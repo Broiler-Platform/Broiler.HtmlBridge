@@ -52,7 +52,7 @@ public sealed partial class DomBridge
             {
                 BringScrollsIntoRange();
                 BringPageIntoRange();
-                _takesScrollsOffInPass = TakesScrollsOff;
+                (_takesScrollsOffInPass, _anyIsScrolledBackwardsInPass) = (TakesScrollsOff, null);
             }
 
             return evaluate();
@@ -65,7 +65,7 @@ public sealed partial class DomBridge
                 ClearSharedGeometrySnapshot();
                 _waysDrawn.Clear();
                 _contentShifts.Clear();
-                _takesScrollsOffInPass = null;
+                (_takesScrollsOffInPass, _anyIsScrolledBackwardsInPass) = (null, null);
                 _layoutGeometryPassActive = false;
             }
         }
