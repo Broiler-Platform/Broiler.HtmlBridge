@@ -81,9 +81,7 @@ public static partial class DomBridgeUtils
             return fallback;
 
         var normalized = value.Trim().ToLowerInvariant();
-        return normalized is "start" or "center" or "end" or "nearest" or "start-if-needed" or "end-if-needed"
-            ? normalized
-            : fallback;
+        return normalized is "start" or "center" or "end" or "nearest" ? normalized : fallback;
     }
 
     internal static string ResolvePhysicalAxisAlignment(string? alignment, bool startMapsToPhysicalStart)
@@ -96,8 +94,6 @@ public static partial class DomBridgeUtils
         {
             "start" => "end",
             "end" => "start",
-            "start-if-needed" => "end-if-needed",
-            "end-if-needed" => "start-if-needed",
             _ => normalized
         };
     }
@@ -113,33 +109,18 @@ public static partial class DomBridgeUtils
 
     internal static bool AreClose(double left, double right) => Math.Abs(left - right) < 0.0001;
 
+    /// <summary>
+    /// The <c>overflow</c> declared for one axis: its longhand, or what the shorthand has for it, which is one
+    /// value for both or one for each; null when neither is declared.
+    /// </summary>
     internal static string? GetOverflowAxisValue(Dictionary<string, string> props, bool vertical)
     {
         var axisValue = props.GetValueOrDefault(vertical ? "overflow-y" : "overflow-x");
-        if (string.IsNullOrWhiteSpace(axisValue))
-            axisValue = props.GetValueOrDefault("overflow");
-        return axisValue;
-    }
+        if (!string.IsNullOrWhiteSpace(axisValue))
+            return axisValue;
 
-    /// <summary>
-    /// Whether a root-propagated <c>overflow</c> value makes the viewport non-scrollable.
-    /// Only <c>clip</c> does: it suppresses the scroll container entirely (CSS Overflow 3
-    /// §3.3), so the scrollport has no scroll offset to set.
-    /// <para><c>overflow: hidden</c> does <em>not</em> belong here. It still establishes a
-    /// scroll container — it only removes the <em>user-interaction</em> affordance, while
-    /// programmatic scrolling (<c>scrollTop</c>/<c>scrollLeft</c>, <c>scrollTo</c>,
-    /// <c>scrollIntoView</c>) keeps working. Treating it as non-scrollable pinned every such
-    /// document at offset 0, which silently broke the very common WPT reftest idiom
-    /// <c>:root { overflow: hidden; /* hide scrollbars for reftest analysis */ }</c> on any
-    /// test that also scrolls (issue #1439: css-scroll-snap/scroll-snap-root-001 and -002
-    /// both rendered their unscrolled red FAIL block).</para>
-    /// </summary>
-    internal static bool DisablesRootScrolling(string? overflowValue)
-    {
-        if (string.IsNullOrWhiteSpace(overflowValue))
-            return false;
-
-        return overflowValue.Trim().ToLowerInvariant().Contains("clip");
+        var values = props.GetValueOrDefault("overflow")?.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        return values is not { Length: > 0 } ? null : vertical ? values[^1] : values[0];
     }
 
     internal static int CountSelectOptions(DomElement element)

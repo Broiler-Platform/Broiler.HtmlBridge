@@ -449,9 +449,8 @@ public sealed partial class DomBridge
         var width = props.GetValueOrDefault("width");
         var height = props.GetValueOrDefault("height");
         var writingMode = props.GetValueOrDefault("writing-mode") ?? "horizontal-tb";
-        var direction = props.GetValueOrDefault("direction") ?? "ltr";
         var vertical = CssWritingMode.IsVertical(writingMode);
-        var reverseInline = string.Equals(direction, "rtl", StringComparison.OrdinalIgnoreCase);
+        var reverseInline = IsRightToLeft(element);
         var ratio = HtmlElementQueries.ResolveProgressLikeValueRatio(element, tag);
 
         BakedInlineStyle(element)["display"] = "inline-block";

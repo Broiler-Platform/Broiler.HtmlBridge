@@ -281,10 +281,7 @@ public sealed partial class DomBridge
             if (ReferenceEquals(current, documentElement))
                 return GetDocumentScrollingElement(documentElement);
 
-            if (IsViewportBodyElement(current, documentElement) || !HasAssociatedLayoutBox(current))
-                continue;
-
-            if (CssOverflow.ClipsOverflow(GetComputedProps(current)))
+            if (HasAssociatedLayoutBox(current) && IsScrollContainer(current, GetComputedProps(current)))
                 return current;
         }
 
@@ -352,9 +349,11 @@ public sealed partial class DomBridge
     /// falls back to the estimator.
     ///
     /// <para>The snapshot is in zoom-baked space, so the raw extent is divided by the
-    /// element's own used zoom (<see cref="UnzoomSharedExtent"/>) to report the
+    /// element's own used zoom (<see cref="ScrollZoomOf"/>) to report the
     /// element's own unzoomed CSS pixels; a zoomed descendant keeps its larger baked
-    /// extent, which correctly counts as scrollable overflow.</para>
+    /// extent, which correctly counts as scrollable overflow. The root element's is the
+    /// viewport's scrolling area: at least the viewport, and in its pixels, which a
+    /// <c>zoom</c> on the root is not divided out of.</para>
     /// </summary>
     private bool TryGetSharedScrollExtent(DomElement element, bool vertical, out double extent)
     {
@@ -376,16 +375,26 @@ public sealed partial class DomBridge
         // A reversed axis measures BOTH ways and takes the larger, rather than simply measuring the
         // other way, because this engine's layout is not consistent about which side it mirrors:
         // `direction: rtl` in a horizontal writing mode lays the overflow out to the right (the
-        // bridge mirrors it later, in the scroll-coordinate conversion), while `vertical-rl` lays it
-        // out to the left. Measuring only the reversed side fixes the second and breaks the first.
-        // Taking the larger is right whichever side the engine chose, and it cannot regress a
-        // forward axis, which is measured exactly as before.
+        // bridge moves it later, see LaidOutTooFar), while `vertical-rl` lays it out to the left.
+        // Measuring only the reversed side fixes the second and breaks the first. Taking the larger
+        // is right whichever side the engine chose, and it cannot regress a forward axis, which is
+        // measured exactly as before. Only what is in the flow is laid out on the wrong side, though:
+        // a box that is placed there is there in Chromium too, where nothing scrolls to it (measured).
         var reversed = AxisUsesReversedScrollDirection(element, vertical);
-        var origin = vertical ? paddingBox.Top : paddingBox.Left;
-        var reversedOrigin = vertical ? paddingBox.Bottom : paddingBox.Right;
+        double origin = vertical ? paddingBox.Top : paddingBox.Left;
+        double reversedOrigin = vertical ? paddingBox.Bottom : paddingBox.Right;
         // The scrolling area is at least the padding-box (client) extent, and the
         // scrollable overflow region includes the container's end padding.
         var max = vertical ? (double)paddingBox.Height : paddingBox.Width;
+        if (IsDocumentElement(element) && ViewOf(element) is { } view)
+        {
+            var viewport = vertical ? view.Down : view.Across;
+            max = Math.Max(viewport.Length, reversedOrigin - viewport.Start);
+            if (reversed)
+                max = Math.Max(max, viewport.End - origin);
+            (origin, reversedOrigin) = (viewport.Start, viewport.End);
+        }
+
         var endPadding = vertical
             ? Math.Max(0, paddingBox.Bottom - contentBox.Bottom)
             : Math.Max(0, paddingBox.Right - contentBox.Right);
@@ -399,19 +408,22 @@ public sealed partial class DomBridge
         var includeEndMargins = IsViewportElementForMetrics(element);
         var marginPercentageBasis = (double)contentBox.Width;
 
-        foreach (var descendant in EnumerateScrollableOverflowDescendants(element))
+        foreach (var (descendant, inFlow) in EnumerateScrollableOverflowDescendants(element, vertical))
         {
             if (!TryGetSharedLayoutGeometry(descendant, out var childBox))
                 continue;
 
-            double childEnd = vertical ? childBox.BorderBox.Bottom : childBox.BorderBox.Right;
-            if (includeEndMargins)
+            if (inFlow || !reversed)
             {
-                childEnd += GetScrollableOverflowEndMargin(
-                    descendant, vertical, reversed: false, marginPercentageBasis);
-            }
+                double childEnd = vertical ? childBox.BorderBox.Bottom : childBox.BorderBox.Right;
+                if (includeEndMargins)
+                {
+                    childEnd += GetScrollableOverflowEndMargin(
+                        descendant, vertical, reversed: false, marginPercentageBasis);
+                }
 
-            max = Math.Max(max, (childEnd - origin) + endPadding);
+                max = Math.Max(max, (childEnd - origin) + endPadding);
+            }
 
             if (!reversed)
                 continue;
@@ -429,7 +441,7 @@ public sealed partial class DomBridge
         // The snapshot is in zoom-baked space; report the extent in the element's own
         // unzoomed CSS pixels. Only the element's own used zoom is divided out, so a
         // zoomed descendant's larger baked extent still counts as overflow.
-        extent = UnzoomSharedExtent(max, element);
+        extent = max / ScrollZoomOf(element);
         return true;
     }
 
@@ -439,22 +451,39 @@ public sealed partial class DomBridge
     /// start edge.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// The single owner of that question. <see cref="GetScrollBounds"/> asked it to decide the sign
     /// of the scroll range and <see cref="TryGetSharedScrollExtent"/> has to ask it to decide which
     /// way to measure overflow; the two disagreeing is exactly the bug that made a `vertical-rl`
     /// container report a scroll range of zero while its bounds were ready to go negative.
+    /// </para>
+    /// <para>
+    /// The styles leave out what nothing declares, and a box without a <c>writing-mode</c> is a horizontal one:
+    /// asking for the keyword made <c>direction: rtl</c> alone count for nothing. The viewport runs as the
+    /// body does, not as the root element (CSS Writing Modes 4 §8, "the principal writing mode"; measured).
+    /// </para>
     /// </remarks>
     private bool AxisUsesReversedScrollDirection(DomElement element, bool vertical)
     {
-        var props = GetComputedProps(element);
-        var writingMode = props.GetValueOrDefault("writing-mode")?.Trim().ToLowerInvariant();
-        var isRtl = string.Equals(props.GetValueOrDefault("direction"), "rtl", StringComparison.OrdinalIgnoreCase);
-        var isVertical = CssWritingMode.IsVertical(writingMode);
+        if (IsDocumentElement(element))
+            element = DomBridgeUtils.FindBodyElement(element) ?? element;
 
-        return vertical
-            ? isVertical && isRtl
-            : (isVertical && writingMode?.EndsWith("-rl", StringComparison.Ordinal) == true)
-                || (string.Equals(writingMode, "horizontal-tb", StringComparison.OrdinalIgnoreCase) && isRtl);
+        var writingMode = CssWritingMode.Normalize(GetComputedProps(element).GetValueOrDefault("writing-mode"));
+        return vertical == CssWritingMode.IsVertical(writingMode)
+            ? IsRightToLeft(element)
+            : writingMode is "vertical-rl" or "sideways-rl";
+    }
+
+    /// <summary>How many pixels of the page's layout, in which every <c>zoom</c> is baked, one of <paramref name="scroller"/>'s scroll positions is.</summary>
+    /// <remarks>
+    /// A box counts its scroll positions in its own CSS pixels. The viewport, which is the root element's to
+    /// scroll, does not follow a <c>zoom</c> on that: a page zoomed to twice its size scrolls twice as far
+    /// (measured). It is only the zoom of the frame it is in that a frame's viewport follows.
+    /// </remarks>
+    private double ScrollZoomOf(DomElement scroller)
+    {
+        var zoom = IsDocumentElement(scroller) ? GetUsedZoomAround(scroller) : GetUsedZoomForElement(scroller);
+        return zoom > 0.0001 ? zoom : 1;
     }
 
     /// <summary>
@@ -484,22 +513,16 @@ public sealed partial class DomBridge
         DomElement descendant, bool vertical, bool reversed, double percentageBasis)
     {
         var props = GetComputedProps(descendant);
-
-        // position: fixed boxes are anchored to the viewport, not to the scroll container's
-        // content, so they contribute no scrollable overflow at all (and neither do their
-        // margins). The border-box union above predates this helper and still includes them;
-        // this only avoids *growing* that pre-existing behaviour.
-        if (string.Equals(props.GetValueOrDefault("position"), "fixed", StringComparison.OrdinalIgnoreCase))
-            return 0;
+        var zoom = GetUsedZoomForElement(descendant);
 
         // The margin on the axis's END side, which a reversed axis puts on the opposite physical
-        // edge from a forward one.
-        var margin = ParseCssLengthToPixelsWithViewport(
+        // edge from a forward one. The boxes it is added to are zoomed, and so has it to be.
+        var margin = zoom * ParseCssLengthToPixelsWithViewport(
             props.GetValueOrDefault(vertical
                 ? (reversed ? "margin-top" : "margin-bottom")
                 : (reversed ? "margin-left" : "margin-right")),
             descendant,
-            percentageBasis: percentageBasis);
+            percentageBasis: percentageBasis / zoom);
 
         return double.IsFinite(margin) ? Math.Max(0, margin) : 0;
     }
@@ -516,21 +539,6 @@ public sealed partial class DomBridge
     {
         var zoom = GetUsedZoomForElement(element);
         return zoom > 0.0001 ? extent / zoom : extent;
-    }
-
-    /// <summary>
-    /// <paramref name="element"/>'s border-box extent along the axis from
-    /// the shared renderer layout, in the element's own unzoomed CSS pixels. Returns
-    /// <c>false</c> (caller falls back to the estimator) when the shared path is off or the
-    /// element has no box.
-    /// </summary>
-    private bool TrySharedBorderBoxExtent(DomElement element, bool vertical, out double extent)
-    {
-        extent = 0;
-        if (!UseSharedLayoutGeometry || !TryGetSharedLayoutGeometry(element, out var box))
-            return false;
-        extent = UnzoomSharedExtent(vertical ? box.BorderBox.Height : box.BorderBox.Width, element);
-        return true;
     }
 
     private double GetScrollWidthForDomElement(DomElement element, bool isRoot) =>

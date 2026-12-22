@@ -166,6 +166,26 @@ public class HitTestOverflowClipTests
     }
 
     /// <summary>
+    /// A box cuts off what is in it when it has an <c>overflow</c> by the user agent's sheet alone, as a modal dialog and a
+    /// popover have, and when only where it is makes a block of an inline element: out of the flow, floated, or an
+    /// item of a flex box. An inline box cuts off nothing.
+    /// </summary>
+    [Theory]
+    [InlineData("<dialog id=\"g\" style=\"STYLE\">", "</dialog>", "$('g').showModal();", "g")]
+    [InlineData("<div id=\"g\" popover style=\"STYLE\">", "</div>", "$('g').showPopover();", "root")]
+    [InlineData("<div id=\"g\" popover style=\"STYLE; overflow: visible\">", "</div>", "$('g').showPopover();", "k")]
+    [InlineData("<span id=\"g\" style=\"STYLE; overflow: hidden; position: absolute\">", "</span>", "", "root")]
+    [InlineData("<span id=\"g\" style=\"STYLE; overflow: hidden; float: left\">", "</span>", "", "root")]
+    [InlineData("<div style=\"display: flex; width: 100px\"><span id=\"g\" style=\"STYLE; overflow: hidden\">", "</span></div>", "", "root")]
+    [InlineData("<span id=\"g\" style=\"STYLE; overflow: hidden; position: relative\">", "</span>", "", "k")]
+    public void WhatABoxCutsOff(string start, string end, string open, string beyond) =>
+        Assert.Equal("k " + beyond, LaidOutPage.Run(
+            start.Replace("STYLE", "inset: auto; left: 0; top: 0; margin: 0; padding: 0; border: 0; width: 100px; height: 100px", StringComparison.Ordinal) +
+            $"<b id=\"k\" style=\"display: block; width: 300px; height: 300px\"></b>{end}",
+            (beyond == "k" && open.Length == 0 ? "" : "g 0,0,100,100 ") + "k 0,0,300,300",
+            open + "return [[50, 50], [200, 200]].map(p => document.elementFromPoint(p[0], p[1]).id).join(' ');"));
+
+    /// <summary>
     /// A modal dialog and a popover are in the top layer, where nothing around them clips them, nor what is in
     /// them; the user could not press a button in one that a clipping box held. A dialog that is not modal is
     /// placed absolutely, and clipped by a box that is its containing block. No position is declared for any of

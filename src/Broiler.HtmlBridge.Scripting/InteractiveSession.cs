@@ -219,6 +219,8 @@ public sealed class InteractiveSession : IDisposable
     /// Where the page's viewport is scrolled to, as its <c>window.scrollX</c> and <c>scrollY</c> say. A host
     /// compares it with what it last saw, and follows the page when it scrolled itself -- <c>scrollTo</c>,
     /// <c>scrollIntoView</c>, a fragment navigation, or what got the focus, by a key or a press the host delivered too.
+    /// It is in the pixels of the host's view, however the page zooms itself, and below zero across on a page that
+    /// runs from right to left, which starts at its right end.
     /// </summary>
     public (double X, double Y) ViewportScroll => _disposed || _bridge is not DomBridge bridge ? (0, 0) : bridge.ViewportScroll;
 

@@ -546,6 +546,34 @@ public class FocusScrollTests
         Assert.Equal(expected, page.Do($"scrollTo(0, 1000); {open}; $('c').focus()").Ask("at('b')"));
     }
 
+    /// <summary>
+    /// A modal dialog and a popover scroll what does not fit in them by the user agent's sheet, so a Tab scrolls them to
+    /// a button further down, and back, with the page behind them where it was.
+    /// </summary>
+    [Theory]
+    [InlineData("<dialog id=\"g\" style=\"position: fixed\">", "</dialog>", "$('g').showModal()")]
+    [InlineData("<div id=\"g\" popover style=\"position: fixed\">", "</div>", "$('g').showPopover(); $('a').focus()")]
+    public void ADialogScrollsToWhatIsInIt(string start, string end, string open)
+    {
+        using var page = Page($"{start}<button id=\"a\">x</button>{Button}<div id=\"fill\"></div>{end}",
+            "g 0,0,300,600 a 20,10,100,20 c 20,3000,100,20 fill 0,0,1,4000");
+
+        Assert.Equal("a 1000/0", page.Do($"scrollTo(0, 1000); {open}").Ask("focused() + ' ' + at('g')"));
+        Assert.Equal("c 1000/2710", page.Key("Tab").Ask("focused() + ' ' + at('g')"));
+        Assert.Equal("a 1000/0", page.Key("Tab", shift: true).Ask("focused() + ' ' + at('g')"));
+    }
+
+    /// <summary>An input that says how wide it is by its <c>size</c> is no list box: it is scrolled to with its border, like any other.</summary>
+    [Theory]
+    [InlineData("<input id=\"c\">")]
+    [InlineData("<input id=\"c\" size=\"20\">")]
+    public void AnInputWithASize(string field)
+    {
+        using var page = Page(field, "c 20,760,200,40 c:inside 30,770,180,20");
+
+        Assert.Equal("32", page.Do("$('c').focus()").Ask("at()"));
+    }
+
     /// <summary>With <c>scroll-behavior: smooth</c> the page goes there over some frames, and arrives.</summary>
     [Fact]
     public void ASmoothScrollArrives()
