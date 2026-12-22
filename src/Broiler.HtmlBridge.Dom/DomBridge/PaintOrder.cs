@@ -29,7 +29,8 @@ namespace Broiler.HtmlBridge;
 /// </para>
 /// <para>
 /// <b>Only the order is decided here.</b> Which elements cover the point is still the hit test's own
-/// question (<c>HitTesting.cs</c>), with its rounded corners, image maps, list markers and SVG shapes.
+/// question (<c>HitTesting.cs</c>), with its rounded corners, list markers and SVG shapes, and which area of an
+/// image map the topmost one stands for is asked last (<c>ImageMaps.cs</c>).
 /// </para>
 /// </remarks>
 public sealed partial class DomBridge

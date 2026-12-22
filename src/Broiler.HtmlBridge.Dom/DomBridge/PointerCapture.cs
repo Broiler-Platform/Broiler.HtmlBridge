@@ -151,7 +151,7 @@ public sealed partial class DomBridge
             double originX = 0, originY = 0;
             foreach (var target in chain)
             {
-                var (left, top, _, _) = GetBoundingClientRectForDomElement(target, isRoot: false);
+                var (left, top) = OffsetOriginOf(target, originX, originY);
                 measured.Add(new InputHit(target, frame, originX, originY, left, top));
 
                 if (IsFrameContainerElement(target) && TryGetSharedLayoutGeometry(target, out var geometry))

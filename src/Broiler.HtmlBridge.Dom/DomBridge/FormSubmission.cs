@@ -321,7 +321,7 @@ public sealed partial class DomBridge
     {
         for (var current = target; current != null; current = FlatParentOf(current))
         {
-            if (current.TagName.Equals("a", StringComparison.OrdinalIgnoreCase) && HasAttr(current, "href"))
+            if (IsHyperlink(current))
                 return null;
             if (current.TagName.ToLowerInvariant() is "button" or "input")
                 return IsSubmitButton(current) || IsResetButton(current) ? current : null;

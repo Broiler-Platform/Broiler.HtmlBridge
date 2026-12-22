@@ -48,9 +48,9 @@ namespace Broiler.HtmlBridge;
 /// <c>pointerdown</c> or <c>mousedown</c> was cancelled (<see cref="FocusForPress"/>).
 /// </para>
 /// <para>
-/// <b>What is not modelled:</b> pointer capture, and the activation of a link or a submit button,
-/// which the host performs when the click was not cancelled
-/// (<see cref="PointerInputResult.DefaultPrevented"/>).
+/// <b>What is not modelled:</b> the activation of a link, which the host performs when the click was not
+/// cancelled (<see cref="PointerInputResult.DefaultPrevented"/>). It finds the link by its box. An area of an
+/// image map has none, so what a click on one follows is followed here (DomBridge/ImageMaps.cs).
 /// </para>
 /// </remarks>
 public sealed partial class DomBridge
@@ -196,6 +196,14 @@ public sealed partial class DomBridge
                           ? ((int)(input.X - clickHit.TargetLeft), (int)(input.Y - clickHit.TargetTop))
                           : default);
 
+        // A link of an image map, or one that the map is in. The host would find none, or the one around the image.
+        if (allowed && !handled && (IsAreaElement(press) || IsAreaElement(hit.Target)))
+        {
+            if (ActivationElementOf(clickTarget) is { IsConnected: true } link && IsHyperlink(link))
+                FollowHyperlink(link);
+            handled = true;
+        }
+
         // A button's popovertarget shows or hides its popover once the click is dispatched (measured:
         // beforetoggle after the click), unless it is a form's submit button (DomBridge/Popovers.cs).
         if (allowed && ActivationElementOf(clickTarget) is { } invoker && invoker.TagName.ToLowerInvariant() is "button" or "input")
@@ -248,7 +256,7 @@ public sealed partial class DomBridge
         {
             // A slot has no box. The text in it is drawn in the box of its host.
             var measured = IsSlot(target) && GetShadowHost(target) is { } host ? host : target;
-            var (left, top, _, _) = GetBoundingClientRectForDomElement(measured, isRoot: false);
+            var (left, top) = OffsetOriginOf(measured, originX, originY);
             levels.Add(new InputHit(target, frame, originX, originY, left, top));
 
             if (depth >= MaxInputFrameDepth ||
@@ -271,6 +279,20 @@ public sealed partial class DomBridge
         }
 
         return levels;
+    }
+
+    /// <summary>
+    /// Where the <c>offsetX</c> and <c>offsetY</c> of an event at <paramref name="target"/> are measured from: the
+    /// corner of its border box. For an area of an image map, which has none, that is the corner of its document,
+    /// at (<paramref name="documentX"/>, <paramref name="documentY"/>), and not that of the image (measured).
+    /// </summary>
+    private (double Left, double Top) OffsetOriginOf(DomElement target, double documentX, double documentY)
+    {
+        if (IsAreaElement(target) && !TryGetSharedLayoutGeometry(target, out _))
+            return (documentX, documentY);
+
+        var (left, top, _, _) = GetBoundingClientRectForDomElement(target, isRoot: false);
+        return (left, top);
     }
 
     /// <summary>
@@ -404,7 +426,7 @@ public sealed partial class DomBridge
         {
             // The root's own rectangle is its viewport, which inside a frame is not where the frame is.
             if (!ReferenceEquals(hit, root))
-                return hit;
+                return TargetAt(hit, x, y);
         }
 
         return root;
@@ -484,7 +506,7 @@ public sealed partial class DomBridge
 
             // An element that is activated itself stops the search: a click on a link inside a label
             // follows the link, it does not click the label's control.
-            if (current.TagName.Equals("a", StringComparison.OrdinalIgnoreCase) && HasAttr(current, "href") ||
+            if (IsHyperlink(current) ||
                 current.TagName.Equals("button", StringComparison.OrdinalIgnoreCase) ||
                 current.TagName.Equals("input", StringComparison.OrdinalIgnoreCase))
             {
