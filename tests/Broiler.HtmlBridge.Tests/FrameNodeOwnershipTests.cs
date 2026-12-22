@@ -316,7 +316,155 @@ public class FrameNodeOwnershipTests
                 "path(own.implementation.createHTMLDocument('').body); path(box);",
                 pageScript: "document.addEventListener('ping', function (e) { note('the page heard ' + e.target.nodeName); });"));
 
+    // ---------------------------------------------------------------- whose script
+
+    /// <summary>
+    /// The handlers of an image run as the frame's script: one the script made with <c>new Image()</c> or a range, and
+    /// one in a document it made, which has no window of its own to run them in.
+    /// </summary>
+    [Theory]
+    [InlineData(SameOrigin)]
+    [InlineData(Sandboxed)]
+    public void AnImagesHandlersRunAsTheFramesScript(string kind) =>
+        Assert.Equal(
+            "new Image() as the frame|a range's as the frame|a made document's as the frame",
+            Run(kind,
+                "function load(name, image) { image.onerror = function () { say(name + ' ' + as()); }; image.src = 'data:image/png;base64,AAAA'; }" +
+                "load('new Image()', new Image()); load(\"a range's\", own.createRange().createContextualFragment('<img>').firstChild);" +
+                "load(\"a made document's\", own.implementation.createHTMLDocument('').createElement('img'));"));
+
+    /// <summary>
+    /// The events the bridge fires at a frame's nodes from a task of its own run as the frame's script: the <c>load</c>
+    /// of an iframe and an object in it, by listener and by attribute, and the frame's scrolls.
+    /// </summary>
+    [Theory]
+    [InlineData(SameOrigin)]
+    [InlineData(Sandboxed)]
+    public void WhatTheBridgeFiresInAFrameRunsAsTheFramesScript(string kind)
+    {
+        var heard = Run(kind,
+            "function hear(name, target, type) { target.addEventListener(type, function () { say(name + ' ' + as()); }); return target; }" +
+            "var iframe = hear('an iframe', own.createElement('iframe'), 'load'); iframe.srcdoc = 'x'; own.body.appendChild(iframe);" +
+            "var object = hear('an object', own.createElement('object'), 'load'); object.type = 'text/html'; object.data = 'data:text/html,x'; own.body.appendChild(object);" +
+            // What the attribute says is compiled in the realm's scope, which has none of the names above.
+            "var attribute = own.createElement('iframe'); attribute.srcdoc = 'x'; own.body.appendChild(attribute);" +
+            "attribute.setAttribute('onload', \"parent.postMessage('an onload attribute as ' + (document.getElementById('box') ? 'the frame' : 'another'), '*')\");" +
+            "hear('the window scrolled', window, 'scroll'); hear('the document scrolled', own, 'scroll'); window.scrollTo(0, 20);",
+            frameBody: "<div style=\"height:5000px\"></div>").Split('|');
+
+        Assert.Equal(
+            ["an iframe as the frame", "an object as the frame", "an onload attribute as the frame", "the document scrolled as the frame", "the window scrolled as the frame"],
+            heard.Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>The scroll of an element in a frame, and the end of a capture whose element has left the frame's document, run as the frame's script.</summary>
+    [Theory]
+    [InlineData(SameOrigin)]
+    [InlineData(Sandboxed)]
+    public void WhatTheBridgeFiresAtAFramesElementsRunsAsTheFramesScript(string kind)
+    {
+        using var session = Start(
+            kind,
+            "var scroller = own.getElementById('scroller'), grip = own.getElementById('grip');" +
+            "scroller.addEventListener('scroll', function () { say('scrolled ' + as()); }); scroller.scrollTop = 50;" +
+            "grip.addEventListener('pointerdown', function (e) { grip.setPointerCapture(e.pointerId); });" +
+            "grip.addEventListener('pointermove', function () { grip.remove(); });" +
+            "own.addEventListener('lostpointercapture', function (e) { say('lost ' + (e.target === own) + ' ' + as()); });",
+            frameBody: "<div id=\"scroller\" style=\"overflow:auto\"><div id=\"content\"></div></div><span id=\"grip\">grip</span>",
+            boxes: new()
+            {
+                ["frame"] = new(0, 0, 400, 400),
+                ["scroller"] = new(10, 10, 100, 20),
+                ["content"] = new(10, 10, 100, 500),
+                ["grip"] = new(10, 200, 100, 30),
+            });
+        Assert.Equal("scrolled as the frame", Heard(session));
+
+        session.DispatchPointer(new PointerInput(PointerInputKind.Down, 20, 210) { Buttons = 1 });
+        session.DispatchPointer(new PointerInput(PointerInputKind.Move, 25, 212) { Buttons = 1 });
+        session.DispatchPointer(new PointerInput(PointerInputKind.Move, 30, 214) { Buttons = 1 });
+        session.DispatchPointer(new PointerInput(PointerInputKind.Up, 30, 214));
+
+        Assert.Equal("scrolled as the frame|lost true as the frame", Heard(session));
+    }
+
+    /// <summary>The page's visual viewport is the one every document has here; a frame's listener on it runs as the frame's script.</summary>
+    [Theory]
+    [InlineData(SameOrigin)]
+    [InlineData(Sandboxed)]
+    public void AFramesViewportListenerRunsAsTheFramesScript(string kind)
+    {
+        using var session = Start(
+            kind,
+            "visualViewport.addEventListener('scroll', function () { say('scrolled ' + as()); });",
+            pageBody: "<div id=\"pinned\" style=\"position:fixed;height:100000px\"></div>");
+        RunInPage(session, "visualViewport.scale = 2; document.getElementById('pinned').scrollIntoView({ block: 'end' });");
+
+        Assert.Equal("scrolled as the frame", Heard(session));
+    }
+
+    /// <summary>
+    /// What a frame's script sets off in the page runs as the page's script, which found the frame's document in its
+    /// place: a handler that notes a field's value as the field loses focus noted it in the frame that took the focus.
+    /// </summary>
+    [Theory]
+    [InlineData(SameOrigin)]
+    [InlineData(Sandboxed)]
+    public void WhatAFrameSetsOffInThePageRunsAsThePagesScript(string kind)
+    {
+        const string page =
+            "function whom() { return document.getElementById('secret') ? 'the page' : 'the frame'; }" +
+            "var field = document.getElementById('field'); field.focus();" +
+            "field.onblur = function () { note('the field blurred as ' + whom()); };" +
+            "addEventListener('blur', function () { note('the window blurred as ' + whom()); });" +
+            "addEventListener('popstate', function () { note('popstate as ' + whom()); });";
+
+        // Only a frame of the page's origin can do the second here, and it is the second of these in both.
+        var hash = kind == SameOrigin ? "parent.location.hash = 'x';" : "say('no popstate');";
+
+        Assert.Equal(
+            ["the field blurred as the page", "the window blurred as the page", kind == SameOrigin ? "popstate as the page" : "no popstate"],
+            Run(kind, "own.getElementById('input').focus(); " + hash,
+                pageBody: "<input id=\"field\">", pageScript: page, frameBody: "<input id=\"input\">").Split('|'));
+    }
+
+    /// <summary>What the page's script sets off in a frame of its origin runs as the frame's script, by the same rule.</summary>
+    [Fact]
+    public void WhatThePageSetsOffInAFrameRunsAsTheFramesScript()
+    {
+        using var session = Start(
+            SameOrigin,
+            "['fullscreenchange', 'change', 'focusin'].forEach(function (type) { own.addEventListener(type, function () { say(type + ' ' + as()); }); });",
+            frameBody: "<input type=\"checkbox\" id=\"check\">");
+        RunInPage(session,
+            "var theirs = document.getElementById('frame').contentDocument, check = theirs.getElementById('check');" +
+            "check.requestFullscreen(); check.click(); check.focus();");
+
+        Assert.Equal("fullscreenchange as the frame|change as the frame|focusin as the frame", Heard(session));
+    }
+
     // ---------------------------------------------------------------- documents without a window
+
+    /// <summary>
+    /// The events the bridge fires from a task of its own at an element of a document the frame made run as the frame's
+    /// script, for that document has no window to say whose they are.
+    /// </summary>
+    [Theory]
+    [InlineData(SameOrigin)]
+    [InlineData(Sandboxed)]
+    public void WhatTheBridgeFiresInAMadeDocumentRunsAsTheFramesScript(string kind)
+    {
+        var heard = Run(kind,
+            "var made = own.implementation.createHTMLDocument('');" +
+            "function add(name, types) { var e = made.body.appendChild(made.createElement(name)); types.split(' ').forEach(function (type) {" +
+            " e.addEventListener(type, function () { say(name + ' ' + type + ' ' + as()); }); }); return e; }" +
+            "add('details', 'toggle').open = true; var dialog = add('dialog', 'toggle close'); dialog.show(); dialog.close();" +
+            "var input = add('input', 'selectionchange'); input.value = 'text'; input.select(); add('iframe', 'load').srcdoc = 'x';").Split('|');
+
+        Assert.Equal(
+            ["details toggle as the frame", "dialog close as the frame", "dialog toggle as the frame", "iframe load as the frame", "input selectionchange as the frame"],
+            heard.Order(StringComparer.Ordinal));
+    }
 
     /// <summary>
     /// An iframe the frame puts anywhere but in its own document is a frame of the frame's: one in a sandboxed frame
@@ -339,6 +487,48 @@ public class FrameNodeOwnershipTests
                 $"({holder}).appendChild(inner); inner.contentWindow;"));
 
     /// <summary>
+    /// A document its frame has replaced keeps its origin and gives up its window: an iframe the frame's next document
+    /// puts in it cannot read the page, and an image in it stays empty, as in Chromium, which loads none there. It was
+    /// loaded, and its handler ran as the page's script.
+    /// </summary>
+    [Fact]
+    public void ADocumentItsFrameHasReplacedIsNotThePages()
+    {
+        using var session = Start(Sandboxed,
+            "if (!globalThis.kept) { globalThis.kept = { body: own.body, image: own.createElement('img') }; setTimeout(function () { location.replace('about:srcdoc'); }, 0); return; }" +
+            "var kept = globalThis.kept; kept.image.onload = kept.image.onerror = function () { say('an image ' + as()); };" +
+            "kept.image.src = 'data:image/test,%01';" +
+            "var inner = own.createElement('iframe'); inner.srcdoc = '<script>var t; try { t = parent.document.getElementById(\"secret\").textContent; } catch (e) { t = \"threw \" + e.name; } top.postMessage(t, \"*\")<\\/script>';" +
+            "kept.body.appendChild(inner); inner.contentWindow; globalThis.measure = function () { say(kept.image.naturalWidth); };");
+        session.SettleLoadWindow();
+        RunInPage(session, "globalThis.measure();");
+
+        Assert.Equal("threw SecurityError|0", Heard(session));
+    }
+
+    /// <summary>
+    /// No event is heard in a document its frame has replaced, whoever listens and whoever sets it off, as in Chromium:
+    /// one that was on its way when the document went, and those of what the frame's next document does there. An
+    /// observer of that document's own script is still told.
+    /// </summary>
+    [Theory]
+    [InlineData(SameOrigin)]
+    [InlineData(Sandboxed)]
+    public void NoEventIsHeardInADocumentItsFrameHasReplaced(string kind) =>
+        Assert.Equal(
+            "an observer as the frame",
+            Run(kind,
+                "function hear(name, target, types) { types.split(' ').forEach(function (type) { target.addEventListener(type, function () { say(name + ' ' + type + ' ' + as()); }); }); return target; }" +
+                "if (!globalThis.kept) { globalThis.kept = own.body;" +
+                " var late = hear('late details', own.body.appendChild(own.createElement('details')), 'toggle');" +
+                " setTimeout(function () { location.replace('about:srcdoc'); late.open = true; }, 0); return; }" +
+                "var body = globalThis.kept; new MutationObserver(function (records, observer) { observer.disconnect(); say('an observer ' + as()); }).observe(body, { childList: true });" +
+                "function add(name, types) { return hear(name, body.appendChild(body.ownerDocument.createElement(name)), types); }" +
+                "add('details', 'toggle').open = true; var dialog = add('dialog', 'toggle close'); dialog.show(); dialog.close();" +
+                "var input = add('input', 'selectionchange focus blur click change'); input.value = 'text'; input.select(); input.focus(); input.blur(); input.type = 'checkbox'; input.click();" +
+                "add('iframe', 'load').srcdoc = 'x';"));
+
+    /// <summary>
     /// The parent of an iframe in a document the frame made is the frame, not the page: its script finds the frame's
     /// document at <c>parent</c>, and the page's at <c>top</c>.
     /// </summary>
@@ -350,6 +540,23 @@ public class FrameNodeOwnershipTests
                 "window.marker = 'own'; var inner = own.createElement('iframe');" +
                 "inner.srcdoc = '<script>top.postMessage(parent.marker + \" \" + (parent !== top), \"*\")<\\/script>';" +
                 "own.implementation.createHTMLDocument('').body.appendChild(inner); inner.contentWindow;"));
+
+    /// <summary>
+    /// An observer of the document a frame had hears nothing more once the frame shows another: the page that kept a
+    /// node of it changes the node, and nobody's script runs as the page's.
+    /// </summary>
+    [Fact]
+    public void AnObserverIsNotCalledForADocumentItsFrameHasReplaced()
+    {
+        using var session = Start(
+            SameOrigin,
+            "new MutationObserver(function () { say('heard ' + as()); }).observe(box, { childList: true }); box.append('x');");
+        RunInPage(session,
+            "var frame = document.getElementById('frame'), kept = frame.contentDocument.getElementById('box'); kept.append('y');" +
+            "frame.srcdoc = 'next'; frame.contentWindow; kept.append('z'); note(kept.textContent.slice(-3));");
+
+        Assert.Equal("heard as the frame|xyz|heard as the frame", Heard(session));
+    }
 
     /// <summary>
     /// A script whose frame is given another document while it runs keeps the origin it had, where it had the page's

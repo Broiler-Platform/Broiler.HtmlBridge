@@ -95,9 +95,7 @@ public sealed partial class DomBridge
         if (source is null) return;
 
         var document = GetOwningDocument(element);
-        var frame = GetFrameForContentDocument(document);
-        var ownerWindow = frame is not null && _browsingContexts.TryGetSubWindow(frame, out var subWindow)
-            ? subWindow : WindowHandle;
+        var frame = FrameOf(element);
         var client = DocumentContextFor(element);
         var request = RequestContext.Subresource(client, RequestDestination.Image,
             CorsSettings.Parse(GetAttr(element, "crossorigin")));
@@ -156,9 +154,11 @@ public sealed partial class DomBridge
                 });
         }
 
+        // As the script of the image's document: the window was the page's for an image in a document without
+        // one, which a frame's script can make, and the handler it gave the image ran as the page's.
         void DispatchEvent(string eventType)
         {
-            RunWithWindowContext(ownerWindow, () =>
+            RunAsScriptOf(document, () =>
             {
                 WrapNode(element);
                 var evt = Realm.NewObject();
@@ -171,7 +171,7 @@ public sealed partial class DomBridge
         bool IsCurrent() => !_disposed && _images.TryGetValue(element, out var current) &&
             ReferenceEquals(current, state) && generation == state.Generation &&
             ReferenceEquals(document, GetOwningDocument(element)) &&
-            (frame is null || TryGetDocumentContext(document, out _));
+            TryGetDocumentContext(ResponsibleDocumentOf(document), out _);
     }
 
     Dom.Features.CanvasImageSource Dom.Features.ICanvasHost.ImageSource(JsValue value)

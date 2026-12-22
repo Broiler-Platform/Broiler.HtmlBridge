@@ -105,7 +105,9 @@ public sealed partial class DomBridge
             var evt = Realm.NewObject();
             Realm.DefineValue(evt, "type", JsValue.String("load"));
             Realm.DefineValue(evt, "bubbles", JsValue.False);
-            _eventDispatch.DispatchEventOnElement(element, evt);
+            // Most often from a task, which runs in the page's context: the onload of an iframe in a frame
+            // ran as the page's script.
+            DispatchAsScriptOfTarget(element, evt);
         }
         catch (Exception ex)
         {

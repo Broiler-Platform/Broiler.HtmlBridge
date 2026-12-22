@@ -480,7 +480,7 @@ public sealed partial class DomBridge : IDialogHost
             var evt = Realm.NewObject();
             Realm.DefineValue(evt, "type", JsValue.String("fullscreenchange"));
             Realm.DefineValue(evt, "bubbles", JsValue.True);
-            _eventDispatch.DispatchEventOnElement(target, evt);
+            DispatchAsScriptOfTarget(target, evt);
         }
         catch (Exception ex)
         {

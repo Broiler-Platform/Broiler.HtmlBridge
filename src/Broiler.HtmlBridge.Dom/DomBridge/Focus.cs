@@ -460,7 +460,7 @@ public sealed partial class DomBridge
             _ => false,
         };
 
-    /// <summary>A trusted <c>focus</c>, <c>blur</c>, <c>focusin</c> or <c>focusout</c> at <paramref name="target"/>, as its window's script.</summary>
+    /// <summary>A trusted <c>focus</c>, <c>blur</c>, <c>focusin</c> or <c>focusout</c> at <paramref name="target"/>, as its document's script.</summary>
     private void FireFocusEvent(DomElement target, string type, DomElement? related, bool byUser)
     {
         var realm = Realm;
@@ -470,7 +470,7 @@ public sealed partial class DomBridge
         Define(realm, evt, "detail", JsValue.Number(0));
         Define(realm, evt, "relatedTarget", related is null ? JsValue.Null : WrapNode(related));
 
-        RunFocusEvent(window, () => _eventDispatch.DispatchEventOnElement(target, evt), byUser);
+        RunFocusEvent(() => DispatchAsScriptOfTarget(target, evt), byUser);
     }
 
     /// <summary>A trusted <c>focus</c> or <c>blur</c> at the window of <paramref name="document"/>, when it has one.</summary>
@@ -486,17 +486,14 @@ public sealed partial class DomBridge
         Define(realm, evt, "detail", JsValue.Number(0));
         Define(realm, evt, "relatedTarget", JsValue.Null);
 
-        RunFocusEvent(window, () => _eventDispatch.DispatchEventOnWindow(window, evt), byUser);
+        RunFocusEvent(() => RunAsScriptOf(document, () => _eventDispatch.DispatchEventOnWindow(window, evt)), byUser);
     }
 
-    private void RunFocusEvent(JsValue window, Action dispatch, bool byUser)
+    private void RunFocusEvent(Action dispatch, bool byUser)
     {
         try
         {
-            if (window.IsObject && _browsingContexts.IsSubWindow(window))
-                RunWithWindowContext(window, dispatch);
-            else
-                dispatch();
+            dispatch();
         }
         catch (Exception ex)
         {

@@ -646,22 +646,16 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Dispatches <paramref name="evt"/> at <paramref name="target"/> as its window's script, as the end of
+    /// Dispatches <paramref name="evt"/> at <paramref name="target"/> as its document's script, as the end of
     /// a task: the microtask checkpoint follows, unless a script's call fired it (DomBridge/ScriptActivation.cs).
     /// Answers whether it was not cancelled.
     /// </summary>
     private bool DispatchKeyboardEvent(DomElement target, JsValue evt)
     {
         var allowed = true;
-        void Dispatch() => allowed = _eventDispatch.DispatchEventOnElement(target, evt).AsBoolean;
-
-        var window = WindowOfDocument(GetOwningDocument(target));
         try
         {
-            if (window.IsObject && _browsingContexts.IsSubWindow(window))
-                RunWithWindowContext(window, Dispatch);
-            else
-                Dispatch();
+            allowed = DispatchAsScriptOfTarget(target, evt);
         }
         catch (Exception ex)
         {
