@@ -39,7 +39,10 @@ public sealed partial class DomBridge
         }
 
         if (hasAnchorRef || hasAnchorSizeRef)
+        {
             SubstituteBoxVariables(element, cssProps);
+            DropFlowRelativeInsets(cssProps);
+        }
 
         // A box that uses both anchor-size() and anchor() insets is handed off as a unit — the
         // engine sizes then places it in one post-pass. Neither pure gate admits it (each excludes
@@ -176,6 +179,21 @@ public sealed partial class DomBridge
         // or overflows the ToList() copy. SnapshotChildren tolerates both.
         foreach (var child in SnapshotChildren(element))
             ResolveAnchorFunctions(child, anchorRegistry, positionTryRules);
+    }
+
+    private static readonly string[] FlowRelativeInsets =
+        ["inset-inline", "inset-inline-start", "inset-inline-end", "inset-block", "inset-block-start", "inset-block-end"];
+
+    /// <summary>
+    /// Takes the flow-relative insets out of <paramref name="declared"/>. The style engine has each of them by its
+    /// physical name as well, an <c>inset-inline-end</c> mostly by <c>right</c>, and the passes go by that. By the
+    /// other name, an <c>anchor()</c> was taken for the distance from the left or the top on every side; and as
+    /// the two are one property, that was written over the distance from the right.
+    /// </summary>
+    private static void DropFlowRelativeInsets(Dictionary<string, string> declared)
+    {
+        foreach (var name in FlowRelativeInsets)
+            declared.Remove(name);
     }
 
     // The box properties the anchor passes read, as lengths or to tell which sides are free.
