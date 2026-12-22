@@ -250,6 +250,11 @@ and where the fix would go.
   `rotate` or `scale` or a `content-visibility: auto` does in Chromium, measured, and the fixed element goes with the
   page then. Here it is placed by the window, unless a `transform`, a `contain` or a `will-change: transform` is around
   it: Broiler.CSS's `CssContainingBlock.CreatedByTransformContainOrWillChange` tells the layout engine and the bridge so.
+- **`offsetTop` under a body that is not in the corner.** The `offsetTop` and `offsetLeft` of what has the body for its
+  `offsetParent` count from the edge of that, on a page that is scrolled or not. In Chromium they count from the corner
+  of the document unless the body is positioned (measured), so under the margin that a body has when the page says
+  nothing they are 8 pixels short here. The rects are right. The fix would go into `TryGetSharedOffset`
+  (`DomBridge/LayoutMetrics.cs`).
 - **Where a scroll to the focus still differs** from Chromium's, measured. A `position: sticky` box is taken to
   be where it is laid out and not where it sticks, by `scrollIntoView()` as well, so a page scrolls up to a field
   in a header that is on the screen already. The layout does not say where text is, so the lines a text area
