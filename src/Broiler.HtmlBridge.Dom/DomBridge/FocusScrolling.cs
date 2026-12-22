@@ -83,10 +83,22 @@ public sealed partial class DomBridge
             return;
 
         // Worked out in one geometry pass, in which no script may run, and done after it: a scroll of the page
-        // runs the listeners of its visualViewport.
-        var scrolls = WithLayoutGeometryCache(() => (byCaret ? CaretLineOf(element) : DrawnBoxOf(element)) is { } box
-            ? ScrollsThatShow(box, byCaret ? null : element, scrollers, toMiddle, acrossWhenPartlyInView)
-            : []);
+        // runs the listeners of its visualViewport. From where things are with nothing scrolled: what each box has
+        // to be scrolled to does not depend on what it is scrolled to but for the rule.
+        var scrolls = WithLayoutGeometryCache(() =>
+        {
+            _measuresAsLaidOut = true;
+            try
+            {
+                return (byCaret ? CaretLineOf(element) : DrawnBoxOf(element)) is { } box
+                    ? ScrollsThatShow(box, byCaret ? null : element, scrollers, toMiddle, acrossWhenPartlyInView)
+                    : [];
+            }
+            finally
+            {
+                _measuresAsLaidOut = false;
+            }
+        });
         foreach (var (scroller, left, top) in scrolls)
             SetElementScrollOffsetsWithBehavior(scroller, left, top, clamp: false);
     }
@@ -121,7 +133,7 @@ public sealed partial class DomBridge
 
             // What is around it shows the box where it is drawn then, and as much of it as this one shows.
             var zoom = GetUsedZoomForElement(scroller);
-            across = across.MovedBy(-x * zoom).SeenIn(view.Across);
+            across = across.MovedBy(-x * zoom - LaidOutPastTheStartOf(scroller, GetComputedProps(scroller))).SeenIn(view.Across);
             down = down.MovedBy(-y * zoom).SeenIn(view.Down);
         }
 
@@ -145,7 +157,7 @@ public sealed partial class DomBridge
         if (margins is not null)
             target = new(target.Start - Inset(margins, "scroll-margin-" + start), target.End + Inset(margins, "scroll-margin-" + end));
 
-        var shown = view.MovedBy(offset * zoom);
+        var shown = view.MovedBy(offset * zoom + (vertical ? 0 : LaidOutPastTheStartOf(scroller, GetComputedProps(scroller))));
         shown = new(shown.Start + Inset(scroller, "scroll-padding-" + start), shown.End - Inset(scroller, "scroll-padding-" + end));
         var distance = DistanceIntoView(target, shown, toMiddle, whenPartlyInView);
         if (distance == 0)
@@ -228,15 +240,13 @@ public sealed partial class DomBridge
         if (ReferenceEquals(scroller, DocumentElement))
             return (new(0, _viewportWidth), new(0, _viewportHeight));
 
-        var frame = IsDocumentElement(scroller) ? GetOuterFrameElement(scroller) : null;
-        if (!TryGetSharedLayoutGeometry(frame ?? scroller, out var geometry))
+        if (ScrollportOf(scroller) is not { } box)
             return null;
 
         // A frame's content is laid out before the frame is transformed, and compared with it so.
-        var box = frame is null ? geometry.PaddingBox : geometry.ContentBox;
-        var (left, top, width, height) = frame is null
-            ? ApplyTransformChain(scroller, (box.Left, box.Top, box.Width, box.Height))
-            : (box.Left, box.Top, box.Width, box.Height);
+        var (left, top, width, height) = IsDocumentElement(scroller)
+            ? (box.Left, box.Top, box.Width, box.Height)
+            : ApplyTransformChain(scroller, (box.Left, box.Top, box.Width, box.Height));
         return (new(left, left + width), new(top, top + height));
     }
 

@@ -116,6 +116,7 @@ public sealed partial class DomBridge : IDisposable
         ResetInertness();
         ResetAutofocus();
         ResetScrollSteps();
+        ForgetScrolledBoxes();
         ResetSessionHistories();
 
         _messaging.ClearPorts();

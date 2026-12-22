@@ -47,14 +47,19 @@ public sealed partial class DomBridge
 
         try
         {
+            if (owner)
+                BringScrollsIntoRange();
+
             return evaluate();
         }
         finally
         {
             if (owner)
             {
-                // The shared-geometry snapshot is scoped to the same pass.
+                // The shared-geometry snapshot is scoped to the same pass, and so is where it has things drawn.
                 ClearSharedGeometrySnapshot();
+                _waysDrawn.Clear();
+                _contentShifts.Clear();
                 _layoutGeometryPassActive = false;
             }
         }
@@ -439,18 +444,56 @@ public sealed partial class DomBridge
     /// of the scroll range and <see cref="TryGetSharedScrollExtent"/> has to ask it to decide which
     /// way to measure overflow; the two disagreeing is exactly the bug that made a `vertical-rl`
     /// container report a scroll range of zero while its bounds were ready to go negative.
+    /// <para>
+    /// A page that writes no <c>writing-mode</c> has the initial <c>horizontal-tb</c>, which the
+    /// computed properties leave out. It used to be asked for by name, so a right-to-left box refused
+    /// every <c>scrollLeft</c> it can have unless the page wrote that too.
+    /// </para>
     /// </remarks>
     private bool AxisUsesReversedScrollDirection(DomElement element, bool vertical)
     {
         var props = GetComputedProps(element);
         var writingMode = props.GetValueOrDefault("writing-mode")?.Trim().ToLowerInvariant();
-        var isRtl = string.Equals(props.GetValueOrDefault("direction"), "rtl", StringComparison.OrdinalIgnoreCase);
+        var isRtl = IsRightToLeft(element, props);
         var isVertical = CssWritingMode.IsVertical(writingMode);
 
         return vertical
             ? isVertical && isRtl
-            : (isVertical && writingMode?.EndsWith("-rl", StringComparison.Ordinal) == true)
-                || (string.Equals(writingMode, "horizontal-tb", StringComparison.OrdinalIgnoreCase) && isRtl);
+            : isVertical ? writingMode?.EndsWith("-rl", StringComparison.Ordinal) == true : isRtl;
+    }
+
+    /// <summary>
+    /// Whether the lines of <paramref name="element"/> go from right to left: by its <c>direction</c>, or by the
+    /// <c>dir</c> attribute on it or around it, which the user agent's sheet makes one. The computed properties know
+    /// nothing of that.
+    /// </summary>
+    private bool IsRightToLeft(DomElement element, Dictionary<string, string> props)
+    {
+        var declared = props.GetValueOrDefault("direction")?.Trim();
+        for (var current = element; current is not null; current = DrawnParentOf(current))
+        {
+            // What the page's own style says, on this element or further in, wins over the attribute.
+            var byAttribute = GetAttr(current, "dir")?.Trim().ToLowerInvariant();
+            if (byAttribute is "rtl" or "ltr")
+                return declared is null || !DeclaresDirectionUpTo(current) ? byAttribute == "rtl" : IsRtl(declared);
+        }
+
+        return IsRtl(declared);
+
+        bool DeclaresDirectionUpTo(DomElement outermost)
+        {
+            for (var current = element; current is not null; current = DrawnParentOf(current))
+            {
+                if (DeclaredValueOf(current, "direction") is not null)
+                    return true;
+                if (ReferenceEquals(current, outermost))
+                    return false;
+            }
+
+            return false;
+        }
+
+        static bool IsRtl(string? direction) => string.Equals(direction, "rtl", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -563,7 +606,7 @@ public sealed partial class DomBridge
         WithLayoutGeometryCache(() =>
         {
             if (isRoot)
-                return (0, 0, GetViewportReferenceLength(element, vertical: false), GetViewportReferenceLength(element, vertical: true));
+                return RootRectOf(element);
 
             // An SVG shape is not in the CSS box tree, so the layout rect below is 0×0 for it. Its
             // geometry comes from its own attributes instead — the same resolution hit testing uses,
@@ -578,12 +621,7 @@ public sealed partial class DomBridge
         WithLayoutGeometryCache(() =>
         {
             if (isRoot)
-            {
-                return new (double, double, double, double)[]
-                {
-                    (0, 0, GetViewportReferenceLength(element, vertical: false), GetViewportReferenceLength(element, vertical: true))
-                };
-            }
+                return new (double, double, double, double)[] { RootRectOf(element) };
 
             if (TryGetSvgClientRect(element, out var svgRect))
                 return new (double, double, double, double)[] { svgRect };
@@ -597,7 +635,7 @@ public sealed partial class DomBridge
                     (double)sharedGeometry.BorderBox.Top,
                     sharedGeometry.BorderBox.Width * inverseZoom,
                     sharedGeometry.BorderBox.Height * inverseZoom);
-                var rendered = ApplyTransformChain(element, (unzoomed.Item1, unzoomed.Item2, unzoomed.Item3 * zoom, unzoomed.Item4 * zoom));
+                var rendered = WhereDrawn(element, (unzoomed.Item1, unzoomed.Item2, unzoomed.Item3 * zoom, unzoomed.Item4 * zoom));
                 return new (double, double, double, double)[] { rendered };
             }
 
@@ -613,16 +651,27 @@ public sealed partial class DomBridge
             return Array.Empty<(double, double, double, double)>();
         });
 
+    /// <summary>
+    /// The rect of a document's root element or body, of the size of its viewport: a frame that is scrolled has moved it,
+    /// so what else is in the frame is as far from it as ever.
+    /// </summary>
+    private (double Left, double Top, double Width, double Height) RootRectOf(DomElement element)
+    {
+        var root = GetOwningDocumentElement(element);
+        var (left, top) = TakesScrollsOff ? ContentShiftOf(root, GetComputedProps(root)) : default;
+        return (0 - left, 0 - top, GetViewportReferenceLength(element, vertical: false), GetViewportReferenceLength(element, vertical: true));
+    }
+
     private (double Left, double Top, double Width, double Height) ComputeRenderedRect(DomElement element)
     {
         var (Left, Top, Width, Height) = ComputeUnzoomedLayoutRect(element);
         var zoom = GetUsedZoomForElement(element);
 
         // getBoundingClientRect returns the VISUAL rect: the element's border box after every
-        // CSS transform on it and its ancestors (offsetWidth/offset* stay the untransformed layout
-        // box and read the snapshot directly). Apply the own+ancestor transform chain to the box
-        // corners; an untransformed chain returns the box unchanged, byte-identical to before.
-        return ApplyTransformChain(element, (Left, Top, Width * zoom, Height * zoom));
+        // CSS transform on it and its ancestors, and where the boxes around it are scrolled to
+        // (offsetWidth/offset* stay the untransformed, unscrolled layout box and read the snapshot
+        // directly). With neither, the box comes back unchanged.
+        return WhereDrawn(element, (Left, Top, Width * zoom, Height * zoom));
     }
 
     private (double Left, double Top, double Width, double Height) ComputeUnzoomedLayoutRect(DomElement element)

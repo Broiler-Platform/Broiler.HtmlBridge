@@ -148,17 +148,16 @@ public sealed partial class DomBridge
         {
             var measured = new List<InputHit>(chain.Count);
             DomElement? frame = null;
-            double originX = 0, originY = 0;
+            var intoDocument = Affine.Identity;
             foreach (var target in chain)
             {
-                var (left, top) = OffsetOriginOf(target, originX, originY);
-                measured.Add(new InputHit(target, frame, originX, originY, left, top));
+                measured.Add(HitAt(target, target, frame, intoDocument));
 
-                if (IsFrameContainerElement(target) && TryGetSharedLayoutGeometry(target, out var geometry))
+                if (IsFrameContainerElement(target) && TryGetSharedLayoutGeometry(target, out var geometry) &&
+                    IntoFrame(target, geometry.ContentBox) is { } intoFrame)
                 {
                     frame = target;
-                    originX = geometry.ContentBox.Left;
-                    originY = geometry.ContentBox.Top;
+                    intoDocument = intoDocument.Then(intoFrame);
                 }
             }
 

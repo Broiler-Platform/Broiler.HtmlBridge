@@ -194,7 +194,7 @@ public sealed partial class DomBridge
         Broiler.Layout.Engine.NativeZoom.Enabled = true;
         try
         {
-            var projection = CreateRenderProjection();
+            var projection = CreateRenderProjection(drawn: false);
             var viewport = new SizeF(_viewportWidth, _viewportHeight);
 
             // Native visual-viewport: hand the document-root
@@ -663,11 +663,14 @@ public sealed partial class DomBridge
     {
         Span<double> xs = [box.Left, box.Left + box.Width, box.Left + box.Width, box.Left];
         Span<double> ys = [box.Top, box.Top, box.Top + box.Height, box.Top + box.Height];
-        if (!TryApplyTransformChain(element, xs, ys))
-            return box;
+        return TryApplyTransformChain(element, xs, ys) ? BoundsOf(xs, ys) : box;
+    }
 
+    /// <summary>The axis-aligned rect around the points.</summary>
+    private static (double Left, double Top, double Width, double Height) BoundsOf(ReadOnlySpan<double> xs, ReadOnlySpan<double> ys)
+    {
         double minX = xs[0], maxX = xs[0], minY = ys[0], maxY = ys[0];
-        for (var i = 1; i < 4; i++)
+        for (var i = 1; i < xs.Length; i++)
         {
             minX = Math.Min(minX, xs[i]);
             maxX = Math.Max(maxX, xs[i]);
@@ -679,8 +682,8 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// Where (<paramref name="x"/>, <paramref name="y"/>) is in the border box of <paramref name="element"/>, counted
-    /// from the corner of that in the element's own CSS pixels, as if nothing had been transformed or zoomed; or null
-    /// for a point outside of the box as it is drawn.
+    /// from the corner of that in the element's own CSS pixels, as if nothing had been transformed, zoomed or scrolled;
+    /// or null for a point outside of the box as it is drawn.
     /// </summary>
     private (double X, double Y)? PointInBorderBox(DomElement element, double x, double y)
     {
@@ -691,7 +694,7 @@ public sealed partial class DomBridge
         // parallelogram of it, and the point is so far along either side.
         Span<double> xs = [left, left + width * zoom, left];
         Span<double> ys = [top, top, top + height * zoom];
-        TryApplyTransformChain(element, xs, ys);
+        MoveToWhereDrawn(element, xs, ys);
         var (acrossX, acrossY) = (xs[1] - xs[0], ys[1] - ys[0]);
         var (downX, downY) = (xs[2] - xs[0], ys[2] - ys[0]);
         var (fromX, fromY) = (x - xs[0], y - ys[0]);
@@ -727,23 +730,7 @@ public sealed partial class DomBridge
             if (SvgLocalName(current) == "foreignobject")
                 break;
 
-            var transformValue = GetElementTransformValue(current);
-            if (string.IsNullOrWhiteSpace(transformValue))
-                continue;
-
-            var (originX, originY) = GetTransformOriginDocumentSpace(current, out var boxWidth, out var boxHeight);
-            var matrix = ParseTransformFunctions(transformValue, boxWidth, boxHeight);
-            if (matrix.IsIdentity)
-                continue;
-
-            for (var i = 0; i < xs.Length; i++)
-            {
-                var dx = xs[i] - originX;
-                var dy = ys[i] - originY;
-                xs[i] = matrix.A * dx + matrix.C * dy + originX + matrix.E;
-                ys[i] = matrix.B * dx + matrix.D * dy + originY + matrix.F;
-            }
-            transformed = true;
+            transformed |= TryApplyTransform(current, xs, ys);
         }
 
         if (!transformed)
@@ -768,6 +755,32 @@ public sealed partial class DomBridge
                 untransformedYs.CopyTo(ys);
                 return false;
             }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Moves points, by document coordinates, to where the transform of <paramref name="element"/> itself draws them.
+    /// Answers whether it has one that moves anything.
+    /// </summary>
+    private bool TryApplyTransform(DomElement element, Span<double> xs, Span<double> ys)
+    {
+        var transformValue = GetElementTransformValue(element);
+        if (string.IsNullOrWhiteSpace(transformValue))
+            return false;
+
+        var (originX, originY) = GetTransformOriginDocumentSpace(element, out var boxWidth, out var boxHeight);
+        var matrix = ParseTransformFunctions(transformValue, boxWidth, boxHeight);
+        if (matrix.IsIdentity)
+            return false;
+
+        for (var i = 0; i < xs.Length; i++)
+        {
+            var dx = xs[i] - originX;
+            var dy = ys[i] - originY;
+            xs[i] = matrix.A * dx + matrix.C * dy + originX + matrix.E;
+            ys[i] = matrix.B * dx + matrix.D * dy + originY + matrix.F;
         }
 
         return true;

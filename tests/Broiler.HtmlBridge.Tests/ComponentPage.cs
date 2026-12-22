@@ -33,13 +33,14 @@ internal sealed class ComponentPage : IDisposable
     private const string PageUrl = "https://example.test/components";
 
     private const string Helpers =
-        "var notes = [], closedRoots = [];" +
+        // In a listener in a frame, document is that of the frame.
+        "var notes = [], closedRoots = [], notedIn = document;" +
         "function trees(root) { var found = [root]; root.querySelectorAll('*').forEach(function (e) { if (e.shadowRoot) found = found.concat(trees(e.shadowRoot)); }); return found; }" +
         "function $(id) { var all = closedRoots.reduce(function (list, root) { return list.concat(trees(root)); }, trees(document));" +
         " for (var i = 0; i < all.length; i++) { var e = all[i].querySelector('[id=\"' + id + '\"]'); if (e) return e; } return null; }" +
         "function nameOf(n) { return n === window ? 'window' : n === document ? 'document' : !n ? 'nothing' : n.nodeType === 11 ? n.host.id + '#' : n.id || n.nodeName.toLowerCase(); }" +
         "function node(name) { return name === 'window' ? window : name === 'document' ? document : name.slice(-1) === '#' ? $(name.slice(0, -1)).shadowRoot : $(name); }" +
-        "function note(text) { notes.push(String(text)); document.getElementById('out').textContent = notes.join('\\n'); }" +
+        "function note(text) { notes.push(String(text)); notedIn.getElementById('out').textContent = notes.join('\\n'); }" +
         "function listen(types, where, capture) { types.split(' ').forEach(function (type) { where.split(' ').forEach(function (name) {" +
         " node(name).addEventListener(type, function (e) { note(type + ' ' + name + ':' + nameOf(e.target) + (e.relatedTarget ? '<' + nameOf(e.relatedTarget) : '')); }, capture === true); }); }); }" +
         "function at() { return [[scrollX, scrollY]].concat([].map.call(arguments, function (id) { var e = $(id), w = e.contentWindow;" +
@@ -62,12 +63,21 @@ internal sealed class ComponentPage : IDisposable
     /// <param name="script">The page's script.</param>
     /// <param name="head">What is in its head.</param>
     /// <param name="size">How big the page is, when it is bigger than its window: <c>width,height</c>.</param>
-    internal ComponentPage(string body, string boxes = "", string script = "", string head = "", string? size = null)
+    /// <param name="laidOut">Called with each document that is laid out.</param>
+    internal ComponentPage(string body, string boxes = "", string script = "", string head = "", string? size = null,
+        Action<Broiler.Dom.DomDocument>? laidOut = null)
     {
         var declared = Boxes(size is null ? boxes : $"{boxes} root 0,0,{size}");
         var engine = new ScriptEngine(new DomBridgeFactory(new DomBridgeSessionOptions
         {
-            LayoutViewFactory = () => new DeclaredFrameLayoutView(declared) { LaidOut = () => Layouts++ },
+            LayoutViewFactory = () => new DeclaredFrameLayoutView(declared)
+            {
+                LaidOut = document =>
+                {
+                    Layouts++;
+                    laidOut?.Invoke(document);
+                },
+            },
         }));
 
         var place = string.Join(",", declared.Where(static box => box.Key != "root").Select(static box =>
@@ -96,6 +106,10 @@ internal sealed class ComponentPage : IDisposable
 
     /// <summary>Where the host shows the page, as the page has scrolled itself.</summary>
     internal (double X, double Y) Scrolled => _session.ViewportScroll;
+
+    /// <summary>Where the host is told the text field with the focus is.</summary>
+    internal (double X, double Y, double Width, double Height)? FocusedField =>
+        _session.FocusedTextField is { } focused ? (focused.X, focused.Y, focused.Width, focused.Height) : null;
 
     /// <summary>Gives the page's window another size.</summary>
     internal ComponentPage Resize(int width, int height)

@@ -23,7 +23,8 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// What <paramref name="hitTest"/> answers for the root element of the document that <paramref name="scope"/>
-    /// is, or is in, or null where that has no such point.
+    /// is, or is in, or null where that has no such point: one outside of its viewport, which a frame's has where the
+    /// frame shows it, as big as that is.
     /// </summary>
     private T? HitTestDocumentPoint<T>(DomNode scope, double x, double y, Func<DomElement, T?> hitTest)
         where T : class
@@ -42,12 +43,11 @@ public sealed partial class DomBridge
         if (documentElement == null)
             return null;
 
-        if (!DocumentHasViewport(documentElement))
+        if (!DocumentHasViewport(documentElement) || x < 0 || y < 0)
             return null;
 
-        var viewportWidth = GetViewportReferenceLength(documentElement, vertical: false);
-        var viewportHeight = GetViewportReferenceLength(documentElement, vertical: true);
-        if (viewportWidth <= 0 || viewportHeight <= 0 || x < 0 || y < 0 || x >= viewportWidth || y >= viewportHeight)
+        var inFrame = GetOuterFrameElement(documentElement) is not null;
+        if (!inFrame && !IsInViewport(GetViewportReferenceLength(documentElement, vertical: false), GetViewportReferenceLength(documentElement, vertical: true)))
             return null;
 
         // One geometry pass for the whole walk, not one per element. CollectHitTestMatches asks
@@ -69,7 +69,19 @@ public sealed partial class DomBridge
         // Nested calls already share the outermost pass, so every inner read now reuses this one
         // snapshot. Wrapping the private method covers both public entries (ISubDocumentHost and
         // IHitTestHost), which delegate here.
-        return WithLayoutGeometryCache(() => hitTest(documentElement));
+        return WithLayoutGeometryCache(() =>
+        {
+            if (inFrame)
+            {
+                var (width, height) = ScrollportSizeOf(documentElement, isRoot: true);
+                if (!IsInViewport(width, height))
+                    return null;
+            }
+
+            return hitTest(documentElement);
+        });
+
+        bool IsInViewport(double width, double height) => x < width && y < height;
     }
 
     /// <summary>
@@ -195,7 +207,8 @@ public sealed partial class DomBridge
     /// a table cell clip (measured).
     /// </para>
     /// <para>
-    /// <b>The clip</b> is the ancestor's padding box, after its own transforms and its ancestors': a
+    /// <b>The clip</b> is the ancestor's padding box, after its own transforms and its ancestors', and where
+    /// the boxes around it are scrolled to (DomBridge/ScrolledBoxes.cs): a
     /// selected reCAPTCHA tile's wrapper is scaled down, and clips to the box it is drawn in. The root
     /// element's overflow is the viewport's, and so is the body's while the root's is visible
     /// (CSS Overflow 3 §3.3), so neither clips as a box. Rounded corners are not followed: the clip is
@@ -304,7 +317,7 @@ public sealed partial class DomBridge
             return true;
 
         var padding = geometry.PaddingBox;
-        var (left, top, width, height) = ApplyTransformChain(ancestor, (padding.Left, padding.Top, padding.Width, padding.Height));
+        var (left, top, width, height) = WhereDrawn(ancestor, (padding.Left, padding.Top, padding.Width, padding.Height));
         return (!clipsX || x >= left && x < left + width) &&
                (!clipsY || y >= top && y < top + height);
     }

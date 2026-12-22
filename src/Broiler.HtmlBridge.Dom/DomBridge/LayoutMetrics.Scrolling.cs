@@ -109,9 +109,8 @@ public sealed partial class DomBridge
     {
         var props = GetComputedProps(scrollContainer);
         var writingMode = props.GetValueOrDefault("writing-mode")?.Trim().ToLowerInvariant();
-        var direction = props.GetValueOrDefault("direction");
         bool isVerticalWritingMode = CssWritingMode.IsVertical(writingMode);
-        bool isRtl = string.Equals(direction, "rtl", StringComparison.OrdinalIgnoreCase);
+        bool isRtl = IsRightToLeft(scrollContainer, props);
 
         var horizontal = ResolvePhysicalAxisAlignment(
             alignment: isVerticalWritingMode ? block : inline,
@@ -138,6 +137,10 @@ public sealed partial class DomBridge
     {
         var currentLeft = GetElementScrollOffset(element, vertical: false);
         var currentTop = GetElementScrollOffset(element, vertical: true);
+
+        // What is no number counts as 0, and so does an infinite one (CSSOM View, "normalize non-finite values").
+        left = left is { } x && !double.IsFinite(x) ? 0 : left;
+        top = top is { } y && !double.IsFinite(y) ? 0 : top;
 
         var nextLeft = left.HasValue ? (relative ? currentLeft + left.Value : left.Value) : currentLeft;
         var nextTop = top.HasValue ? (relative ? currentTop + top.Value : top.Value) : currentTop;
@@ -198,8 +201,7 @@ public sealed partial class DomBridge
                     var queuedPreviousTop = GetElementScrollOffset(element, vertical: true);
                     var queuedPreviousVisualPageLeft = trackVisualViewport ? GetVisualViewportPageOffset(vertical: false) : 0;
                     var queuedPreviousVisualPageTop = trackVisualViewport ? GetVisualViewportPageOffset(vertical: true) : 0;
-                    ScrollStateFor(element).Left.Set(targetLeft);
-                    ScrollStateFor(element).Top.Set(targetTop);
+                    StoreScrollOffset(element, targetLeft, targetTop);
                     NotifyVisualViewportScrollIfNeeded(queuedPreviousVisualPageLeft, queuedPreviousVisualPageTop, trackVisualViewport);
                     PendScrollEventIfMoved(element, queuedPreviousLeft, queuedPreviousTop);
                     PendScrollEndEventIfMoved(element, queuedPreviousLeft, queuedPreviousTop);
@@ -209,15 +211,13 @@ public sealed partial class DomBridge
 
             // Approximate smooth scrolling with a visible intermediate frame before
             // finishing on the next queued frame.
-            ScrollStateFor(element).Left.Set(previousLeft + ((targetLeft - previousLeft) / 2.0));
-            ScrollStateFor(element).Top.Set(previousTop + ((targetTop - previousTop) / 2.0));
+            StoreScrollOffset(element, previousLeft + ((targetLeft - previousLeft) / 2.0), previousTop + ((targetTop - previousTop) / 2.0));
             NotifyVisualViewportScrollIfNeeded(previousVisualPageLeft, previousVisualPageTop, trackVisualViewport);
             PendScrollEventIfMoved(element, previousLeft, previousTop);
             return;
         }
 
-        ScrollStateFor(element).Left.Set(targetLeft);
-        ScrollStateFor(element).Top.Set(targetTop);
+        StoreScrollOffset(element, targetLeft, targetTop);
         NotifyVisualViewportScrollIfNeeded(previousVisualPageLeft, previousVisualPageTop, trackVisualViewport);
         PendScrollEventIfMoved(element, previousLeft, previousTop);
         PendScrollEndEventIfMoved(element, previousLeft, previousTop);
@@ -266,8 +266,7 @@ public sealed partial class DomBridge
         if (AreClose(left, GetElementScrollOffset(root, vertical: false)) && AreClose(top, GetElementScrollOffset(root, vertical: true)))
             return false;
 
-        ScrollStateFor(root).Left.Set(left);
-        ScrollStateFor(root).Top.Set(top);
+        StoreScrollOffset(root, left, top);
         if (!ViewportScrollIsHeard())
             return false;
 
@@ -599,8 +598,9 @@ public sealed partial class DomBridge
     private (double MinLeft, double MaxLeft, double MinTop, double MaxTop) GetScrollBounds(DomElement element)
     {
         var isRoot = IsViewportElementForMetrics(element);
-        var maxLeft = Math.Max(0, GetScrollWidthForDomElement(element, isRoot) - GetClientWidthForDomElement(element, isRoot));
-        var maxTop = Math.Max(0, GetScrollHeightForDomElement(element, isRoot) - GetClientHeightForDomElement(element, isRoot));
+        var (clientWidth, clientHeight) = ScrollportSizeOf(element, isRoot);
+        var maxLeft = Math.Max(0, GetScrollWidthForDomElement(element, isRoot) - clientWidth);
+        var maxTop = Math.Max(0, GetScrollHeightForDomElement(element, isRoot) - clientHeight);
 
         // Shared with the overflow-extent measurement, which has to agree with this about which way
         // each axis grows — see AxisUsesReversedScrollDirection.
@@ -613,6 +613,18 @@ public sealed partial class DomBridge
         var boundedMaxTop = usesNegativeTop ? 0 : maxTop;
         return (minLeft, boundedMaxLeft, minTop, boundedMaxTop);
     }
+
+    /// <summary>
+    /// The size, in CSS pixels, <paramref name="element"/> shows its content in. A frame's viewport is as big as the
+    /// frame is laid out, which its style need not say, and a body that scrolls itself has a size of its own: both were
+    /// taken to be as big as the page's viewport, and scrolled less far for it than they go.
+    /// </summary>
+    private (double Width, double Height) ScrollportSizeOf(DomElement element, bool isRoot) =>
+        WithLayoutGeometryCache(() =>
+            isRoot && !IsRootOfPage(element) && (IsDocumentElement(element) || IsScrollContainer(element, GetComputedProps(element))) &&
+            ScrollportOf(element) is { } port
+                ? (UnzoomSharedExtent(port.Width, element), UnzoomSharedExtent(port.Height, element))
+                : (GetClientWidthForDomElement(element, isRoot), GetClientHeightForDomElement(element, isRoot)));
 
     private bool CanProgrammaticallyScrollSelectListBox(DomElement element, bool vertical)
     {

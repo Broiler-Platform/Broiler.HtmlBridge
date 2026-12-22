@@ -255,8 +255,8 @@ public class TrustedPointerInputTests
 internal sealed class DeclaredFrameLayoutView(IReadOnlyDictionary<string, System.Drawing.RectangleF> borderBoxesById)
     : Broiler.Layout.ILayoutView
 {
-    /// <summary>Called for each layout, by a test that counts them.</summary>
-    internal Action? LaidOut { get; init; }
+    /// <summary>Called for each layout with the document, by a test that counts them.</summary>
+    internal Action<Broiler.Dom.DomDocument>? LaidOut { get; init; }
 
     public IReadOnlyDictionary<Broiler.Dom.DomElement, Broiler.Layout.BoxGeometry> GetGeometry(
         Broiler.Dom.DomDocument document,
@@ -264,7 +264,7 @@ internal sealed class DeclaredFrameLayoutView(IReadOnlyDictionary<string, System
         string baseUrl,
         Func<Broiler.Dom.DomElement, Broiler.Dom.DomDocument?>? contentDocumentResolver = null)
     {
-        LaidOut?.Invoke();
+        LaidOut?.Invoke(document);
         var geometry = new Dictionary<Broiler.Dom.DomElement, Broiler.Layout.BoxGeometry>(ReferenceEqualityComparer.Instance);
         Collect(document, geometry, contentDocumentResolver, depth: 0);
         return geometry;

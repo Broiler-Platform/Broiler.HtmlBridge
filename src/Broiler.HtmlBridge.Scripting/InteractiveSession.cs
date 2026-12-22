@@ -412,8 +412,9 @@ public sealed class InteractiveSession : IDisposable
     /// <summary>
     /// A number that changes whenever what the page renders may have: its document or one of its
     /// frames' changed, or the bridge's own state the renderer is handed -- inline styles, form values,
-    /// style sheets. A host compares it across the input it delivers, a move above all, to serialize
-    /// and render the page again only when there is something new to show.
+    /// style sheets, what a box or a frame is scrolled to. A host compares it across the input it delivers,
+    /// a move above all, to serialize and render the page again only when there is something new to show. The
+    /// page's own viewport, which the host scrolls (<see cref="ViewportScroll"/>), does not count.
     /// </summary>
     public long RenderVersion => _disposed || _bridge is not DomBridge bridge ? 0 : bridge.RenderVersion;
 
@@ -549,7 +550,9 @@ public sealed class InteractiveSession : IDisposable
     }
 
     /// <summary>
-    /// Serialises the current DOM state without executing any callbacks.
+    /// Serialises the current DOM state without executing any callbacks. Where boxes and frames are scrolled
+    /// to is in it, for the renderer to draw them so; the page's own viewport is the host's to scroll
+    /// (<see cref="ViewportScroll"/>).
     /// </summary>
     public string CurrentHtml()
     {

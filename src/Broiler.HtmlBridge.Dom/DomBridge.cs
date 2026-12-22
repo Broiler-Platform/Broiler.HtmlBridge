@@ -235,22 +235,30 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
     public int ViewportWidth
     {
         get => _viewportWidth;
-        set => _viewportWidth = value > 0 ? value : DefaultViewportWidth;
+        set
+        {
+            _scrollsInDoubt |= value != _viewportWidth;
+            _viewportWidth = value > 0 ? value : DefaultViewportWidth;
+        }
     }
 
     /// <inheritdoc cref="ViewportWidth"/>
     public int ViewportHeight
     {
         get => _viewportHeight;
-        set => _viewportHeight = value > 0 ? value : DefaultViewportHeight;
+        set
+        {
+            _scrollsInDoubt |= value != _viewportHeight;
+            _viewportHeight = value > 0 ? value : DefaultViewportHeight;
+        }
     }
 
     /// <summary>The event loop's virtual clock: ms from document start, as far as its timers have run.</summary>
     internal double VirtualNowMs => _eventLoop.VirtualNowMs;
 
     // Changes to what this page renders that its DOM does not record -- a form control's state, a
-    // style sheet's rules -- and how deep the bridge is in building a render projection, whose copies
-    // of that state are not changes.
+    // style sheet's rules, where a box is scrolled to -- and how deep the bridge is in building a render
+    // projection, whose copies of that state are not changes.
     private long _renderStateChanges;
     private long _userActionRenderChanges;
     private int _renderProjectionDepth;
@@ -270,7 +278,10 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
         if (userActionOnly)
             _userActionRenderChanges++;
         if (affectsLayout)
+        {
+            _scrollsInDoubt = true;
             BridgeRuntimeStateEpoch.Bump();
+        }
     }
 
     /// <summary>

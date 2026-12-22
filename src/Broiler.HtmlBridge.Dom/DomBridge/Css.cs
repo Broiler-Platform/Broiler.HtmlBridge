@@ -134,7 +134,10 @@ public sealed partial class DomBridge
         };
 
         if (changesSheets)
+        {
             ClearComputedPropsCache();
+            _scrollsInDoubt = true;
+        }
 
         static bool HoldsStyleSheetOwner(IReadOnlyList<DomNode>? nodes) =>
             nodes is not null &&

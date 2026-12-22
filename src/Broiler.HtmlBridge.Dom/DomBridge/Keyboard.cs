@@ -280,7 +280,10 @@ public sealed partial class DomBridge
             _changeBaseline = _formState.GetEffectiveValue(field);
         }
 
+        // What is typed into a field makes no box another size, so no scrolled one has to be looked at for it.
+        var scrollsInDoubt = _scrollsInDoubt;
         _formState.SetDirtyValue(field, value);
+        _scrollsInDoubt = scrollsInDoubt;
         _fieldEditedByUser = true;
         MarkUserEdited(field);
         PlaceCaretAfterUserEdit(field);
@@ -356,7 +359,7 @@ public sealed partial class DomBridge
         var document = GetOwningDocument(element);
         var frame = GetFrameForContentDocument(document);
         var window = WindowOfDocument(document);
-        var hit = new InputHit(element, frame, 0, 0, 0, 0) { Window = window };
+        var hit = new InputHit(element, frame, Affine.Identity, 0, 0) { Window = window };
         var input = new PointerInput(PointerInputKind.Up, 0, 0)
         {
             CtrlKey = key.CtrlKey,
@@ -696,7 +699,7 @@ public sealed partial class DomBridge
         var type = field.TagName.Equals("textarea", StringComparison.OrdinalIgnoreCase)
             ? "textarea"
             : TryGetAttribute(field, "type", out var declared) && declared.Trim().Length > 0 ? declared.Trim().ToLowerInvariant() : "text";
-        var (left, top, width, height) = WithLayoutGeometryCache(() => GetBoundingClientRectForDomElement(field, isRoot: false));
+        var (left, top, width, height) = WithLayoutGeometryCache(() => WhereDrawnOnPage(field));
         var inFrame = GetFrameForContentDocument(GetOwningDocument(field)) is not null;
         var selection = SelectionOf(field);
         return new FocusedTextField(type, _formState.GetEffectiveValue(field), inFrame)

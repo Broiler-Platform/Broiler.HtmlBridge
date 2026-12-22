@@ -444,7 +444,7 @@ public sealed partial class DomBridge : ISubWindowHost
         GetInheritedSubDocumentBaseUrl(container);
 
     double ISubWindowHost.GetElementScrollOffset(DomElement element, bool vertical) =>
-        GetElementScrollOffset(element, vertical);
+        GetScrollOffsetAfterLayout(element, vertical);
 
     void ISubWindowHost.SetElementScroll(DomElement element, double? left, double? top, bool relative, string? behavior) =>
         SetElementScrollOffsetsWithBehavior(element, left, top, relative: relative, clamp: false, behavior: behavior);

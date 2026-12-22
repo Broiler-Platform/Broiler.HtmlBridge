@@ -188,6 +188,11 @@ public sealed partial class DomBridge
 
                 if ((clips || isDocScrollingElement) && el.ChildNodes.Count > 0)
                 {
+                    // The engine moves what is in the box by how far that is from where it laid it out,
+                    // which for a right-to-left box is not what its scrollLeft counts (ScrolledBoxes.cs).
+                    if (scrollLeft != 0)
+                        scrollLeft += WithLayoutGeometryCache(() => LaidOutPastTheStartOf(el, props)) * scrollScale;
+
                     // Hand the scroll offset to the Broiler.Layout engine via data attributes
                     // instead of DOM-shifting the content. The engine's scroll post-pass
                     // (CssBox.RunScrollSimulation) translates the container's content and its
@@ -198,11 +203,9 @@ public sealed partial class DomBridge
                     // with a scrollable root (tall content) documentElement.scrollTop resolves
                     // normally and the engine translation matches. The handoff is unconditional.
                     if (scrollTop != 0)
-                        SetAttr(el, "data-broiler-scroll-top",
-                            scrollTop.ToString(CultureInfo.InvariantCulture));
+                        SetAttr(el, ScrollTopAttr, scrollTop.ToString(CultureInfo.InvariantCulture));
                     if (scrollLeft != 0)
-                        SetAttr(el, "data-broiler-scroll-left",
-                            scrollLeft.ToString(CultureInfo.InvariantCulture));
+                        SetAttr(el, ScrollLeftAttr, scrollLeft.ToString(CultureInfo.InvariantCulture));
 
                     // Recurse into children (nested scroll containers) and skip the DOM-shift.
                     for (int i = 0; i < el.ChildNodes.Count; i++)
