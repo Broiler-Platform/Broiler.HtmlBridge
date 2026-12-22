@@ -90,6 +90,8 @@ public class PointerHoverLayoutTests
     [Theory]
     [InlineData("tr:hover > td { background-color: rgb(238, 238, 238); }")]
     [InlineData("@scope (tr:hover) { td { background-color: rgb(238, 238, 238); } } @scope (tr) { td { padding: 10px; } }")]
+    // This one is about the device, and a hover changes nothing in it.
+    [InlineData("tr:hover > td { background-color: rgb(238, 238, 238); } @media (hover:hover) { td { padding: 10px; } }")]
     public void AHoverTheSheetsOnlyPaintLaysNothingOut(string hoverRule)
     {
         var count = new LayoutCount();
