@@ -81,7 +81,9 @@ public sealed class InteractiveSession : IDisposable
     /// given (<see cref="SetViewport"/>), and followed into a frame. A press is <c>pointerdown</c> and
     /// <c>mousedown</c>, and moves focus; a release is <c>pointerup</c>, <c>mouseup</c> and then
     /// <c>click</c> (with a checkbox's, a radio button's or a label's activation), <c>dblclick</c> after
-    /// a double click's second, or <c>auxclick</c> for another button. A move is the boundary events of
+    /// a double click's second, or <c>auxclick</c> for another button. A link is the host's to follow, by
+    /// its box, but for one in an image map, which has none: the page follows that itself, and says so
+    /// (<see cref="PointerInputResult.Handled"/>). A move is the boundary events of
     /// what the pointer left and reached, then <c>pointermove</c> and <c>mousemove</c>; a leave, the
     /// boundary events alone. Every one has <c>isTrusted</c> true.
     /// </para>

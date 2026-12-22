@@ -21,10 +21,17 @@ public sealed partial class DomBridge
     private DocumentRuntimeState DocumentStateFor(DomNode node) =>
         _documentRuntimeStates.GetValue(node, static _ => new DocumentRuntimeState());
 
-    private IReadOnlyList<DomElement> HitTestDocumentPoint(DomNode docRoot, double x, double y)
+    /// <summary>
+    /// What <paramref name="hitTest"/> answers for the root element of the document that <paramref name="scope"/>
+    /// is, or is in, or null where that has no such point.
+    /// </summary>
+    private T? HitTestDocumentPoint<T>(DomNode scope, double x, double y, Func<DomElement, T?> hitTest)
+        where T : class
     {
         if (!double.IsFinite(x) || !double.IsFinite(y))
-            return [];
+            return null;
+
+        var docRoot = scope is DomShadowRoot ? GetOwningDocument(scope) : scope;
 
         // docRoot may be a canonical DomDocument (regime-B) — resolve the
         // documentElement from its element children; only an element docRoot can itself be one.
@@ -33,15 +40,15 @@ public sealed partial class DomBridge
             : ChildElements(docRoot).FirstOrDefault(c => !c.TagName.StartsWith('#'));
 
         if (documentElement == null)
-            return [];
+            return null;
 
         if (!DocumentHasViewport(documentElement))
-            return [];
+            return null;
 
         var viewportWidth = GetViewportReferenceLength(documentElement, vertical: false);
         var viewportHeight = GetViewportReferenceLength(documentElement, vertical: true);
         if (viewportWidth <= 0 || viewportHeight <= 0 || x < 0 || y < 0 || x >= viewportWidth || y >= viewportHeight)
-            return [];
+            return null;
 
         // One geometry pass for the whole walk, not one per element. CollectHitTestMatches asks
         // every element in the tree for its border box, and each of those reads went through
@@ -62,7 +69,7 @@ public sealed partial class DomBridge
         // Nested calls already share the outermost pass, so every inner read now reuses this one
         // snapshot. Wrapping the private method covers both public entries (ISubDocumentHost and
         // IHitTestHost), which delegate here.
-        return WithLayoutGeometryCache<IReadOnlyList<DomElement>>(() => HitTest(documentElement, x, y));
+        return WithLayoutGeometryCache(() => hitTest(documentElement));
     }
 
     /// <summary>
@@ -71,9 +78,18 @@ public sealed partial class DomBridge
     /// </summary>
     private IReadOnlyList<DomElement> ElementsAt(DomNode scope, double x, double y) =>
     [
-        .. HitTestDocumentPoint(scope is DomShadowRoot ? GetOwningDocument(scope) : scope, x, y)
+        .. (HitTestDocumentPoint(scope, x, y, root => HitTest(root, x, y)) ?? [])
             .Select(hit => Retarget(hit, scope)).OfType<DomElement>().Distinct(),
     ];
+
+    /// <summary>
+    /// What <c>elementFromPoint</c> of <paramref name="scope"/> answers: the element that a press at the point goes
+    /// to, as it is seen from there. It is the topmost one, or an area of its map (DomBridge/ImageMaps.cs).
+    /// </summary>
+    private DomElement? ElementAt(DomNode scope, double x, double y) =>
+        HitTestDocumentPoint(scope, x, y, root => TargetAt(HitTest(root, x, y)[0], x, y)) is { } target
+            ? Retarget(target, scope) as DomElement
+            : null;
 
     /// <summary>
     /// The elements under <paramref name="root"/> that cover a point, topmost first, those in shadow trees
@@ -118,9 +134,6 @@ public sealed partial class DomBridge
 
     private bool IsElementHitTestCandidate(DomElement element, Shown shown, double x, double y)
     {
-        if (IsAreaElement(element))
-            return IsImageMapAreaHit(element, x, y);
-
         if (shown != Shown.Visible)
             return false;
 
@@ -398,94 +411,6 @@ public sealed partial class DomBridge
                 : fontSize;
 
         return Math.Min(40, markerCore + 8);
-    }
-
-    private bool IsImageMapAreaHit(DomElement area, double x, double y)
-    {
-        var image = FindAssociatedImageMapImage(area);
-        if (image == null)
-            return false;
-
-        var imageRect = GetBoundingClientRectForDomElement(image, isRoot: false);
-        if (imageRect.Width <= 0 || imageRect.Height <= 0)
-            return false;
-
-        var localX = x - imageRect.Left;
-        var localY = y - imageRect.Top;
-        if (localX < 0 || localY < 0 || localX >= imageRect.Width || localY >= imageRect.Height)
-            return false;
-
-        var (ScaleX, ScaleY) = GetImageMapCoordinateScale(image, imageRect);
-        var scaledX = ScaleX > 0 ? localX / ScaleX : localX;
-        var scaledY = ScaleY > 0 ? localY / ScaleY : localY;
-        return IsPointInsideAreaShape(area, scaledX, scaledY);
-    }
-
-    private DomElement? FindAssociatedImageMapImage(DomElement area)
-    {
-        var map = ParentEl(area);
-        if (map == null || !string.Equals(map.TagName, "map", StringComparison.OrdinalIgnoreCase))
-            return null;
-
-        var mapName = GetAttr(map, "name");
-        if (string.IsNullOrWhiteSpace(mapName))
-            mapName = GetAttr(map, "id");
-        if (string.IsNullOrWhiteSpace(mapName))
-            return null;
-
-        var expectedUseMap = "#" + mapName.Trim();
-        foreach (var candidate in EnumerateDomDescendants(GetOwningDocumentElement(area)))
-        {
-            if (!string.Equals(candidate.TagName, "img", StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            var useMap = GetAttr(candidate, "usemap")?.Trim();
-            if (string.Equals(useMap, expectedUseMap, StringComparison.OrdinalIgnoreCase))
-                return candidate;
-        }
-
-        return null;
-    }
-
-    private IEnumerable<DomElement> EnumerateDomDescendants(DomElement root)
-    {
-        foreach (var child in ChildElements(root))
-        {
-            if (child.TagName.StartsWith('#'))
-                continue;
-
-            yield return child;
-            foreach (var descendant in EnumerateDomDescendants(child))
-                yield return descendant;
-        }
-    }
-
-    private (double ScaleX, double ScaleY) GetImageMapCoordinateScale(
-        DomElement image,
-        (double Left, double Top, double Width, double Height) imageRect)
-    {
-        var widthBasis = ParsePositiveDouble(GetAttr(image, "width"));
-        var heightBasis = ParsePositiveDouble(GetAttr(image, "height"));
-
-        return (
-            widthBasis > 0 ? imageRect.Width / widthBasis : 1,
-            heightBasis > 0 ? imageRect.Height / heightBasis : 1);
-    }
-
-    private bool IsPointInsideAreaShape(DomElement area, double x, double y)
-    {
-        var shape = GetAttr(area, "shape")?.Trim().ToLowerInvariant();
-        if (string.IsNullOrEmpty(shape))
-            shape = "rect";
-
-        var coords = ParseAreaCoords(GetAttr(area, "coords"));
-        return shape switch
-        {
-            "default" => true,
-            "circle" => coords.Count >= 3 && IsPointInsideCircleArea(coords, x, y),
-            "poly" or "polygon" => coords.Count >= 6 && IsPointInsidePolygonArea(coords, x, y),
-            _ => coords.Count >= 4 && IsPointInsideRectArea(coords, x, y)
-        };
     }
 
     private bool IsPointInsideRoundedHitRect(DomElement element,

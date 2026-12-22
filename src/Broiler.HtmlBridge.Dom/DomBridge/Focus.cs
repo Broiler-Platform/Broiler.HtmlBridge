@@ -403,6 +403,10 @@ public sealed partial class DomBridge
     /// </summary>
     private bool IsFocusable(DomElement element)
     {
+        // An area of an image map has no box: whether it can have focus is up to its image (DomBridge/ImageMaps.cs).
+        if (IsAreaElement(element))
+            return IsFocusableArea(element);
+
         if (!element.IsConnected || element.TagName.StartsWith('#') || IsDisabledFormControl(element) ||
             !IsElementRenderedForHitTesting(element) || IsReplacedByShadowTree(element) || IsInert(element))
         {

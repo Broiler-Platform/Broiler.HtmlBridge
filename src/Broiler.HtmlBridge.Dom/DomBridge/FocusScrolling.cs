@@ -50,9 +50,12 @@ public sealed partial class DomBridge
         }
     }
 
-    /// <summary>Scrolls to <paramref name="element"/>, which gets the focus.</summary>
+    /// <summary>Scrolls to <paramref name="element"/>, which gets the focus: to its image when it is an area of one (measured).</summary>
     private void ScrollToFocused(DomElement element)
     {
+        if (IsAreaElement(element) && ImageOf(element) is { } image)
+            element = image;
+
         // What shows a document of its own is not scrolled to (measured).
         if (element.TagName.ToLowerInvariant() is "iframe" or "frame" or "embed" || GetContentDocument(element) is not null)
             return;

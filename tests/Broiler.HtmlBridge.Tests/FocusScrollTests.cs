@@ -151,6 +151,7 @@ public class FocusScrollTests
     [InlineData("<button id=\"c\">x</button>", "c 20,755,100,20", 762, "c 0")]
     [InlineData("<div id=\"c\" tabindex=\"0\"><i id=\"i\">x</i></div>", "c 20,100,200,1000 i 30,400,50,20", 410, "c 0")]
     [InlineData("<div id=\"c\" tabindex=\"0\"><i id=\"i\">x</i></div>", "c 20,3000,200,20 i 30,400,50,20", 410, "c 0")]
+    [InlineData("<img id=\"i\" usemap=\"#m\"><map name=\"m\"><area id=\"c\" href=\"#x\" coords=\"0,0,200,100\"></map>", "i 20,740,200,100", 760, "c 0")]
     [InlineData("<div id=\"h\"><template shadowrootmode=\"open\" shadowrootdelegatesfocus><i id=\"i\">x</i><input id=\"c\"></template></div>",
         "h 20,100,200,20 i 20,100,100,20 c 30,2100,100,20", 110, "h>c 1726")]
     [InlineData("<div id=\"h\"><template shadowrootmode=\"open\" shadowrootdelegatesfocus><i id=\"i\">x</i><input id=\"c\"></template></div>",
@@ -423,6 +424,27 @@ public class FocusScrollTests
         using var page = Page("<table id=\"t\" style=\"border-spacing: 0\"><tr id=\"c\" tabindex=\"0\" style=\"position: static\"><td id=\"d\" style=\"position: static\">x</td></tr></table>", boxes);
 
         Assert.Equal("c 2691", page.Do("$('c').focus()").Ask("focused() + ' ' + at()"));
+    }
+
+    /// <summary>
+    /// An area of an image map has no box: it is scrolled to as its image is, with what scrolls that, wherever the area is on
+    /// it and the map is in the page.
+    /// </summary>
+    [Theory]
+    [InlineData("i 20,3000,200,100", "", "c 2666/0")]
+    [InlineData("i 20,740,200,100", "", "c 72/0")]
+    [InlineData("i 20,740,200,100", "scroll-margin: 30px", "c 102/0")]
+    [InlineData("i 20,300,200,100", "", "c 0/0")]
+    [InlineData("i 900,300,200,100", "", "c 0/0")]
+    public void AnAreaIsWhereItsImageIs(string image, string style, string expected)
+    {
+        using var page = Page(
+            "<button id=\"a\">x</button><div id=\"b\" style=\"overflow: auto\"><div id=\"fill\"></div><map name=\"m\"><area id=\"c\" href=\"#x\" coords=\"0,80,20,100\"></map></div>" +
+            $"<img id=\"i\" usemap=\"#m\" style=\"{style}\">", "a 20,40,100,20 b 20,100,300,200 fill 20,100,1,2000 " + image);
+
+        Assert.Equal(expected, page.Do("$('c').focus()").Ask("focused() + ' ' + at('b')"));
+        page.Do("$('a').focus(); scrollTo(0, 0)");
+        Assert.Equal(expected, page.Key("Tab").Ask("focused() + ' ' + at('b')"));
     }
 
     /// <summary>

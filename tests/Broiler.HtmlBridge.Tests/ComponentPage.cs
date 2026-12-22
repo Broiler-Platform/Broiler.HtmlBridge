@@ -104,6 +104,12 @@ internal sealed class ComponentPage : IDisposable
         return this;
     }
 
+    /// <summary>What the host was told of the last press, release or move.</summary>
+    internal PointerInputResult Result { get; private set; }
+
+    /// <summary>Where the page asked its host to go since this was last asked, or null.</summary>
+    internal string? Navigation() => _session.TakePendingNavigation()?.Url;
+
     internal ComponentPage Move(double x, double y) =>
         Point(new PointerInput(PointerInputKind.Move, x, y) { Buttons = _buttons });
 
@@ -158,7 +164,7 @@ internal sealed class ComponentPage : IDisposable
 
     private ComponentPage Point(PointerInput input)
     {
-        _session.DispatchPointer(input with { ScrollX = Scrolled.X, ScrollY = Scrolled.Y });
+        Result = _session.DispatchPointer(input with { ScrollX = Scrolled.X, ScrollY = Scrolled.Y });
         Settle();
         return this;
     }
