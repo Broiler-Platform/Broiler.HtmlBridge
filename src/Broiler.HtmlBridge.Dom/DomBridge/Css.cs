@@ -314,6 +314,8 @@ public sealed partial class DomBridge
     // and both host contracts that reach this (IComputedStyleHost, ISubWindowHost) name it that way.
     private JsValue BuildComputedStyleObject(DomElement? element, string? pseudoElement = null)
     {
+        // getComputedStyle(e, null) asks for the style of the element itself, and comes here with the text "null".
+        pseudoElement = CssStyleEngine.NormalizePseudoElement(pseudoElement);
         var map = BuildComputedStyleMap(element, pseudoElement);
         // `overlay` (CSS Position 4) is UA-controlled — it is not in the author cascade, so the
         // engine map never carries it. Surface its computed value for getComputedStyle here (copying
@@ -474,9 +476,10 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Puts the user-agent stylesheet's <c>display</c> into a <c>getComputedStyle</c> map, and the
+    /// Puts the user-agent stylesheet's <c>display</c> into a <c>getComputedStyle</c> map, the
     /// <c>direction</c> the element has from its <c>dir</c> attribute or from what it is in
-    /// (<see cref="IsRightToLeft"/>).
+    /// (<see cref="IsRightToLeft"/>), its <c>overflow</c> (<see cref="UsedOverflowOf"/>) and the limits of the size
+    /// of a modal dialog.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -496,6 +499,12 @@ public sealed partial class DomBridge
     /// with the explicit-<c>inherit</c> fold and the UA seed already applied, and it is memoised per
     /// element. So an author or inline <c>display</c> still wins — the seed is non-clobbering — and
     /// the two paths cannot answer differently about what an element's display is.
+    /// </para>
+    /// <para>
+    /// <b>Scripts look for the box that scrolls an element by <c>overflow-x</c> and <c>overflow-y</c></b>, and went past
+    /// it. The engine's map knows of no modal dialog, popover, text area, list box or table, and that of Broiler.CSS
+    /// 0.1.0-preview.20 has <c>visible</c> on both axes of a box with <c>overflow: auto</c>. They are answered with
+    /// what the box does, by all five names.
     /// </para>
     /// </remarks>
     private void ApplyUserAgentDefaultsToComputedStyle(DomElement element, Dictionary<string, string> map)
@@ -520,7 +529,33 @@ public sealed partial class DomBridge
                 }
             }
         }
+
+        var (overflowX, overflowY) = UsedOverflowOf(element, computedProps);
+        map["overflow"] = OverflowOfBoth(overflowX, overflowY);
+        SetOnAxes("overflow-x", overflowX, "overflow-y", overflowY, "overflow-inline", "overflow-block");
+
+        // dialog:modal { max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em) }
+        if (IsModalDialog(element))
+        {
+            var limit = FormattableString.Invariant($"calc(100% - {6 + 2 * ResolveFontSizeForElement(element):G6}px)");
+            SetOnAxes(
+                "max-width", computedProps.ContainsKey("max-width") ? map["max-width"] : limit,
+                "max-height", computedProps.ContainsKey("max-height") ? map["max-height"] : limit,
+                "max-inline-size", "max-block-size");
+        }
+
+        void SetOnAxes(string x, string valueX, string y, string valueY, string inline, string block)
+        {
+            var isVertical = CssWritingMode.IsVertical(map.GetValueOrDefault("writing-mode"));
+            map[x] = valueX;
+            map[y] = valueY;
+            map[inline] = isVertical ? valueY : valueX;
+            map[block] = isVertical ? valueX : valueY;
+        }
     }
+
+    /// <summary>The value of the <c>overflow</c> shorthand for a box with <paramref name="x"/> and <paramref name="y"/> on its axes.</summary>
+    private static string OverflowOfBoth(string x, string y) => x == y ? x : $"{x} {y}";
 
     /// <summary>
     /// Whether the <c>direction</c> <paramref name="element"/> computes to is <c>rtl</c>: what it declares, else
