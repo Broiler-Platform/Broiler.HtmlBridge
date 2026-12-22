@@ -54,9 +54,13 @@ public sealed partial class DomBridge
     /// Whether scroll offsets have to come off the layout. A page in which nothing is scrolled pays for nothing here, and
     /// the layout of a page that the capture path has marked has them off already (<see cref="ApplyScrollSimulation"/>).
     /// </summary>
-    private bool TakesScrollsOff => (!_scrolledBoxes.IsEmpty || IsPageScrolled) && !_anchorPassAppliedToLiveTree;
+    private bool TakesScrollsOff => _takesScrollsOffInPass ?? ((IsPageScrolled || !_scrolledBoxes.IsEmpty) && !_anchorPassAppliedToLiveTree);
 
-    /// <summary>Whether the page itself is scrolled. Asked for every element that is measured, so by what is stored alone.</summary>
+    // The same for the geometry pass that goes on, in which nothing scrolls. It is asked for every element of a hit test,
+    // and an empty ConcurrentDictionary takes all of its locks to say that it is: that was a third of the time.
+    private bool? _takesScrollsOffInPass;
+
+    /// <summary>Whether the page itself is scrolled, by what is stored alone.</summary>
     private bool IsPageScrolled =>
         _pageShownAt is { } at ? at != default
         : DocumentElement is { } root && _scrollRuntimeStates.TryGetValue(root, out var state) && (state.Left.Value != 0 || state.Top.Value != 0);
@@ -363,12 +367,14 @@ public sealed partial class DomBridge
         if (_waysDrawn.TryGetValue(element, out var way))
             return way;
 
-        // For anchors that are placed by one another.
-        _waysDrawn[element] = default;
+        // For anchors that are placed by one another. Nothing in the flow is placed by one.
+        var elementProps = GetComputedProps(element);
+        if (ClipEscapeOf(element, elementProps) != ClipEscape.None)
+            _waysDrawn[element] = default;
 
         // The chain of transforms ends at a <foreignObject> (TryApplyTransformChain).
         var transforms = SvgLocalName(element) != "foreignobject";
-        var own = OwnMoveOf(element, GetComputedProps(element));
+        var own = OwnMoveOf(element, elementProps);
         way = new WayDrawn(own.X, own.Y, transforms && !string.IsNullOrWhiteSpace(GetElementTransformValue(element)));
         foreach (var (box, props) in BoxesAround(element))
         {

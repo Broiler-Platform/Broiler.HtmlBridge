@@ -134,7 +134,12 @@ public sealed partial class DomBridge
 
     private RetainedGeometry? _retainedGeometry;
 
-    private void DropRetainedGeometrySnapshot() => _retainedGeometry = null;
+    private void DropRetainedGeometrySnapshot()
+    {
+        _retainedGeometry = null;
+        _scrollExtentsOf = null;
+        _scrollExtents.Clear();
+    }
 
     /// <summary>
     /// The snapshot for this read pass: the retained one when nothing it depends on has changed since
