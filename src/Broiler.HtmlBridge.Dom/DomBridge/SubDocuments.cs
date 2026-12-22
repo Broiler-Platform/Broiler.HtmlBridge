@@ -46,6 +46,7 @@ public sealed partial class DomBridge
             RemoveElementsRecursive(existingDocument);
             _browsingContexts.UnlinkContentDocument(containerElement);
             RemoveFrameDocumentContext(existingDocument);
+            _customElements?.Forget(existingDocument);
         }
 
         _browsingContexts.RemoveContainerCaches(containerElement);

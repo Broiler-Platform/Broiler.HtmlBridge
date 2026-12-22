@@ -577,8 +577,8 @@ public sealed partial class DomBridge
     /// <remarks>
     /// Adoption publishes its record on the document the node is moving to, not the one it is leaving
     /// — so listening to the main document alone hears an adoption into the page and misses the
-    /// symmetric one out of it. There is one registry across every document this bridge owns, so the
-    /// same handler serves them all.
+    /// symmetric one out of it. One binding keeps the definitions of every document this bridge owns, so
+    /// the same handler serves them all.
     /// </remarks>
     private void SubscribeBrowsingContextDocument(DomDocument document)
     {

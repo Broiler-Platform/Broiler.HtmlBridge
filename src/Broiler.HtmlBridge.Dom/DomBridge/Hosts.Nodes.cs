@@ -391,7 +391,8 @@ public sealed partial class DomBridge : ICustomElementsHost
     DomNode? ICustomElementsHost.FindNode(JsValue wrapper) =>
         FindDomNodeByJSObject(wrapper);
 
-    DomElement ICustomElementsHost.CreateBridgeElement(string tagName) => CreateBridgeElement(tagName);
+    DomDocument ICustomElementsHost.DefiningDocumentOf(DomElement element) =>
+        ResponsibleDocumentOf(GetOwningDocument(element));
 
     /// <summary>
     /// Whether the element is in a document tree. The connected test walks to the root and asks

@@ -388,6 +388,31 @@ public class FrameNodeOwnershipTests
         Assert.Equal("scrolled as the frame|lost true as the frame", Heard(session));
     }
 
+    /// <summary>
+    /// What the user's Escape changes in a frame is the host's doing, and the frame hears of it as its own script: the
+    /// <c>MutationObserver</c> of the dialog it closes, and the callback of the custom element the dialog is.
+    /// </summary>
+    [Theory]
+    [InlineData(SameOrigin)]
+    [InlineData(Sandboxed)]
+    public void WhatTheHostChangesInAFrameIsHeardAsTheFramesScript(string kind)
+    {
+        using var session = Start(
+            kind,
+            "class Watched extends HTMLDialogElement { static get observedAttributes() { return ['open']; }" +
+            " attributeChangedCallback(name, before, after) { if (after === null) say('attributeChangedCallback ' + as()); } }" +
+            "customElements.define('watched-dialog', Watched, { extends: 'dialog' });" +
+            "var dialog = own.querySelector('dialog'); dialog.showModal(); own.getElementById('ok').focus();" +
+            "new MutationObserver(function (records) { say('MutationObserver ' + records[0].attributeName + ' ' + as()); }).observe(dialog, { attributes: true });",
+            frameBody: "<dialog is=\"watched-dialog\"><button id=\"ok\">OK</button></dialog>");
+        Assert.Equal(string.Empty, Heard(session));
+
+        session.DispatchKey(new KeyboardInput(KeyboardInputKind.Down, "Escape", "Escape") { KeyCode = 27 });
+        session.DispatchKey(new KeyboardInput(KeyboardInputKind.Up, "Escape", "Escape") { KeyCode = 27 });
+
+        Assert.Equal("attributeChangedCallback as the frame|MutationObserver open as the frame", Heard(session));
+    }
+
     /// <summary>The page's visual viewport is the one every document has here; a frame's listener on it runs as the frame's script.</summary>
     [Theory]
     [InlineData(SameOrigin)]
@@ -570,4 +595,50 @@ public class FrameNodeOwnershipTests
                 "var stored = function () { return attempt(function () { return localStorage.getItem('account'); }); }; say(stored()); replaceFrame(); say(stored());",
                 // The page's function is a global, which every document here shares.
                 pageScript: "var frameElement = document.getElementById('frame'); function replaceFrame() { frameElement.srcdoc = 'next'; } localStorage.setItem('account', 'balance 42');"));
+
+    // ---------------------------------------------------------------- custom elements
+
+    /// <summary>
+    /// A frame's definitions are for the frame's elements: one there before the definition, one the script makes and one
+    /// it parses are the class's, in the frame's document. The page's elements of the name are not handed to it, those
+    /// that are there and those that come later, and nothing the page makes is of the class.
+    /// </summary>
+    [Theory]
+    [InlineData(SameOrigin)]
+    [InlineData(Sandboxed)]
+    public void AFramesDefinitionIsForItsOwnElements(string kind)
+    {
+        using var session = Start(
+            kind,
+            "class Widget extends HTMLElement { constructor() { super(); say('made ' + (this.id || 'one') + ', ' + whose(this) + ' ' + as()); }" +
+            " connectedCallback() { say('connected ' + (this.id || 'one')); } adoptedCallback(from) { say('adopted from ' + whose(from)); } }" +
+            "customElements.define('x-widget', Widget); customElements.define('x-button', class extends HTMLButtonElement { constructor() { super(); say('a button of ' + whose(this)); } }, { extends: 'button' });" +
+            "own.body.appendChild(new Widget()); box.innerHTML = '<x-widget id=\"parsed\"></x-widget>';" +
+            "say([customElements.get('x-widget') === Widget, customElements.getName(Widget), own.getElementById('early') instanceof Widget].join());",
+            pageBody: "<x-widget id=\"there\"></x-widget><button is=\"x-button\"></button>",
+            frameBody: "<x-widget id=\"early\"></x-widget>");
+        RunInPage(session,
+            "document.body.insertAdjacentHTML('beforeend', '<x-widget id=\"later\"></x-widget>'); document.body.appendChild(document.createElement('x-widget'));" +
+            "note([customElements.get('x-widget'), Object.getPrototypeOf(document.createElement('x-widget')) === HTMLElement.prototype].join());");
+
+        Assert.Equal(
+            "made early, own as the frame|connected early|made one, own as the frame|connected one|made parsed, own as the frame|connected parsed|true,x-widget,true|,true",
+            Heard(session));
+    }
+
+    /// <summary>
+    /// The page and its frame may each define a name, and a frame may again once it has loaded another document; a
+    /// <c>whenDefined</c> waits for its own document's.
+    /// </summary>
+    [Fact]
+    public void EachDocumentDefinesItsOwnNames() =>
+        Assert.Equal(
+            "1 PAGE of the page|1 FRAME of own|2 PAGE of the page|2 FRAME of own",
+            Run(SameOrigin,
+                "var load = parent.loads = (parent.loads || 0) + 1, page = parent.document;" +
+                "customElements.whenDefined('x-name').then(function (defined) { var made = new defined(); say(load + ' ' + made.kind + ' of ' + whose(made)); });" +
+                "var theirs = page.createElement('x-name'); say(load + ' ' + theirs.kind + ' of ' + (theirs.ownerDocument === page ? 'the page' : 'another'));" +
+                "customElements.define('x-name', class extends HTMLElement { get kind() { return 'FRAME'; } });" +
+                "if (load === 1) setTimeout(function () { location.reload(); }, 0);",
+                pageScript: "customElements.define('x-name', class extends HTMLElement { get kind() { return 'PAGE'; } });"));
 }

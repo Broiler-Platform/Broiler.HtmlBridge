@@ -77,7 +77,7 @@ internal interface IDocumentElementHost
     DomElement DocumentElement { get; }
 }
 
-/// <summary>Every element in the document, in tree order — the set a custom-element upgrade sweeps.</summary>
+/// <summary>Every element in the page's document, in tree order — the set its queries and collections search.</summary>
 internal interface IElementsHost
 {
     IReadOnlyList<DomElement> Elements { get; }

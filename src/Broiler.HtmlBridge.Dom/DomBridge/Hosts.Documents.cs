@@ -68,7 +68,7 @@ public sealed partial class DomBridge : Dom.Features.IDocumentFactoryHost
     // IsObject filter is kept rather than delegating outright, so a non-object answer still reads as
     // "nothing matched" instead of reaching a caller that expects a wrapper.
     JsValue Dom.Features.IDocumentFactoryHost.CreateDefinedCustomElement(string tagName, string? isValue) =>
-        CustomElements.CreateDefinedElement(tagName, isValue) is { IsObject: true } upgraded
+        CustomElements.CreateDefinedElement(_document, tagName, isValue) is { IsObject: true } upgraded
             ? upgraded
             : JsValue.Missing;
 
