@@ -474,7 +474,9 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Puts the user-agent stylesheet's <c>display</c> into a <c>getComputedStyle</c> map.
+    /// Puts the user-agent stylesheet's <c>display</c> into a <c>getComputedStyle</c> map, and the
+    /// <c>direction</c> the element has from its <c>dir</c> attribute or from what it is in
+    /// (<see cref="IsRightToLeft"/>).
     /// </summary>
     /// <remarks>
     /// <para>
@@ -498,6 +500,8 @@ public sealed partial class DomBridge
     /// </remarks>
     private void ApplyUserAgentDefaultsToComputedStyle(DomElement element, Dictionary<string, string> map)
     {
+        map["direction"] = IsRightToLeft(element) ? "rtl" : "ltr";
+
         var computedProps = GetComputedProps(element);
         if (computedProps.TryGetValue("display", out var display)
             && !string.IsNullOrWhiteSpace(display))
@@ -516,6 +520,42 @@ public sealed partial class DomBridge
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Whether the <c>direction</c> <paramref name="element"/> computes to is <c>rtl</c>: what it declares, else
+    /// what its <c>dir</c> attribute says, else its parent's.
+    /// </summary>
+    /// <remarks>
+    /// The style engine leaves both to the bridge. It does not inherit <c>direction</c>, so a computed style has it
+    /// where a rule declares it for the element itself and nowhere below; and the <c>dir</c> attribute gives it by
+    /// HTML's user-agent sheet, which the renderer has and scripts were answered without. So
+    /// <c>&lt;html dir="rtl"&gt;</c> made no page run from right to left here.
+    /// </remarks>
+    private bool IsRightToLeft(DomElement element)
+    {
+        for (DomElement? current = element; current is not null; current = DrawnParentOf(current))
+        {
+            switch (GetComputedProps(current).GetValueOrDefault("direction")?.Trim().ToLowerInvariant())
+            {
+                case "rtl":
+                    return true;
+                case "ltr":
+                    return false;
+            }
+
+            switch (GetAttr(current, "dir")?.ToLowerInvariant())
+            {
+                case "rtl":
+                    return true;
+                case "ltr":
+                    return false;
+                case "auto":
+                    return MatchesSelector(current, ":dir(rtl)");
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
