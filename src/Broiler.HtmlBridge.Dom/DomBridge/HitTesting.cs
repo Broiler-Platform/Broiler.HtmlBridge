@@ -121,10 +121,6 @@ public sealed partial class DomBridge
         if (IsTableStructuralHitTestOnlyElement(element))
             return false;
 
-        var props = GetComputedProps(element);
-        if (string.Equals(props.GetValueOrDefault("pointer-events"), "none", StringComparison.OrdinalIgnoreCase))
-            return false;
-
         var rect = GetHitTestRectForElement(element);
         if (rect.Width <= 0 || rect.Height <= 0)
             return false;
@@ -134,7 +130,42 @@ public sealed partial class DomBridge
 
         return x >= rect.Left && x < rect.Left + rect.Width &&
                y >= rect.Top && y < rect.Top + rect.Height &&
+               !LetsPointerThrough(element) &&
                !IsClippedAwayAt(element, x, y);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="element"/> lets the pointer through to what is behind it: its <c>pointer-events</c>
+    /// is <c>none</c>, its own or the one it inherits.
+    /// </summary>
+    /// <remarks>
+    /// <b>Only its own counted,</b> so what is in an overlay that lets the pointer through took the press. The style
+    /// engine does not inherit this property, but leaves that to those who read it.
+    /// </remarks>
+    private bool LetsPointerThrough(DomElement element)
+    {
+        const string property = "pointer-events";
+        for (var around = element; around is not null; around = FlatParentOf(around))
+        {
+            if (GetComputedProps(around).GetValueOrDefault(property)?.Trim() is not { Length: > 0 } value)
+                continue;
+
+            if (!value.Equals("none", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            // An element with `initial` inherits nothing. The engine takes that out of the style, as it does `unset`,
+            // so only the declaration tells them apart.
+            for (var current = element; !ReferenceEquals(current, around); current = FlatParentOf(current)!)
+            {
+                var declared = InlineStyleForRead(current).GetValueOrDefault(property) ?? CollectMatchedRuleProperties(current).GetValueOrDefault(property);
+                if (string.Equals(declared?.Trim(), "initial", StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>How a box's containing block is found, which decides the ancestors whose clips it escapes.</summary>
