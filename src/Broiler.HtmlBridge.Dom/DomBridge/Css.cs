@@ -448,7 +448,7 @@ public sealed partial class DomBridge
         if (state.Rules is null ||
             !string.Equals(state.RulesSourceText, sourceText, StringComparison.Ordinal))
         {
-            state.Rules = [.. new CssParser().ParseStyleSheet(sourceText).Rules];
+            state.Rules = [.. Dom.Features.StyleSheetBinding.ParseSheet(sourceText).Rules];
             state.RulesSourceText = sourceText;
             state.RulesMutated = false;
         }

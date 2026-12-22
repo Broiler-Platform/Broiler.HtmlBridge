@@ -25,7 +25,9 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// <c>&lt;style&gt;</c> and the render projection share the rule objects with the live sheet, and an
 /// in-place edit would leak into both. Swapping one list entry touches only this sheet's list. A style rule
 /// inside a grouping rule (<c>@media</c>, <c>@supports</c>, <c>@layer</c>, <c>@container</c> …) is reached
-/// by rebuilding each ancestor at-rule around the replaced child, for the same reason.
+/// by rebuilding each ancestor at-rule around the replaced child, for the same reason. A new version has the
+/// <see cref="CssRule.ParentRule"/> of the old one. Without it a rule nested in a style rule would be one of the
+/// sheet from then on, to the page, and stay there when the rule around it is deleted.
 /// </para>
 /// <para>
 /// <b>Why the rule is found by reference, not by index.</b> <c>insertRule</c> and <c>deleteRule</c> move a
@@ -71,7 +73,8 @@ internal sealed class StyleSheetRuleModel(Func<List<CssRule>> currentRules, Acti
     public void Commit(RuleCell cell, CssDeclarationBlock declarations)
     {
         var old = cell.Current;
-        var replacement = new CssStyleRule(old.Selectors, declarations, old.Range);
+        var replacement = new CssStyleRule(old.Selectors, declarations, old.Range) { ParentRule = old.ParentRule };
+        StyleSheetBinding.KeepSource(old, replacement);
 
         // currentRules() reparses a pending textContent change first, so a rule from the old text is not
         // found — the CSSOM outcome for a rule no longer in the sheet.
@@ -117,9 +120,15 @@ internal sealed class StyleSheetRuleModel(Func<List<CssRule>> currentRules, Acti
     private static CssAtRule? TryRebuild(CssAtRule atRule, CssStyleRule old, CssStyleRule replacement)
     {
         var children = atRule.Rules.ToList();
-        return TryReplace(children, old, replacement)
-            ? new CssAtRule(atRule.Name, atRule.Prelude, atRule.BlockText, atRule.Declarations, children, atRule.Range)
-            : null;
+        if (!TryReplace(children, old, replacement))
+            return null;
+
+        var rebuilt = new CssAtRule(atRule.Name, atRule.Prelude, atRule.BlockText, atRule.Declarations, children, atRule.Range)
+        {
+            ParentRule = atRule.ParentRule,
+        };
+        StyleSheetBinding.KeepSource(atRule, rebuilt);
+        return rebuilt;
     }
 
     /// <summary>
