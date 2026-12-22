@@ -77,15 +77,12 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// The page asks the host for the picker of <paramref name="input"/>, a file input a click reached or a
-    /// script called <c>showPicker()</c> on. A disabled one asks for nothing, nor does one in a document the user
-    /// has not just activated. The request uses the activation up, and replaces one the host has not taken yet.
+    /// The page asks the host for the picker of <paramref name="input"/>, a file input that is not disabled, which
+    /// a click reached or a script called <c>showPicker()</c> on. One in a document the user has not just activated
+    /// asks for nothing. The request uses the activation up, and replaces one the host has not taken yet.
     /// </summary>
     private void RequestFilePick(DomElement input)
     {
-        if (IsDisabledFormControl(input))
-            return;
-
         // No script holds an input of another origin's document, but the one a frame's range parses
         // (createContextualFragment) belongs to the page here, and the answer would run the frame's listeners as
         // the page's script.
