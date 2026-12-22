@@ -51,6 +51,7 @@ public sealed partial class DomBridge
             if (owner)
             {
                 BringScrollsIntoRange();
+                BringPageIntoRange();
                 _takesScrollsOffInPass = TakesScrollsOff;
             }
 
