@@ -228,10 +228,19 @@ public class NonFiniteTransformTests
     /// </summary>
     [Theory]
     [InlineData("transform: translate(calc(100% - 10px), 20px)", "0,20,100,50")]
-    [InlineData("transform: translateX(calc(1px + 1px)) translateY(30px)", "0,30,100,50")]
+    [InlineData("transform: translateX(calc(100% - 10px)) translateY(30px)", "0,30,100,50")]
     [InlineData("transform: translateY(nonsense)", "0,0,100,50")]
     public void AnUnresolvableComponentStillContributesZero(string style, string expected) =>
         Assert.Equal(expected, RectOf(style));
+
+    /// <summary>
+    /// CHANGED, in the dependency: a <c>calc()</c> that comes out the same wherever it stands is computed by
+    /// Broiler.CSS since 0.1.0-preview.19 and arrives as <c>2px</c>. It used to arrive as it was written, and
+    /// contributed zero like the ones above. Chromium answers the same.
+    /// </summary>
+    [Fact]
+    public void ACalculationOfLengthsAloneIsApplied() =>
+        Assert.Equal("2,30,100,50", RectOf("transform: translateX(calc(1px + 1px)) translateY(30px)"));
 
     /// <summary>
     /// A layout view that lays nothing out: an element whose <c>id</c> is in the map gets exactly

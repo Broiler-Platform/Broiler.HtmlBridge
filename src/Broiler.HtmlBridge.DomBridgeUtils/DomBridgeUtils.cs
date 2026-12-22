@@ -32,13 +32,14 @@ public static partial class DomBridgeUtils
     /// inherits the rest from <c>SVGElement.prototype</c>, where Chromium has them all.
     /// </summary>
     /// <remarks>
-    /// A handler is two functions on every wrapper that carries it: with the thirteen names after these on it as
-    /// well, an SVG element took 70 % longer to wrap. So a new name goes in <see cref="InlineEventNames"/>.
+    /// A handler is two functions on every wrapper that carries it: with the names after these on it as well, an
+    /// SVG element took 70 % longer to wrap. So a new name goes in <see cref="InlineEventNames"/>.
     /// </remarks>
     internal static readonly string[] SvgWrapperEventNames = ["click", "load", "change", "input", "submit", "mousedown",
         "mouseup", "mouseover", "mouseout", "keydown", "keyup", "keypress", "focus", "blur", "error", "scroll",
         "scrollend", "dblclick", "auxclick", "mousemove", "mouseenter", "mouseleave", "pointerdown", "pointerup",
-        "pointermove", "pointerover", "pointerout", "pointerenter", "pointerleave", "pointercancel"];
+        "pointermove", "pointerover", "pointerout", "pointerenter", "pointerleave", "pointercancel",
+        "toggle"];
 
     /// <summary>
     /// The events an element and a document have an <c>on…</c> handler for, as content attribute
@@ -54,7 +55,7 @@ public static partial class DomBridgeUtils
     /// </remarks>
     internal static readonly string[] InlineEventNames = [.. SvgWrapperEventNames, "beforeinput", "beforetoggle",
         "cancel", "close", "contextmenu", "formdata", "gotpointercapture", "invalid", "lostpointercapture", "reset",
-        "select", "selectionchange", "toggle"];
+        "select", "selectionchange"];
 
     /// <summary>The events whose <c>on…</c> attribute in an element's markup is compiled into a handler.</summary>
     /// <remarks>

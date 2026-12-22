@@ -10,7 +10,7 @@ namespace Broiler.HtmlBridge.Tests;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Sixteen of these events reached no handler.</b> <c>close</c>, <c>beforetoggle</c>, <c>reset</c>,
+/// <b>Fifteen of these events reached no handler.</b> <c>close</c>, <c>beforetoggle</c>, <c>reset</c>,
 /// <c>contextmenu</c> and the others were not among the names an element has a handler for, so the markup's
 /// was never compiled and the property was a plain one that nothing reads. Only <c>addEventListener</c> heard them.
 /// </para>
@@ -240,7 +240,7 @@ public class ElementEventHandlerTests
             "  mi: document.createElementNS('http://www.w3.org/1998/Math/MathML', 'mi')," +
             "  document: document, frame: document.getElementById('f').contentWindow.document, window: window," +
             "  HTMLElement: HTMLElement.prototype, SVGElement: SVGElement.prototype, Element: Element.prototype }, answers = {};" +
-            "'beforeinput beforetoggle cancel close contextmenu formdata gotpointercapture invalid lostpointercapture reset select selectionchange toggle '" +
+            "'beforeinput beforetoggle cancel close contextmenu formdata gotpointercapture invalid lostpointercapture reset select selectionchange '" +
             ".concat('fullscreenchange focusin focusout compositionstart compositionupdate compositionend DOMContentLoaded').split(' ').forEach(function (name) {" +
             "  var where = Object.keys(places).filter(function (place) { return ('on' + name) in places[place]; }).join(' ') || 'nowhere';" +
             "  answers[where] = (answers[where] || where + ':') + ' ' + name; });" +
@@ -248,7 +248,7 @@ public class ElementEventHandlerTests
 
         Assert.Equal(
             "div rect mi document frame window HTMLElement SVGElement: beforeinput beforetoggle cancel close contextmenu formdata " +
-            "gotpointercapture invalid lostpointercapture reset select selectionchange toggle|" +
+            "gotpointercapture invalid lostpointercapture reset select selectionchange|" +
             "div rect mi document frame HTMLElement SVGElement Element: fullscreenchange|" +
             "nowhere: focusin focusout compositionstart compositionupdate compositionend DOMContentLoaded", Out(session));
     }

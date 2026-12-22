@@ -307,6 +307,9 @@ public sealed partial class DomBridge : ISubDocumentHost
     IReadOnlyList<DomElement> ISubDocumentHost.HitTestDocumentPoint(DomNode docRoot, double x, double y) =>
         ElementsAt(docRoot, x, y);
 
+    DomElement? ISubDocumentHost.ElementFromPoint(DomNode docRoot, double x, double y) =>
+        ElementAt(docRoot, x, y);
+
     JsValue ISubDocumentHost.BuildStyleSheetObject(DomElement styleElement) =>
         BuildStyleSheet(styleElement);
 

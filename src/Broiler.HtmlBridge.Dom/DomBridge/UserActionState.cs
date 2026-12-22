@@ -51,7 +51,7 @@ public sealed partial class DomBridge
     /// <param name="Active">Whether they mention <c>:active</c>.</param>
     /// <param name="MovesBoxes">Whether a rule that mentions either can move a box.</param>
     /// <param name="HoverReachesSiblings">Whether a sibling combinator can follow a <c>:hover</c>, so a hover can restyle an element's later siblings.</param>
-    /// <param name="HoverReachesAnywhere">Whether a selector can reach up or out of a tree (<c>:has()</c>, <c>:host</c>), so a hover can restyle any element.</param>
+    /// <param name="HoverReachesAnywhere">Whether a selector can reach up a tree (<c>:has()</c>), so a hover can restyle any element.</param>
     private sealed record UserActionRules(
         long Version, bool Hover, bool Active, bool MovesBoxes, bool HoverReachesSiblings, bool HoverReachesAnywhere);
 
@@ -257,8 +257,7 @@ public sealed partial class DomBridge
     /// renders. Whether a box can move is read off their rules (<see cref="MovesBoxes"/>). How far a
     /// hover reaches is read off the text too, and over-counts the same way: a <c>+</c> or <c>~</c>
     /// anywhere between a <c>:hover</c> and the end of its rule reaches siblings
-    /// (<see cref="SiblingCombinatorFollowsHover"/>), and any <c>:has(</c> or <c>:host</c> reaches
-    /// anywhere.
+    /// (<see cref="SiblingCombinatorFollowsHover"/>), and any <c>:has(</c> reaches anywhere.
     /// </remarks>
     private UserActionRules ReadUserActionRules()
     {
@@ -295,8 +294,7 @@ public sealed partial class DomBridge
                 if (mentionsHover && !reachesSiblings)
                     reachesSiblings = SiblingCombinatorFollowsHover(text);
                 if (!reachesAnywhere)
-                    reachesAnywhere = text.Contains(":has(", StringComparison.OrdinalIgnoreCase) ||
-                                      text.Contains(":host", StringComparison.OrdinalIgnoreCase);
+                    reachesAnywhere = text.Contains(":has(", StringComparison.OrdinalIgnoreCase);
 
                 // What a sheet imports is not read here, so a sheet that imports can move anything.
                 if ((mentionsHover || mentionsActive) && !movesBoxes)
