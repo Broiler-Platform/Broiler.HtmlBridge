@@ -663,6 +663,57 @@ public sealed partial class DomBridge
     {
         Span<double> xs = [box.Left, box.Left + box.Width, box.Left + box.Width, box.Left];
         Span<double> ys = [box.Top, box.Top, box.Top + box.Height, box.Top + box.Height];
+        if (!TryApplyTransformChain(element, xs, ys))
+            return box;
+
+        double minX = xs[0], maxX = xs[0], minY = ys[0], maxY = ys[0];
+        for (var i = 1; i < 4; i++)
+        {
+            minX = Math.Min(minX, xs[i]);
+            maxX = Math.Max(maxX, xs[i]);
+            minY = Math.Min(minY, ys[i]);
+            maxY = Math.Max(maxY, ys[i]);
+        }
+        return (minX, minY, maxX - minX, maxY - minY);
+    }
+
+    /// <summary>
+    /// Where (<paramref name="x"/>, <paramref name="y"/>) is in the border box of <paramref name="element"/>, counted
+    /// from the corner of that in the element's own CSS pixels, as if nothing had been transformed or zoomed; or null
+    /// for a point outside of the box as it is drawn.
+    /// </summary>
+    private (double X, double Y)? PointInBorderBox(DomElement element, double x, double y)
+    {
+        var (left, top, width, height) = ComputeUnzoomedLayoutRect(element);
+        var zoom = GetUsedZoomForElement(element);
+
+        // The top left corner of the box and the two next to it say where all of it is drawn: a transform makes a
+        // parallelogram of it, and the point is so far along either side.
+        Span<double> xs = [left, left + width * zoom, left];
+        Span<double> ys = [top, top, top + height * zoom];
+        TryApplyTransformChain(element, xs, ys);
+        var (acrossX, acrossY) = (xs[1] - xs[0], ys[1] - ys[0]);
+        var (downX, downY) = (xs[2] - xs[0], ys[2] - ys[0]);
+        var (fromX, fromY) = (x - xs[0], y - ys[0]);
+        var size = acrossX * downY - acrossY * downX;
+
+        // Rounded, as what is left of the arithmetic would put a point beside the edge that it is on: the cosine of
+        // 90 degrees is not quite 0. A box that is drawn without a size has no point, and no number comes out.
+        var localX = Math.Round((fromX * downY - fromY * downX) * width / size, 6);
+        var localY = Math.Round((acrossX * fromY - acrossY * fromX) * height / size, 6);
+        return localX >= 0 && localX <= width && localY >= 0 && localY <= height ? (localX, localY) : null;
+    }
+
+    /// <summary>
+    /// Moves points, by document coordinates, to where the element's own transform and those of its ancestors draw
+    /// them. Answers false, and leaves them where they are, when there is none or when it can place none.
+    /// </summary>
+    private bool TryApplyTransformChain(DomElement element, Span<double> xs, Span<double> ys)
+    {
+        Span<double> untransformedXs = stackalloc double[xs.Length];
+        Span<double> untransformedYs = stackalloc double[ys.Length];
+        xs.CopyTo(untransformedXs);
+        ys.CopyTo(untransformedYs);
 
         var transformed = false;
         for (DomElement? current = element; current is not null; current = DrawnParentOf(current))
@@ -685,7 +736,7 @@ public sealed partial class DomBridge
             if (matrix.IsIdentity)
                 continue;
 
-            for (var i = 0; i < 4; i++)
+            for (var i = 0; i < xs.Length; i++)
             {
                 var dx = xs[i] - originX;
                 var dy = ys[i] - originY;
@@ -696,7 +747,7 @@ public sealed partial class DomBridge
         }
 
         if (!transformed)
-            return box;
+            return false;
 
         // The chain's own exit. Every matrix folded above is finite — ParseTransformFunctions
         // refuses one that is not — but the point the chain rotates each box about is not part of
@@ -709,21 +760,17 @@ public sealed partial class DomBridge
         // A chain that cannot place the box contributes nothing and the element reports its
         // untransformed border box — the same rect `transform: none` answers, and the same answer
         // a refused function gives one level down.
-        for (var i = 0; i < 4; i++)
+        for (var i = 0; i < xs.Length; i++)
         {
             if (!double.IsFinite(xs[i]) || !double.IsFinite(ys[i]))
-                return box;
+            {
+                untransformedXs.CopyTo(xs);
+                untransformedYs.CopyTo(ys);
+                return false;
+            }
         }
 
-        double minX = xs[0], maxX = xs[0], minY = ys[0], maxY = ys[0];
-        for (var i = 1; i < 4; i++)
-        {
-            minX = Math.Min(minX, xs[i]);
-            maxX = Math.Max(maxX, xs[i]);
-            minY = Math.Min(minY, ys[i]);
-            maxY = Math.Max(maxY, ys[i]);
-        }
-        return (minX, minY, maxX - minX, maxY - minY);
+        return true;
     }
 
     /// <summary>The element's transform-origin in document space — its untransformed border-box

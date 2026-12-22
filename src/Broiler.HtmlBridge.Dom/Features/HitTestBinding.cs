@@ -7,8 +7,9 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// <summary>
 /// The <c>document</c> point hit-testing methods — <c>document.elementFromPoint</c>,
 /// <c>document.elementsFromPoint</c> — co-located as an HtmlBridge feature module.
-/// <c>elementFromPoint</c> returns the topmost element at a document coordinate (or <c>null</c>);
-/// <c>elementsFromPoint</c> returns the whole front-to-back stack. The realm, the document root, the
+/// <c>elementFromPoint</c> returns the element a press at a document coordinate goes to (or <c>null</c>);
+/// <c>elementsFromPoint</c> returns the whole front-to-back stack. The first of that is not always the same: on an
+/// image map the one is the area and the other lists the image. The realm, the document root, the
 /// wrapper factory and the point hit-test are reached through the narrow <see cref="IHitTestHost"/>
 /// contract.
 /// </summary>
@@ -24,7 +25,7 @@ internal static class HitTestBinding
     /// <param name="call">The call.</param>
     public static JsValue ElementFromPoint(IHitTestHost host, DomNode scope, in JsCall call)
     {
-        var hit = host.HitTestDocumentPoint(scope, Coordinate(in call, 0), Coordinate(in call, 1)).FirstOrDefault();
+        var hit = host.ElementFromPoint(scope, Coordinate(in call, 0), Coordinate(in call, 1));
         return hit != null ? host.WrapNode(hit) : JsValue.Null;
     }
 

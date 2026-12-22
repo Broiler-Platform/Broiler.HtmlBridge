@@ -139,6 +139,9 @@ internal interface ISubDocumentHost : IJsObjectHost, INameValidationHost, INodeI
     // -------- shared document sub-surface builders --------
     IReadOnlyList<DomElement> HitTestDocumentPoint(DomNode docRoot, double x, double y);
 
+    /// <inheritdoc cref="IHitTestHost.ElementFromPoint"/>
+    DomElement? ElementFromPoint(DomNode docRoot, double x, double y);
+
     JsValue BuildRange(DomNode docRoot);
 
     /// <summary>This sub-document's own <c>Selection</c>, or <c>null</c> when the document has no

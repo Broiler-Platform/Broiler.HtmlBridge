@@ -16,4 +16,10 @@ internal interface IHitTestHost : IDocumentElementHost, INodeWrapperHost, IRealm
 {
     /// <summary>The elements at the point as <paramref name="docRoot"/>, a document, its root element or a shadow root in one, sees them, topmost first.</summary>
     IReadOnlyList<DomElement> HitTestDocumentPoint(DomNode docRoot, double x, double y);
+
+    /// <summary>
+    /// The element that a press at the point goes to, as <paramref name="docRoot"/> sees it, or null: the topmost
+    /// one, or in the place of an image the area of its map.
+    /// </summary>
+    DomElement? ElementFromPoint(DomNode docRoot, double x, double y);
 }

@@ -381,7 +381,7 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Follows a link the user activated from the keyboard: its document's location -- or for
+    /// Follows a link the user activated from the keyboard, or in an image map: its document's location -- or for
     /// <c>target="_top"</c> and <c>"_parent"</c> those windows' -- is assigned its URL, as that
     /// document's script, so a frame's link navigates the frame.
     /// </summary>
