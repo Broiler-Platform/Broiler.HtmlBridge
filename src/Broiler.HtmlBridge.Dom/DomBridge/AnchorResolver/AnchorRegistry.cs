@@ -473,16 +473,16 @@ public sealed partial class DomBridge
         // Check if the base style overflows the IMCB. The base insets are already baked
         // to inline px here; the live read path (ResolvePositionTryForElement) resolves them
         // fresh and calls the same ComputeFallbackPlacement core.
-        double baseLeft = TryParsePx(BakedInlineStyle(element).GetValueOrDefault("left")) ?? 0;
-        double baseTop = TryParsePx(BakedInlineStyle(element).GetValueOrDefault("top")) ?? 0;
-        double baseRight = TryParsePx(BakedInlineStyle(element).GetValueOrDefault("right")) ??
-                           TryParsePx(baseProps.GetValueOrDefault("right")) ?? 0;
-        double baseBottom = TryParsePx(BakedInlineStyle(element).GetValueOrDefault("bottom")) ??
-                            TryParsePx(baseProps.GetValueOrDefault("bottom")) ?? 0;
-        double baseWidth = TryParsePx(BakedInlineStyle(element).GetValueOrDefault("width")) ??
-                           TryParsePx(baseProps.GetValueOrDefault("width")) ?? 0;
-        double baseHeight = TryParsePx(BakedInlineStyle(element).GetValueOrDefault("height")) ??
-                            TryParsePx(baseProps.GetValueOrDefault("height")) ?? 0;
+        double baseLeft = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("left")) ?? 0;
+        double baseTop = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("top")) ?? 0;
+        double baseRight = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("right")) ??
+                           TryCalculatePx(baseProps.GetValueOrDefault("right")) ?? 0;
+        double baseBottom = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("bottom")) ??
+                            TryCalculatePx(baseProps.GetValueOrDefault("bottom")) ?? 0;
+        double baseWidth = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("width")) ??
+                           TryCalculatePx(baseProps.GetValueOrDefault("width")) ?? 0;
+        double baseHeight = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("height")) ??
+                            TryCalculatePx(baseProps.GetValueOrDefault("height")) ?? 0;
 
         // Estimate content width for min-content/max-content.
         string? widthVal = baseProps.GetValueOrDefault("width");
@@ -569,12 +569,12 @@ public sealed partial class DomBridge
 
             if (merged.TryGetValue("width", out var wv))
             {
-                var w = TryParsePx(wv);
+                var w = TryCalculatePx(wv);
                 if (w.HasValue) tryWidth = w.Value;
             }
             if (merged.TryGetValue("height", out var hv))
             {
-                var h = TryParsePx(hv);
+                var h = TryCalculatePx(hv);
                 if (h.HasValue) tryHeight = h.Value;
             }
 
@@ -585,14 +585,14 @@ public sealed partial class DomBridge
             {
                 var resolvedL = AnchorFunction.Rewrite(lv, r =>
                     ResolveAnchorEdge(r, anchorRegistry, "left", cbWidth, cbHeight, implicitAnchor));
-                tryLeft = TryParsePx(resolvedL) ?? 0;
+                tryLeft = TryCalculatePx(resolvedL) ?? 0;
             }
 
             if (merged.TryGetValue("right", out var rv) && rv != "auto")
             {
                 var resolvedR = AnchorFunction.Rewrite(rv, r =>
                     ResolveAnchorEdge(r, anchorRegistry, "right", cbWidth, cbHeight, implicitAnchor));
-                var rightPx = TryParsePx(resolvedR);
+                var rightPx = TryCalculatePx(resolvedR);
                 if (rightPx.HasValue)
                 {
                     if (!merged.TryGetValue("left", out var leftV) ||
@@ -613,14 +613,14 @@ public sealed partial class DomBridge
             {
                 var resolvedT = AnchorFunction.Rewrite(tv, r =>
                     ResolveAnchorEdge(r, anchorRegistry, "top", cbWidth, cbHeight, implicitAnchor));
-                tryTop = TryParsePx(resolvedT) ?? 0;
+                tryTop = TryCalculatePx(resolvedT) ?? 0;
             }
 
             if (merged.TryGetValue("bottom", out var bv) && bv != "auto")
             {
                 var resolvedB = AnchorFunction.Rewrite(bv, r =>
                     ResolveAnchorEdge(r, anchorRegistry, "bottom", cbWidth, cbHeight, implicitAnchor));
-                var bottomPx = TryParsePx(resolvedB);
+                var bottomPx = TryCalculatePx(resolvedB);
                 if (bottomPx.HasValue)
                 {
                     if (!merged.TryGetValue("top", out var topV) ||

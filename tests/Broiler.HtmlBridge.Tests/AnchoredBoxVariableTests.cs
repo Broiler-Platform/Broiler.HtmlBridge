@@ -67,11 +67,11 @@ public class AnchoredBoxVariableTests
     public void ABoxTheLayoutEnginePlacesIsLeftToIt(string declarations, string content, string style) =>
         Assert.Equal(style, DrawnStyle(declarations, content, style));
 
-    private static void AssertDrawn(string expected, string drawn) =>
+    internal static void AssertDrawn(string expected, string drawn) =>
         Assert.Superset(expected.Split("; ").ToHashSet(), drawn.Split("; ").ToHashSet());
 
     /// <summary>The style that the box with these declarations has in the page that is drawn.</summary>
-    private static string DrawnStyle(string declarations, string content = "text", string style = "")
+    internal static string DrawnStyle(string declarations, string content = "text", string style = "")
     {
         var boxes = new Dictionary<string, RectangleF>
         {
@@ -88,6 +88,9 @@ public class AnchoredBoxVariableTests
             "#cb { position: relative; width: 400px; height: 300px }" +
             "#anc { position: absolute; left: 100px; top: 100px; width: 80px; height: 30px; anchor-name: --a }" +
             "@position-try --f { inset: auto; top: 11px; left: 12px }" +
+            "@position-try --g { inset: auto; bottom: calc(anchor(--a top) + 8px); left: anchor(--a left) }" +
+            "@position-try --h { inset: auto; top: calc(anchor(--a bottom) + 8px); right: calc(anchor(--a left) - 290px) }" +
+            "@position-try --i { inset: auto; top: anchor(--a bottom); left: calc(anchor(--a left) - 8px) }" +
             $"#q {{ position: absolute; {declarations} }}</style></head>" +
             $"<body><div id=\"cb\"><div id=\"anc\"></div><div id=\"q\" style=\"{style}\">{content}</div></div></body></html>",
             "https://example.test/anchored-box-variables");

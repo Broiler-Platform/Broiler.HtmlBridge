@@ -344,7 +344,8 @@ public sealed partial class DomBridge
     /// placement post-pass reproduces, so the bridge can hand them off instead of
     /// pre-baking (see <see cref="Broiler.Layout.Engine.CssBox.TryApplyAnchorInsetPlacement"/>).
     /// Requires: every <c>anchor()</c> reference is in a physical inset (<c>left</c>/<c>right</c>/
-    /// <c>top</c>/<c>bottom</c>) and names a registered, accessible anchor; no <c>anchor-size()</c>;
+    /// <c>top</c>/<c>bottom</c>), alone and in no <c>calc()</c>, and names a registered, accessible anchor; no
+    /// <c>anchor-size()</c>;
     /// opposing insets on an axis only over a childless <c>auto</c> or an intrinsic-keyword length;
     /// not a non-modal <c>fixed</c> box; no intervening scroll offset (the engine uses none); and
     /// <c>position-try</c> only as <see cref="NativePositionTryHandoffSupported"/> admits.
@@ -430,7 +431,7 @@ public sealed partial class DomBridge
             if (!merged.TryGetValue(key, out var value) ||
                 !value.Contains("anchor(", StringComparison.OrdinalIgnoreCase))
                 continue;
-            if (!AnchorFunction.TryGetFirst(value, out var reference))
+            if (!AnchorFunction.TryGetFirst(value, out var reference) || !IsAnchorFunctionAlone(value))
                 return false;
             var name = string.IsNullOrEmpty(reference.Name)
                 ? (implicitAnchor ?? string.Empty)
@@ -504,7 +505,7 @@ public sealed partial class DomBridge
     /// sizing pass reproduces, so the bridge can hand it off instead of pre-baking
     /// (see <see cref="Broiler.Layout.Engine.CssBox.TryApplyNativeAnchorSizing"/>). Requires: an absolutely
     /// positioned, <b>childless</b> box (the engine only sizes childless boxes without a
-    /// re-flow); <c>anchor-size()</c> only in <c>width</c>/<c>height</c>, each naming a
+    /// re-flow); <c>anchor-size()</c> only in <c>width</c>/<c>height</c>, each alone in its value and naming a
     /// registered accessible anchor; no <c>anchor()</c> inset (the combined case stays baked);
     /// no <c>position-area</c>; no right/bottom inset (the engine grows the box from its
     /// laid-out origin); no CSS <c>zoom</c>; not a modal dialog; and no <c>position-try</c>.
@@ -566,7 +567,7 @@ public sealed partial class DomBridge
             if (!merged.TryGetValue(key, out var value) ||
                 !value.Contains("anchor-size(", StringComparison.OrdinalIgnoreCase))
                 continue;
-            bool ok = true;
+            bool ok = IsAnchorFunctionAlone(value);
             AnchorFunction.RewriteSize(value, r =>
             {
                 var name = string.IsNullOrEmpty(r.Name)
@@ -596,7 +597,7 @@ public sealed partial class DomBridge
     /// that hands both halves off together. Requires the intersection of both pure MVP subsets:
     /// an absolutely-positioned, <b>childless</b>, non-modal, non-zoomed box with no
     /// <c>position-area</c>/<c>position-try</c>; <c>anchor-size()</c> only in <c>width</c>/
-    /// <c>height</c> and <c>anchor()</c> only in <c>left</c>/<c>right</c>/<c>top</c>/<c>bottom</c>;
+    /// <c>height</c> and <c>anchor()</c> only in <c>left</c>/<c>right</c>/<c>top</c>/<c>bottom</c>, each alone;
     /// at most one inset per axis (an opposing pair plus a definite <c>anchor-size()</c> is
     /// over-constrained and stays baked); and every referenced anchor registered, accessible and
     /// moved by no intervening scroll (the engine resolves with a zero scroll adjustment).
@@ -671,7 +672,7 @@ public sealed partial class DomBridge
                 value.Contains("anchor-size(", StringComparison.OrdinalIgnoreCase) ||
                 !value.Contains("anchor(", StringComparison.OrdinalIgnoreCase))
                 continue;
-            if (!AnchorFunction.TryGetFirst(value, out var reference) ||
+            if (!AnchorFunction.TryGetFirst(value, out var reference) || !IsAnchorFunctionAlone(value) ||
                 !IsCombinedAnchorRefNative(element, reference.Name, implicitAnchor, anchorRegistry))
                 return false;
         }
@@ -682,7 +683,7 @@ public sealed partial class DomBridge
             if (!merged.TryGetValue(key, out var value) ||
                 !value.Contains("anchor-size(", StringComparison.OrdinalIgnoreCase))
                 continue;
-            bool ok = true;
+            bool ok = IsAnchorFunctionAlone(value);
             AnchorFunction.RewriteSize(value, r =>
             {
                 if (!IsCombinedAnchorRefNative(element, r.Name, implicitAnchor, anchorRegistry))
