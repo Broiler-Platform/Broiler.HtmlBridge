@@ -31,7 +31,7 @@ public sealed partial class DomBridge
         {
             if (call.NewTarget.IsMissing)
                 throw call.Realm.Error(JsErrorKind.TypeError, "Image must be constructed with new.");
-            var element = NoteCreatedByScript(CreateBridgeElement("img"));
+            var element = CurrentScriptDomDocument().CreateElementNS(DomNamespaces.Html, "img");
             if (call.Length > 0)
                 SetAttr(element, "width", ToImageDimension(call.Realm.ToNumber(call[0])).ToString(System.Globalization.CultureInfo.InvariantCulture));
             if (call.Length > 1)

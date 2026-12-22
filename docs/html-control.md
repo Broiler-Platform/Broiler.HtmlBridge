@@ -229,10 +229,6 @@ and where the fix would go.
   as well, so a page's script can open the picker of an input in one; here it activates that document and
   those around it (`DomBridge/UserActivation.cs`). And the request does not say that an input has
   `webkitdirectory`, for which Chromium's picker chooses a folder.
-- **What a frame's range parses is the page's.** `Range.createContextualFragment()` in a frame's script makes
-  nodes whose `ownerDocument` is the page's document, where Chromium's is the frame's. A file input made that
-  way in a frame of another origin opens no picker, because its listeners would hear the answer as the page's
-  script (`DomBridge/FileInputs.cs`).
 - **A flaky worker test.** `WorkerPortTests.AWorkersOwnChannelCopiesItsMessages` failed once, as
   `waiting`, in a full Release-VM run on a busy machine, and passed in two more full runs and five on
   its own: the worker's answer can miss the load window when the machine is loaded.

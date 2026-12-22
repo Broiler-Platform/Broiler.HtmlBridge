@@ -190,7 +190,7 @@ internal sealed partial class SubDocumentBinding(ISubDocumentHost host)
         // document.implementation on sub-documents
         var subImpl = realm.NewObject();
         realm.DefineMethod(subImpl, "hasFeature", 2, (in _) => JsValue.True);
-        realm.DefineMethod(subImpl, "createDocumentType", 3, (in call) => CreateDocumentType(in call));
+        realm.DefineMethod(subImpl, "createDocumentType", 3, (in call) => CreateDocumentType(docRoot, in call));
         realm.DefineMethod(subImpl, "createDocument", 3, (in call) => CreateDocument(in call));
         realm.DefineMethod(subImpl, "createHTMLDocument", 1, (in call) => CreateHTMLDocument(in call));
         realm.DefineValue(doc, "implementation", subImpl);

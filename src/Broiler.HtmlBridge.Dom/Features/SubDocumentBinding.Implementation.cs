@@ -11,7 +11,7 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// </summary>
 internal sealed partial class SubDocumentBinding
 {
-    private JsValue CreateDocumentType(in JsCall call)
+    private JsValue CreateDocumentType(DomNode docRoot, in JsCall call)
     {
         if (call.Length < 3)
         {
@@ -27,6 +27,8 @@ internal sealed partial class SubDocumentBinding
         var systemId = call.Realm.ToJsString(call[2]);
         _host.ValidateElementName(qualifiedName);
         var dt = _host.CreateDocumentType(qualifiedName, publicId, systemId);
+        // Its node document is the one this implementation belongs to (DOM §4.5.1).
+        _host.AdoptDetachedNode(dt, docRoot);
         return _host.ToJsObject(dt);
     }
 

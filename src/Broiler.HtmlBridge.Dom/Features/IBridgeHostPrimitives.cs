@@ -128,6 +128,17 @@ internal interface INodeInsertionHost
     void InsertNodeAt(DomNode parent, DomNode node, int index);
 }
 
+/// <summary>Whose script is running.</summary>
+/// <remarks>
+/// Every document shares one realm, so it cannot be read off a function or a constructor, as a browser reads it:
+/// the bridge knows it from the window context the running script was entered with.
+/// </remarks>
+internal interface IScriptDocumentHost
+{
+    /// <summary>The document whose script is running: what a constructor that is handed no document makes its node in.</summary>
+    DomDocument ScriptDocument { get; }
+}
+
 /// <summary>
 /// The document object for a frame or object element, made on first ask and cached after.
 /// A sub-window's <c>document</c> getter and its <c>defaultView</c> wiring both read it.

@@ -279,24 +279,14 @@ public sealed partial class DomBridge : ITraversalHost
         return WrapNode(comment);
     }
 
-    DomNode ITraversalHost.CreateRangeResultFragment() => CreateBridgeDocumentFragment();
-
     DomNode ITraversalHost.CloneRangeNode(DomNode node, bool deep)
     {
         var clone = CloneDomElement(node, deep);
         return clone;
     }
 
-    DomText ITraversalHost.CreateRangeTextNode(string data)
-    {
-        var text = CreateBridgeTextNode(data);
-        return text;
-    }
-
     List<DomNode> ITraversalHost.ParseHtmlFragment(DomElement contextElement, string html) =>
         BuildAdjacentHtmlNodes(contextElement, html);
-
-    DomElement ITraversalHost.CreateBridgeElement(string tagName) => CreateBridgeElement(tagName);
 
     bool ITraversalHost.HasBrowsingContext(DomNode documentRoot) =>
         documentRoot is DomDocument document &&

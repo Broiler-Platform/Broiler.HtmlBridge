@@ -83,8 +83,8 @@ public sealed partial class DomBridge
     /// </summary>
     private void RequestFilePick(DomElement input)
     {
-        // No script holds an input of another origin's document, but the one a frame's range parses
-        // (createContextualFragment) belongs to the page here, and the answer would run the frame's listeners as
+        // The bridge hands no script an input of another origin's document (DomBridge/DocumentOwnership.cs). One the
+        // page keeps in a global is in reach of every frame here, and the answer would run the frame's listeners as
         // the page's script.
         if (CurrentScriptFrame() is { } frame && AreCrossOriginForAccess(FrameDocumentContext(frame), DocumentContextFor(input)))
             return;

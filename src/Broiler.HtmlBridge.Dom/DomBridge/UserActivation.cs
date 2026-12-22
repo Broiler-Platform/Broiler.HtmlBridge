@@ -73,14 +73,10 @@ public sealed partial class DomBridge
         var hooks = realm.NewObject();
         realm.DefineValue(hooks, "navigator", navigator);
         realm.DefineMethod(hooks, "isActive", 0, (in _) =>
-            JsValue.Boolean(CurrentScriptDomDocument() is { } document && HasTransientActivation(document)));
+            JsValue.Boolean(HasTransientActivation(CurrentScriptDomDocument())));
         realm.DefineMethod(hooks, "hasBeenActive", 0, (in _) =>
-            JsValue.Boolean(CurrentScriptDomDocument() is { } document && _lastActivations.ContainsKey(document)));
+            JsValue.Boolean(_lastActivations.ContainsKey(CurrentScriptDomDocument())));
         realm.SetProperty(realm.Global, "__broilerUserActivation", hooks);
         realm.EvaluateHostScript(PolyfillAssets.UserActivation, "polyfill:user-activation");
     }
-
-    /// <summary>The document whose script is running: a frame's, or the page's own.</summary>
-    private DomDocument? CurrentScriptDomDocument() =>
-        CurrentScriptFrame() is { } container ? GetContentDocument(container) : _document;
 }
