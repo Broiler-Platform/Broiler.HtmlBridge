@@ -377,11 +377,11 @@ public sealed partial class DomBridge
 /// </list>
 /// <para>
 /// <b>Why a twin sheet rather than rewriting the author's rule in place.</b> The author's
-/// <c>::part(</c> text is load-bearing elsewhere: <c>AppendOuterPartRules</c> scans for it to lift
-/// those rules into a shadow tree's computed-style scope, which is how <c>getComputedStyle</c> — and
-/// so a view transition looking for <c>view-transition-name</c> — sees them at all. Rewriting the
-/// text away silently broke that path (<c>Outer_Part_Rules_Reach_Into_The_Shadow_Tree</c> caught it).
-/// Adding a sheet leaves every author selector exactly as written.
+/// <c>::part(</c> text is load-bearing elsewhere: the style engine applies it to the parts of each
+/// component, which is how <c>getComputedStyle</c> — and so a view transition looking for
+/// <c>view-transition-name</c> — sees those rules at all. Rewriting the text away silently broke that
+/// path (<c>Outer_Part_Rules_Reach_Into_The_Shadow_Tree</c> caught it). Adding a sheet leaves every
+/// author selector exactly as written.
 /// </para>
 /// <para>
 /// <b>Two deliberate approximations.</b> The descendant combinator is looser than the spec's "part
@@ -412,7 +412,7 @@ public sealed partial class DomBridge
 
         var rules = new List<string>();
         foreach (var style in styles)
-            CollectPartRuleTwins(GetStyleElementCssText(style), rules, ShadowPartAttr, prefixlessOnly: false);
+            CollectPartRuleTwins(GetStyleElementCssText(style), rules);
 
         if (rules.Count == 0)
             return;
