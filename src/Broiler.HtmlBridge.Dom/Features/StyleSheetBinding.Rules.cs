@@ -33,9 +33,10 @@ internal static partial class StyleSheetBinding
     /// appropriate.
     /// </summary>
     /// <remarks>
-    /// Every caller passes only rules <see cref="IsCssomVisible"/> accepts — the sheet's live list reads
-    /// <see cref="CssomRules"/>, the nested builders filter the same way, and an insert rejects the rest
-    /// first — so a <c>@charset</c> or an unsupported at-rule never reaches this.
+    /// Every caller passes only rules <see cref="IsCssomVisible"/> accepts — the sheet's live list, the nested
+    /// builders and an insert all read <see cref="CssomRules"/> — so a <c>@charset</c> or an unsupported at-rule
+    /// never reaches this. A style rule comes with the rules nested in it, which its <c>cssRules</c> and
+    /// <c>cssText</c> have.
     /// <para>
     /// A missing <paramref name="parentRule"/> is <see cref="JsValue.Missing"/> rather than a CLR
     /// <see langword="null"/>, and the <c>parentRule</c> getter still answers <c>null</c> for it — the
@@ -43,22 +44,26 @@ internal static partial class StyleSheetBinding
     /// </para>
     /// <para>
     /// With a <paramref name="model"/>, a style rule's <c>style</c> — at the top level or inside grouping
-    /// rules, which pass the model down — writes through to the sheet
+    /// rules and other style rules, which pass the model down — writes through to the sheet
     /// (<see cref="ModelRuleDeclarationStore"/>). Without one, and for every other declaration block, the
     /// declaration is a map that lives only on the object (<see cref="MapRuleDeclarationStore"/> says why).
     /// </para>
     /// </remarks>
-    internal static JsValue BuildCssRuleObject(IJsRealm realm, CssRule rule, JsValue parentStyleSheet,
+    internal static JsValue BuildCssRuleObject(IJsRealm realm, CssomRule cssomRule, JsValue parentStyleSheet,
         JsValue parentRule = default, StyleSheetRuleModel? model = null)
     {
+        var (rule, nested) = cssomRule;
         var kind = CssomKindOf(rule);
+        // Null for a CSSNestedDeclarations too, which the parser makes a style rule and which has no selector.
+        var styleSelector = rule is CssStyleRule selecting ? SelectorTextOf(selecting) : null;
 
         var ruleObj = realm.NewObject();
         realm.DefineAccessor(ruleObj, "parentStyleSheet", (in _) => parentStyleSheet, null);
         realm.DefineAccessor(ruleObj, "parentRule",
             (in _) => parentRule.IsMissing ? JsValue.Null : parentRule, null);
 
-        realm.DefineValue(ruleObj, "type", JsValue.Number(CssomTypeNumber(rule, kind)));
+        realm.DefineValue(ruleObj, "type", JsValue.Number(
+            kind == CssomRuleType.Style && styleSelector is null ? 0 : CssomTypeNumber(rule, kind)));
 
         // Builds the JS CSSStyleDeclaration for a declaration-bodied rule from the model's declaration
         // block, serialized so ParseStyle applies the same per-property validation an inline style gets.
@@ -70,13 +75,10 @@ internal static partial class StyleSheetBinding
             return StyleDeclarationBinding.BuildRuleDeclaration(realm, map, ruleObj);
         }
 
-        // The factory a grouping rule's cssRules list builds an inserted rule with. The page's text has
-        // been parsed by then; a rule the CSSOM does not show answers Missing, which the list turns into
-        // the SyntaxError a sheet-level insert of the same text throws. The model goes along so the inserted
-        // rule's style is built the same way, but such a rule is never in the sheet's rule list, so its
+        // The factory a grouping rule's cssRules list builds an inserted rule with. The model goes along so the
+        // inserted rule's style is built the same way, but such a rule is never in the sheet's rule list, so its
         // writes stay on the object (see the StyleSheetRuleModel remarks).
-        JsValue NestedRule(CssRule child) =>
-            IsCssomVisible(child) ? BuildCssRuleObject(realm, child, parentStyleSheet, ruleObj, model) : JsValue.Missing;
+        JsValue NestedRule(CssomRule child) => BuildCssRuleObject(realm, child, parentStyleSheet, ruleObj, model);
 
         switch (kind)
         {
@@ -119,7 +121,7 @@ internal static partial class StyleSheetBinding
                     var name = CssomRuleMetadata.GetKeyframesName(atRule);
                     var nestedRuleObjects = BuildNestedKeyframeObjects(realm, atRule.Rules, parentStyleSheet, ruleObj);
                     var nestedCssRules = BuildCssRuleListObject(realm, nestedRuleObjects,
-                        child => child is CssStyleRule keyframe
+                        child => child.Rule is CssStyleRule keyframe
                             ? BuildCssKeyframeRuleObject(realm, keyframe, parentStyleSheet, ruleObj)
                             : JsValue.Missing);
 
@@ -252,15 +254,34 @@ internal static partial class StyleSheetBinding
             case CssomRuleType.Style:
                 {
                     var styleRule = (CssStyleRule)rule;
-                    var selectorText = CssomRuleMetadata.GetSelectorText(styleRule);
-                    realm.DefineValue(ruleObj, "selectorText", JsValue.String(selectorText));
-                    realm.DefineAccessor(ruleObj, "cssText",
-                        (in _) => JsStyleSheetsGetCssText028Core(realm, ruleObj, selectorText), null);
                     var styleObj = model is null
                         ? StyleFromBlock(styleRule.Declarations)
                         : StyleDeclarationBinding.BuildRuleDeclaration(
                             realm, new ModelRuleDeclarationStore(model, model.CellFor(styleRule)), ruleObj);
+
+                    if (styleSelector is null)
+                    {
+                        // CSSNestedDeclarations: a style and nothing else, whose text is that of the rule.
+                        realm.DefineAccessor(ruleObj, "cssText", (in _) => JsValue.String(CssTextOf(realm, styleObj)), null);
+                        realm.DefineValue(ruleObj, "style", styleObj);
+                        break;
+                    }
+
+                    // Built when a page first asks for them: a sheet's list builds an object for each of its rules
+                    // every time it is read, and few reads go on to what is nested in one.
+                    List<JsValue>? nestedRuleObjects = null;
+                    List<JsValue> NestedRuleObjects() =>
+                        nestedRuleObjects ??= BuildNestedRuleObjects(realm, nested, parentStyleSheet, ruleObj, model);
+                    var nestedCssRules = JsValue.Missing;
+
+                    realm.DefineValue(ruleObj, "selectorText", JsValue.String(styleSelector));
+                    realm.DefineAccessor(ruleObj, "cssText",
+                        (in _) => JsStyleSheetsGetCssText028Core(realm, ruleObj, styleSelector, NestedRuleObjects()), null);
                     realm.DefineValue(ruleObj, "style", styleObj);
+                    realm.DefineAccessor(ruleObj, "cssRules",
+                        (in _) => nestedCssRules.IsMissing
+                            ? nestedCssRules = BuildReadOnlyCssRuleListObject(realm, NestedRuleObjects())
+                            : nestedCssRules, null);
                     break;
                 }
 
@@ -278,7 +299,7 @@ internal static partial class StyleSheetBinding
                         if (atRule.Name.Equals("container", StringComparison.OrdinalIgnoreCase))
                             realm.DefineValue(ruleObj, "conditionText", JsValue.String(atRule.Prelude));
                         realm.DefineAccessor(ruleObj, "cssText",
-                            (in _) => JsStyleSheetsGetCssText029Core(realm, atRule.Name, atRule.Prelude, nestedRuleObjects), null);
+                            (in _) => JsStyleSheetsGetCssText029Core(realm, atRule.Name, PreludeOf(atRule), nestedRuleObjects), null);
                     }
                     else
                     {

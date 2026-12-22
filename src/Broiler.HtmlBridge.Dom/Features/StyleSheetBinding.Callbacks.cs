@@ -79,7 +79,7 @@ internal static partial class StyleSheetBinding
     /// </remarks>
     private static IReadOnlyList<CssRule> ParseSingleRule(IJsRealm realm, string ruleText)
     {
-        var parsed = new CssParser().ParseStyleSheet(ruleText);
+        var parsed = ParseSheet(ruleText);
         if (parsed.Rules.Count > 0)
         {
             var extent = RangeOf(parsed.Rules[0]);
@@ -178,16 +178,19 @@ internal static partial class StyleSheetBinding
     }
 
 
-    private static JsValue JsStyleSheetsInsertRule009Core(Action syncIndices, Func<CssRule, JsValue>? ruleFactory, List<JsValue> rules, in JsCall call)
+    private static JsValue JsStyleSheetsInsertRule009Core(Action syncIndices, Func<CssomRule, JsValue>? ruleFactory, List<JsValue> rules, in JsCall call)
     {
         if (ruleFactory is null)
             return JsValue.Number(0);
         var ruleText = call.Length > 0 ? call.Realm.ToJsString(call[0]) : string.Empty;
         var index = Math.Clamp(IndexArgument(in call, 1, rules.Count), 0, rules.Count);
-        // Parsed once, as a sheet-level insert parses; the factory answers Missing for a rule this list
-        // does not hold (an unsupported at-rule, or anything but a keyframe in a @keyframes list). What is
-        // nested in the rule is left out: this list is not the sheet's model, so none of it would apply.
-        var built = ruleFactory(ParseSingleRule(call.Realm, ruleText)[0]);
+        // Parsed once, as a sheet-level insert parses. That leaves no rule for one the CSSOM does not show (an
+        // unsupported at-rule), and the factory answers Missing for one this list does not hold (anything but
+        // a keyframe in a @keyframes list). What is nested in the rule is in its cssRules and, like the rule
+        // itself, nowhere else: this list is not the sheet's model, so none of it applies.
+        var built = CssomRules(ParseSingleRule(call.Realm, ruleText)) is [var inserted]
+            ? ruleFactory(inserted)
+            : JsValue.Missing;
         if (built.IsMissing)
             throw SyntaxError(call.Realm, ruleText);
 
@@ -297,11 +300,21 @@ internal static partial class StyleSheetBinding
     }
 
 
-    private static JsValue JsStyleSheetsGetCssText028Core(IJsRealm realm, JsValue ruleObj, string? selectorText)
+    /// <summary>
+    /// The <c>cssText</c> of a style rule. What is nested in it follows its own declarations, each on a line of its
+    /// own as Chromium writes it, so a page that copies a sheet by its rules' <c>cssText</c> has all of it.
+    /// </summary>
+    private static JsValue JsStyleSheetsGetCssText028Core(IJsRealm realm, JsValue ruleObj, string? selectorText, List<JsValue> nestedRuleObjects)
     {
         var styleObj = realm.GetProperty(ruleObj, "style");
         var styleText = CssTextOf(realm, styleObj);
-        return JsValue.String($"{selectorText} {{ {styleText} }}");
+        if (nestedRuleObjects.Count == 0)
+            return JsValue.String($"{selectorText} {{ {styleText} }}");
+
+        var lines = nestedRuleObjects.Select(rule => CssTextOf(realm, rule)).Prepend(styleText)
+            .Where(text => text.Length > 0)
+            .Select(text => $"\n  {text}");
+        return JsValue.String($"{selectorText} {{{string.Concat(lines)}\n}}");
     }
 
 

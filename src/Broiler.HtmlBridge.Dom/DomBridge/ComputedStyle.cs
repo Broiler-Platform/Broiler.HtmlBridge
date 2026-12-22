@@ -419,7 +419,7 @@ public sealed partial class DomBridge
         void ReplaceFromText(string text)
         {
             rules.Clear();
-            foreach (var rule in new CssParser().ParseStyleSheet(text).Rules)
+            foreach (var rule in Dom.Features.StyleSheetBinding.ParseSheet(text).Rules)
             {
                 if (rule is CssAtRule at && at.Name.Equals("import", StringComparison.OrdinalIgnoreCase))
                     continue;
