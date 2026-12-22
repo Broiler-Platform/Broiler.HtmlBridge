@@ -220,7 +220,7 @@ public class NonFiniteTransformTests
 
     /// <summary>
     /// PRESERVED, and the rule this must not be confused with: a component the parser cannot
-    /// <em>resolve</em> — a <c>calc()</c> it has no evaluator for — still contributes zero while
+    /// <em>resolve</em> — a <c>calc()</c> that mixes in a percentage — still contributes zero while
     /// the rest of the function survives, which is the behaviour
     /// <c>DependencyAlignmentTransformSplitTests</c> pins and the reason the dependency's own
     /// resolver was rejected. Unresolvable and unrepresentable are different questions: the first
@@ -228,10 +228,14 @@ public class NonFiniteTransformTests
     /// </summary>
     [Theory]
     [InlineData("transform: translate(calc(100% - 10px), 20px)", "0,20,100,50")]
-    [InlineData("transform: translateX(calc(1px + 1px)) translateY(30px)", "0,30,100,50")]
     [InlineData("transform: translateY(nonsense)", "0,0,100,50")]
     public void AnUnresolvableComponentStillContributesZero(string style, string expected) =>
         Assert.Equal(expected, RectOf(style));
+
+    /// <summary>A <c>calc()</c> of plain lengths is one length by the time the transform is read, and moves the box.</summary>
+    [Fact]
+    public void ACalculatedLengthIsResolved() =>
+        Assert.Equal("2,30,100,50", RectOf("transform: translateX(calc(1px + 1px)) translateY(30px)"));
 
     /// <summary>
     /// A layout view that lays nothing out: an element whose <c>id</c> is in the map gets exactly
