@@ -164,6 +164,10 @@ public sealed partial class DomBridge
         // module owns because they share its top-layer machinery. The realm's, in this position.
         _dialogs.InstallElementMembers(target, element);
 
+        // Fullscreen's handler, which Chromium has here and on a document, and not among the
+        // GlobalEventHandlers: a window has none.
+        InstallInlineEventHandlerMembers(target, element, ["fullscreenchange"]);
+
         // Animatable.animate() — Web Animations §Animatable, which Element includes. Minted at 2,
         // which is this bridge's count rather than Web IDL's 1; correcting that is a separate
         // decision from moving a frame, and DomEnumerationAndArityTests pins the 2 so it cannot move
@@ -347,7 +351,7 @@ public sealed partial class DomBridge
 /// <para>
 /// <b>What moves is Web IDL's <c>HTMLElement</c>, plus the mixins it includes</b> —
 /// <c>ElementCSSInlineStyle</c> (<c>style</c>), <c>HTMLOrSVGElement</c> (<c>dataset</c>,
-/// <c>tabIndex</c>, <c>focus</c>, <c>blur</c>), <c>GlobalEventHandlers</c> (the seventeen <c>on*</c>
+/// <c>tabIndex</c>, <c>focus</c>, <c>blur</c>), <c>GlobalEventHandlers</c> (the <c>on*</c>
 /// reflectors) and the CSSOM View <c>offset*</c> metrics. Not the per-control reflectors beside them:
 /// <c>value</c>, <c>checked</c>, <c>type</c>, <c>name</c>, <c>disabled</c>, <c>required</c> and
 /// <c>files</c> are installed on every element here where a browser gives them only to the interfaces
@@ -362,7 +366,9 @@ public sealed partial class DomBridge
 /// <c>SVGElement</c> shares only three of these mixins and has no <c>title</c>, <c>innerText</c> or
 /// <c>offsetWidth</c>. Narrowing it is the per-tag SVG interface decision this track already holds
 /// open, and doing it here would mean minting a prototype shape from a specification reading rather
-/// than from a measurement.
+/// than from a measurement. Only the <c>on*</c> reflectors past
+/// <see cref="DomBridgeUtils.SvgWrapperEventNames"/> are on <c>SVGElement.prototype</c>, where Chromium
+/// has all of them.
 /// </para>
 /// <para>
 /// <b>Two members are per-instance objects</b> and needed the treatment <c>classList</c> got:
@@ -406,16 +412,19 @@ public sealed partial class DomBridge
     private readonly ConditionalWeakTable<DomElement, StrongBox<JsValue>> _datasets = new();
 
     /// <summary>
-    /// Installs <c>HTMLElement</c>'s members on <c>HTMLElement.prototype</c>. A no-op when the realm
-    /// does not carry the interface.
+    /// Installs <c>HTMLElement</c>'s members on <c>HTMLElement.prototype</c>, and on
+    /// <c>SVGElement.prototype</c> the handlers an SVG element does not carry itself. A no-op when the realm
+    /// does not carry the interfaces.
     /// </summary>
     internal void RegisterHtmlElementInterface()
     {
         var proto = PrototypeHandleOfInterface("HTMLElement");
-        if (!proto.IsObject)
+        var svgProto = PrototypeHandleOfInterface("SVGElement");
+        if (!proto.IsObject || !svgProto.IsObject)
             return;
 
-        InstallHtmlElementInterface(proto, RequireElementReceiver);
+        InstallHtmlElementInterface(proto, RequireElementReceiver, InlineEventNames);
+        InstallInlineEventHandlerMembers(svgProto, RequireElementReceiver, InlineEventNames.Except(SvgWrapperEventNames));
         _htmlElementInterfacePrototypeReady = true;
     }
 
@@ -430,13 +439,15 @@ public sealed partial class DomBridge
     /// source does.
     /// </remarks>
     private void PopulateHtmlElementInterfaceOnInstance(JsValue wrapper, DomElement element) =>
-        InstallHtmlElementInterface(wrapper, (in JsCall _, string _) => element);
+        InstallHtmlElementInterface(wrapper, (in JsCall _, string _) => element,
+            _htmlElementInterfacePrototypeReady ? SvgWrapperEventNames : InlineEventNames);
 
     /// <summary>
     /// The whole <c>HTMLElement</c> interface onto <paramref name="target"/> —
-    /// <c>HTMLElement.prototype</c>, or one wrapper that cannot inherit from it.
+    /// <c>HTMLElement.prototype</c>, or one wrapper that cannot inherit from it — with the <c>on…</c>
+    /// handlers of <paramref name="eventNames"/>.
     /// </summary>
-    private void InstallHtmlElementInterface(JsValue target, Dom.Features.JsElementSource element)
+    private void InstallHtmlElementInterface(JsValue target, Dom.Features.JsElementSource element, string[] eventNames)
     {
         Dom.Features.GlobalAttributeBinding.InstallHtmlElementMembers(this, Realm, target, element);
 
@@ -491,18 +502,19 @@ public sealed partial class DomBridge
         Realm.DefineMethod(target, "attachInternals", 0,
             (in call) => ElementInternals.AttachInternals(element(in call, "attachInternals")));
 
-        InstallInlineEventHandlerMembers(target, element);
+        InstallInlineEventHandlerMembers(target, element, eventNames);
 
         Dom.Features.ElementGeometryBinding.InstallHtmlElementMembers(this, Realm, target, element);
     }
 
     /// <summary>
-    /// The <c>GlobalEventHandlers</c> reflectors — <c>onclick</c>, <c>onload</c> and the rest of
-    /// <see cref="DomBridgeUtils.InlineEventNames"/>.
+    /// The <c>on…</c> reflectors of <paramref name="eventNames"/>: <c>GlobalEventHandlers</c>'
+    /// (<see cref="DomBridgeUtils.InlineEventNames"/>), or <c>Element</c>'s own.
     /// </summary>
-    private void InstallInlineEventHandlerMembers(JsValue target, Dom.Features.JsElementSource element)
+    private void InstallInlineEventHandlerMembers(
+        JsValue target, Dom.Features.JsElementSource element, IEnumerable<string> eventNames)
     {
-        foreach (var name in InlineEventNames)
+        foreach (var name in eventNames)
         {
             // Captured per iteration: the loop variable is one shared binding by the time a handler
             // runs, so reading it inside the closure would give every reflector the last name.

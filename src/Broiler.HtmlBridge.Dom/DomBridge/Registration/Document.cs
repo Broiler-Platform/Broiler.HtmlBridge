@@ -311,8 +311,9 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// Defines <paramref name="documentNode"/>'s <c>onscroll</c>, <c>onclick</c> and the rest an element
-    /// reflects (<c>InlineEventNames</c>), and the document's own <c>onreadystatechange</c>, on
-    /// <paramref name="document"/>: the page's document and each one <c>SubDocumentBinding</c> builds.
+    /// reflects (<c>InlineEventNames</c> and <c>onfullscreenchange</c>), and the document's own
+    /// <c>onreadystatechange</c>, on <paramref name="document"/>: the page's document and each one
+    /// <c>SubDocumentBinding</c> builds.
     /// </summary>
     /// <remarks>
     /// None was defined, so assigning one set a plain property that no dispatch reads:
@@ -322,7 +323,7 @@ public sealed partial class DomBridge
     /// </remarks>
     private void RegisterDocumentEventHandlers(JsValue document, DomNode documentNode)
     {
-        foreach (var name in InlineEventNames.Append("readystatechange"))
+        foreach (var name in InlineEventNames.Append("fullscreenchange").Append("readystatechange"))
         {
             // Captured per iteration, as the element's reflectors are (DomBridge/ElementInterface.cs).
             var eventName = name;

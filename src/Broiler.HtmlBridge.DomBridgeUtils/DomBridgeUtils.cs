@@ -27,10 +27,42 @@ public static partial class DomBridgeUtils
     /// </summary>
     public const double AsyncDrainVirtualTimeBudgetMs = DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs;
 
-    internal static readonly string[] InlineEventNames = ["click", "load", "change", "input", "submit", "mousedown",
+    /// <summary>
+    /// The first of <see cref="InlineEventNames"/>, whose handlers an SVG element's wrapper carries itself. It
+    /// inherits the rest from <c>SVGElement.prototype</c>, where Chromium has them all.
+    /// </summary>
+    /// <remarks>
+    /// A handler is two functions on every wrapper that carries it: with the thirteen names after these on it as
+    /// well, an SVG element took 70 % longer to wrap. So a new name goes in <see cref="InlineEventNames"/>.
+    /// </remarks>
+    internal static readonly string[] SvgWrapperEventNames = ["click", "load", "change", "input", "submit", "mousedown",
         "mouseup", "mouseover", "mouseout", "keydown", "keyup", "keypress", "focus", "blur", "error", "scroll",
         "scrollend", "dblclick", "auxclick", "mousemove", "mouseenter", "mouseleave", "pointerdown", "pointerup",
         "pointermove", "pointerover", "pointerout", "pointerenter", "pointerleave", "pointercancel"];
+
+    /// <summary>
+    /// The events an element and a document have an <c>on…</c> handler for, as content attribute
+    /// (<c>&lt;dialog onclose="…"&gt;</c>) and as property (<c>dialog.onclose = …</c>).
+    /// </summary>
+    /// <remarks>
+    /// <c>'onclose' in element</c>, by which pages detect a feature, reads this list, so a name belongs here
+    /// only when Chromium has it on <c>HTMLElement.prototype</c>. The other events the bridge fires at an
+    /// element, as measured in Chromium 159: <c>fullscreenchange</c> has its property on
+    /// <c>Element.prototype</c>, <c>focusin</c> and <c>focusout</c> have an attribute and no property
+    /// (<see cref="InlineEventAttributeNames"/>), and <c>compositionstart</c>, <c>compositionupdate</c> and
+    /// <c>compositionend</c> have neither.
+    /// </remarks>
+    internal static readonly string[] InlineEventNames = [.. SvgWrapperEventNames, "beforeinput", "beforetoggle",
+        "cancel", "close", "contextmenu", "formdata", "gotpointercapture", "invalid", "lostpointercapture", "reset",
+        "select", "selectionchange", "toggle"];
+
+    /// <summary>The events whose <c>on…</c> attribute in an element's markup is compiled into a handler.</summary>
+    /// <remarks>
+    /// <c>onfullscreenchange</c> is more than Chromium does, which runs the property alone. Here the attribute
+    /// ran already when <c>setAttribute</c> set it, and now runs from the markup too.
+    /// </remarks>
+    internal static readonly string[] InlineEventAttributeNames =
+        [.. InlineEventNames, "fullscreenchange", "focusin", "focusout"];
 
     /// <summary>The viewport a bridge assumes when its host does not say otherwise.</summary>
     public const int DefaultViewportWidth = 1024;

@@ -180,6 +180,13 @@ and where the fix would go.
   shares one thread, and a task that touches two documents is shared out between them by the time spent
   in each window's context; a document of another origin is told nothing of another's long tasks, as a
   browser that isolates it in a process of its own tells it nothing.
+- **Handlers that are not quite Chromium's.** `<body onselectionchange>` is the body's own, and hears a
+  field's `selectionchange` on its way up; Chromium makes it the document's, as
+  `IsWindowReflectingBodyHandler` (`DomBridge/Events.cs`) makes `<body onscroll>` the window's.
+  `<div onfullscreenchange="…">` runs, where Chromium runs the property alone
+  (`DomBridgeUtils.InlineEventAttributeNames`). An element of a namespace that is not HTML's, SVG's or
+  MathML's has every handler, being an `SVGElement` here (`DomBridgeUtils.InterfaceNameFor`); Chromium
+  gives it Fullscreen's only.
 - **Where an `on…` handler runs among its target's listeners.** A handler runs after its target's
   listeners, wherever it was set; Chromium runs it where it was first set among them, so a
   `<body onscroll>` the parser set runs before a `scroll` listener a script added to the window later.
