@@ -432,7 +432,8 @@ public sealed partial class DomBridge
     /// Fires a <c>click</c> at <paramref name="hit"/>'s target with the activation behaviour of the
     /// element it activates: a checkbox or a radio button changes before the click is dispatched and
     /// changes back if it is cancelled, and fires <c>input</c> and <c>change</c> when it is not; a
-    /// label clicks its control. Answers whether the click was not cancelled.
+    /// file input asks the host for its picker (DomBridge/FileInputs.cs); a label clicks its control.
+    /// Answers whether the click was not cancelled.
     /// </summary>
     private bool FireClick(InputHit hit, PointerInput input, int detail, int labelDepth)
     {
@@ -456,6 +457,10 @@ public sealed partial class DomBridge
             FireInputNotification(hit with { Target = activation }, "input", composed: true);
             FireInputNotification(hit with { Target = activation }, "change", composed: false);
         }
+        else if (IsFileInput(activation))
+        {
+            RequestFilePick(activation);
+        }
         else if (labelDepth == 0 &&
                  activation.TagName.Equals("label", StringComparison.OrdinalIgnoreCase) &&
                  LabeledControlOf(activation) is { } control &&
@@ -471,22 +476,23 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// The element <paramref name="target"/>'s click activates: the target, or the nearest ancestor
-    /// that does something when clicked -- here, a checkbox, a radio button or a label.
+    /// that does something when clicked -- here, an input or a label. What an input does is for after its
+    /// click, whose listeners can change its type (measured).
     /// </summary>
     private static DomElement? ActivationTargetOf(DomElement target)
     {
         for (var current = target; current != null; current = FlatParentOf(current))
         {
-            if (IsCheckable(current, out _))
+            if (current.TagName.Equals("input", StringComparison.OrdinalIgnoreCase) ||
+                current.TagName.Equals("label", StringComparison.OrdinalIgnoreCase))
+            {
                 return current;
-            if (current.TagName.Equals("label", StringComparison.OrdinalIgnoreCase))
-                return current;
+            }
 
             // An element that is activated itself stops the search: a click on a link inside a label
             // follows the link, it does not click the label's control.
             if (current.TagName.Equals("a", StringComparison.OrdinalIgnoreCase) && HasAttr(current, "href") ||
-                current.TagName.Equals("button", StringComparison.OrdinalIgnoreCase) ||
-                current.TagName.Equals("input", StringComparison.OrdinalIgnoreCase))
+                current.TagName.Equals("button", StringComparison.OrdinalIgnoreCase))
             {
                 return null;
             }

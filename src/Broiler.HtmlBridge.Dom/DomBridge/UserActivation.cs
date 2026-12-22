@@ -6,7 +6,7 @@ namespace Broiler.HtmlBridge;
 
 /// <summary>
 /// User activation (HTML §6.4.3): when the user last pressed something in each document of the page,
-/// which is what lets a frame of another origin navigate the whole tab.
+/// which is what lets a frame of another origin navigate the whole tab, and a script open a file picker.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -18,7 +18,11 @@ namespace Broiler.HtmlBridge;
 /// Navigation of the top window asks (<c>SubWindowBinding.NavigateTop</c>), and so does
 /// <c>navigator.userActivation</c>, for the document whose script reads it: <c>isActive</c> is the
 /// transient activation, <c>hasBeenActive</c> the sticky one -- whether the user has ever activated the
-/// document. Nothing consumes an activation, as navigation does not.
+/// document.
+/// </para>
+/// <para>
+/// A file input's picker consumes it (<see cref="ConsumeUserActivation"/>), so one press opens one picker; a
+/// navigation does not.
 /// </para>
 /// </remarks>
 public sealed partial class DomBridge
@@ -26,7 +30,9 @@ public sealed partial class DomBridge
     /// <summary>How long a document stays activated after the user's press: Chromium's activation lifespan.</summary>
     private const long TransientActivationMilliseconds = 5000;
 
-    private readonly Dictionary<DomDocument, long> _lastActivations = new(ReferenceEqualityComparer.Instance);
+    // HTML's "last activation timestamp" of each document the user has activated: negative infinity for one whose
+    // activation was consumed, which has been active and is not.
+    private readonly Dictionary<DomDocument, double> _lastActivations = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>Records that the user has just activated <paramref name="document"/>, and so every document around it.</summary>
     private void NotifyUserActivation(DomDocument document)
@@ -45,6 +51,16 @@ public sealed partial class DomBridge
     private bool HasTransientActivation(DomDocument document) =>
         _lastActivations.TryGetValue(document, out var at) &&
         Environment.TickCount64 - at <= TransientActivationMilliseconds;
+
+    /// <summary>
+    /// Uses up the user's activation (HTML "consume user activation"): no document of the page, nor any frame's in
+    /// it, is activated again until the user next presses something.
+    /// </summary>
+    private void ConsumeUserActivation()
+    {
+        foreach (var document in _lastActivations.Keys.ToList())
+            _lastActivations[document] = double.NegativeInfinity;
+    }
 
     /// <summary>
     /// Installs <c>navigator.userActivation</c> on <paramref name="navigator"/>. reCAPTCHA's script reads

@@ -26,7 +26,8 @@ namespace Broiler.HtmlBridge;
 /// activation behaviour acts: a checkbox or a radio button changes before the listeners run and back if
 /// they cancel the click, and otherwise gets a trusted <c>input</c> and <c>change</c> when it is in a
 /// document; a label clicks its control the same way; a submit button submits its form as a user's
-/// click would -- validated, with its <c>submit</c> -- and a reset button resets it; a link is followed,
+/// click would -- validated, with its <c>submit</c> -- and a reset button resets it; a file input asks the
+/// host for its picker, if the user has just activated the page (DomBridge/FileInputs.cs); a link is followed,
 /// a <c>javascript:</c> one by running its script.
 /// A dispatched click that is a <c>MouseEvent</c> does the same, and one that is a plain <c>Event</c>
 /// only runs its listeners.
@@ -194,6 +195,10 @@ public sealed partial class DomBridge
         {
             if (FormOwnerOf(activation) is { } form)
                 ResetForm(form);
+        }
+        else if (IsFileInput(activation))
+        {
+            RequestFilePick(activation);
         }
         else if (IsHyperlink(activation))
         {

@@ -89,8 +89,8 @@ public sealed class InteractiveSession : IDisposable
     /// What the scripts then schedule is due within <see cref="DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs"/>
     /// of now on the virtual clock, so <see cref="HasWorkDueInLoadWindow"/> answers for it and a host
     /// steps it as it steps the load window. Read the document with <see cref="CurrentHtml"/> after --
-    /// for a move, only when <see cref="RenderVersion"/> says it changed -- and the navigation it may
-    /// have asked for with <see cref="TakePendingNavigation"/>.
+    /// for a move, only when <see cref="RenderVersion"/> says it changed -- and the navigation and the file
+    /// picker it may have asked for with <see cref="TakePendingNavigation"/> and <see cref="TakePendingFilePick"/>.
     /// </para>
     /// </remarks>
     public PointerInputResult DispatchPointer(PointerInput input)
@@ -133,7 +133,7 @@ public sealed class InteractiveSession : IDisposable
     /// <para>
     /// The characters a press types follow it with <see cref="DispatchText"/>; a host's editor's other
     /// changes to a field with <see cref="DispatchEdit"/>. Read the document after, as for
-    /// <see cref="DispatchPointer"/>, and the navigation the key may have asked for.
+    /// <see cref="DispatchPointer"/>, and the navigation or the file picker the key may have asked for.
     /// </para>
     /// </remarks>
     public KeyboardInputResult DispatchKey(KeyboardInput input) =>
@@ -330,10 +330,32 @@ public sealed class InteractiveSession : IDisposable
     }
 
     /// <summary>
+    /// Takes the page's request to show the host's file picker, clearing it, or returns <c>null</c> if it made
+    /// none: a click of the user's or a script's reached a file input -- the user's on its label, a script's
+    /// <c>click()</c> on one that is not displayed -- or a script called <c>showPicker()</c> on it.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Ask after every input delivered and every step, as for <see cref="TakePendingNavigation"/>. The request
+    /// comes once for a press of the user's, whatever the page's scripts do with it, and never without one, as
+    /// Chromium has it. A host answers it with <see cref="SetFilesByUser"/>, or with
+    /// <see cref="CancelFilePickByUser"/> when the user chose nothing, by the number the request gives. The page
+    /// runs on in between.
+    /// </para>
+    /// <para>
+    /// The click on an input the host draws a control of its own for asks too, unless the page cancelled it, and
+    /// so do Enter and Space there. A host that takes the requests shows no picker of its own accord for them.
+    /// </para>
+    /// </remarks>
+    public FilePickRequest? TakePendingFilePick() =>
+        _disposed || _bridge is not DomBridge bridge ? null : bridge.TakePendingFilePick();
+
+    /// <summary>
     /// The user chose <paramref name="files"/> in the host's picker for the page's file input
-    /// <paramref name="fileInputIndex"/>, counted in tree order among the page's file inputs: <c>input.files</c>
-    /// lists them, a <c>FormData</c> and the bridge's own submissions carry them, and the input hears
-    /// <c>input</c> and <c>change</c>. Answers whether the choice changed what the input held.
+    /// <paramref name="fileInputIndex"/>, counted in tree order among the page's file inputs, or for the one whose
+    /// request the host took last, when it gave that number (<see cref="FilePickRequest.FileInputIndex"/>):
+    /// <c>input.files</c> lists them, a <c>FormData</c> and the bridge's own submissions carry them, and the input
+    /// hears <c>input</c> and <c>change</c>. Answers whether the choice changed what the input held.
     /// </summary>
     public bool SetFilesByUser(int fileInputIndex, IReadOnlyList<ChosenFile> files)
     {
@@ -348,8 +370,9 @@ public sealed class InteractiveSession : IDisposable
     }
 
     /// <summary>
-    /// The user closed the host's picker for the page's file input <paramref name="fileInputIndex"/> without
-    /// choosing: the input hears <c>cancel</c>. Answers whether there was such an input to hear it.
+    /// The user closed the host's picker for the page's file input <paramref name="fileInputIndex"/>, numbered as
+    /// for <see cref="SetFilesByUser"/>, without choosing: the input hears <c>cancel</c>. Answers whether there was
+    /// such an input to hear it.
     /// </summary>
     public bool CancelFilePickByUser(int fileInputIndex)
     {

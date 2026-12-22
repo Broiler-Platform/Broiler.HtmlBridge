@@ -739,6 +739,9 @@ public sealed partial class DomBridge
         // already linked to that object needs.
         RegisterHtmlElementInterface();
 
+        // accept, multiple and showPicker(), onto HTMLInputElement.prototype (DomBridge/FileInputs.cs).
+        RegisterFileInputInterface();
+
         // SVGLength interface constants
         RegisterSVGLength(realm);
 
