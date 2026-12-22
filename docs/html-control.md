@@ -188,16 +188,17 @@ and where the fix would go.
   `AttributesBinding.RemoveAttributeLikeRemoveAttribute`.
 - **What a component with a slot shows of its own.** A shadow tree with a `<slot>` in it is not drawn: the
   renderer gets the component's children in its place (`DomBridge/ShadowDom.cs`). So only those are hit, and
-  a button of the component that is not around a slot cannot be clicked, though Tab reaches it. The hit
-  test follows what is drawn (`DomBridgeUtils.DrawnContentOf`) and changes with it.
+  a button of the component that is not around a slot cannot be clicked, though Tab reaches it. Nor do they
+  inherit from what is around the slot: a `pointer-events: none` or a `visibility: hidden` there does not
+  count for them. The hit test follows what is drawn (`DomBridgeUtils.DrawnContentOf`) and changes with it.
 - **What changes in a component written in the page.** The `Broiler.Dom` this builds with leaves the shadow
   tree of a `<template shadowrootmode>` with the document it was parsed in, so the bridge is not told of a
   change in it: a field in one that is removed loses the focus with no `blur`, and one that is disabled
   keeps it. In a component made by a script both are right. Broiler.DOM has the fix, unreleased.
 - **What a press or a Tab still does not do**, in a component or not, measured in Chromium. A click on a
   label does not focus its control; one on a `<summary>` does not open its `<details>`; what is in a
-  disabled button does not keep its mouse events to itself; `pointer-events` is not inherited by what is hit;
-  a visible element in a hidden one is not hit; an inline element that its `position` makes a block does
+  disabled button does not keep its mouse events to itself; a modal dialog in a hidden element stays hidden,
+  where Chromium's own style sheet makes it visible; an inline element that its `position` makes a block does
   not cut off what is in it; and Tab from an element that is no stop itself, with a negative `tabindex`,
   starts over at the top of the page.
 - **A flaky worker test.** `WorkerPortTests.AWorkersOwnChannelCopiesItsMessages` failed once, as
