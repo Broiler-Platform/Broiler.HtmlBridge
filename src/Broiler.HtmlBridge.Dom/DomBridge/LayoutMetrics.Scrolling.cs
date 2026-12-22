@@ -387,11 +387,15 @@ public sealed partial class DomBridge
     /// and <c>bubbles</c> true throughout. Nothing on the document element or the body hears it.
     /// <c>scrollend</c> takes the same path.
     /// </para>
+    /// <para>
+    /// The bridge fires it in the page's context, so a listener in an iframe ran as the page's script. It runs as
+    /// its own document's.
+    /// </para>
     /// </remarks>
     private void DispatchScrollEvent(DomElement element, string eventType)
     {
         if (element.ParentNode is DomDocument document)
-            _eventDispatch.DispatchEventOnElement(document, SimpleEvent(eventType, bubbles: true));
+            DispatchAsScriptOfTarget(document, SimpleEvent(eventType, bubbles: true));
         else
             DispatchElementEvent(element, eventType);
     }
@@ -403,7 +407,7 @@ public sealed partial class DomBridge
         Realm.DefineValue(evt, "bubbles", JsValue.False);
         // The dispatcher takes the handle as it is, so the listeners see the object built here. (This
         // said element dispatch had not migrated and the event crossed back as the engine's object.)
-        _eventDispatch.DispatchEventOnElement(element, evt);
+        DispatchAsScriptOfTarget(element, evt);
     }
 
     private string ResolveScrollBehavior(DomElement element, string? requestedBehavior)
@@ -529,12 +533,13 @@ public sealed partial class DomBridge
         Realm.DefineValue(evt, "target", target);
         Realm.DefineValue(evt, "currentTarget", target);
 
-        foreach (var listener in _eventTargets.VisualViewportScrollListeners.ToList())
+        foreach (var (listener, document) in _eventTargets.VisualViewportScrollListeners.ToList())
         {
             try
             {
-                // `this` is the listener itself, as it has been since this dispatch was written.
-                Realm.Invoke(listener, listener, [evt]);
+                // `this` is the listener itself, as it has been since this dispatch was written. A frame's
+                // listener runs as the frame's script, though the viewport is the page's.
+                RunAsScriptOf(document, () => Realm.Invoke(listener, listener, [evt]));
             }
             catch (Exception ex)
             {

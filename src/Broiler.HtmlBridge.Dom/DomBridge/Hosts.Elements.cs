@@ -31,9 +31,9 @@ public sealed partial class DomBridge : IFormHost
 }
 
 // Explicit IFormAssociationHost implementation for the FormAssociationBinding feature module: the
-// by-id lookup and the live NodeList a control's `labels` is, with the realm, the wrapper factory
-// and the document-order element list inherited from the shared primitives. Explicit interface
-// members, so these seams do not widen the public DomBridge surface.
+// live NodeList a control's `labels` is, with the realm and the wrapper factory inherited from the
+// shared primitives. Explicit interface members, so these seams do not widen the public DomBridge
+// surface.
 //
 // The whole seam is spelled in JSEAL now. The collection was minted through DomCollectionBinding's
 // engine-typed entry point and unwrapped back across JsInterop while that module was unmigrated; it
@@ -41,9 +41,6 @@ public sealed partial class DomBridge : IFormHost
 // conversion.
 public sealed partial class DomBridge : Dom.Features.IFormAssociationHost
 {
-    DomElement? Dom.Features.IFormAssociationHost.GetElementById(string id) =>
-        FindInSubTree(DocumentElement, element => element.Id == id);
-
     JsValue Dom.Features.IFormAssociationHost.LiveNodeList(Func<List<DomElement>> contents) =>
         Dom.Features.DomCollectionBinding.NodeList(
             Realm,
@@ -483,7 +480,7 @@ public sealed partial class DomBridge : IDialogHost
             var evt = Realm.NewObject();
             Realm.DefineValue(evt, "type", JsValue.String("fullscreenchange"));
             Realm.DefineValue(evt, "bubbles", JsValue.True);
-            _eventDispatch.DispatchEventOnElement(target, evt);
+            DispatchAsScriptOfTarget(target, evt);
         }
         catch (Exception ex)
         {

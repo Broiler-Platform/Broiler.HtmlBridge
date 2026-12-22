@@ -203,10 +203,13 @@ internal static class NodeAccessorsBinding
         // nodes) or the node's canonical OwnerDocument (detached), not a parallel OwnerDocRoot field.
         var owner = DomBridgeUtils.GetOwningDocument(node);
         // A sub-document maps to its JS document wrapper; the main document maps to the window
-        // document object.
-        if (!ReferenceEquals(owner, host.DocumentNode) && host.TryGetDocumentWrapper(owner, out var subDoc))
-            return subDoc;
-        return host.DocumentWrapper;
+        // document object. The parser's own document has no object: a clone of what was parsed into a
+        // component still belongs to it. That of the script that asks stands for it, not always the page's.
+        if (ReferenceEquals(owner, host.DocumentNode))
+            return host.DocumentWrapper;
+        return host.TryGetDocumentWrapper(owner, out var document) || host.TryGetDocumentWrapper(host.ScriptDocument, out document)
+            ? document
+            : host.DocumentWrapper;
     }
 
     public static JsValue GetParentElement(INodeAccessorsHost host, DomNode node, in JsCall call)

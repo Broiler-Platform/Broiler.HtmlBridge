@@ -104,18 +104,14 @@ public partial class ParsedMarkupCanonicalTests
     }
 
     [Fact]
-    public void Characterization_InnerHtmlIntoAFrameUpgradesAgainstThePagesRegistry()
+    public void InnerHtmlIntoAFrameUpgradesNothingThePageDefined()
     {
-        // CHANGED from "ctor:false,disconnected,adopted,connected", for two reasons. The staging fragment
-        // belonged to the page, so a frame target also heard an adoption out of it; the upgrade now happens
-        // on insertion into the frame, connected. And isConnected answered whether the node's root was the
-        // PAGE's document, so the constructor read false in a frame; it now answers whether the node's
-        // shadow-including root is a document (DOM §4.2.2), and the frame's document is one.
-        // Characterization still, because this bridge has one registry across every document it owns; in
-        // Chromium the frame's window has its own customElements, x-parsed is not defined there, and
-        // nothing is logged.
+        // CHANGED from "ctor:true,connected", and a characterization no longer. This bridge had one registry
+        // across every document it owns; each document has its own definitions now, as each window has its
+        // customElements in Chromium. x-parsed is not defined in the frame, and nothing is logged. What a
+        // frame defines itself is in FrameNodeOwnershipTests.
         Assert.Equal(
-            "ctor:true,connected",
+            "",
             Run(PlainFramePage, Reactions(
                 "document.getElementById('f').contentDocument.getElementById('fp').innerHTML = '<x-parsed></x-parsed>';")));
     }
@@ -125,10 +121,11 @@ public partial class ParsedMarkupCanonicalTests
     {
         // CHANGED, as for a frame: the constructor read false while isConnected answered whether the node's
         // root was the PAGE's document; a document a script built is a document too, so it now reads true
-        // (DOM §4.2.2). Characterization, because nothing should be upgraded here at all: this bridge's one
-        // registry upgrades in every document it owns, while HTML's definition lookup answers null for a
-        // document with no browsing context, so Chromium logs nothing. The XMLHttpRequest polyfill builds
-        // responseXML this way, so fetched markup naming a defined element reaches this path too.
+        // (DOM §4.2.2). Characterization, because nothing should be upgraded here at all: a document a script
+        // made goes by the definitions of the one whose script made it here, while HTML's definition lookup
+        // answers null for a document with no browsing context, so Chromium logs nothing. The XMLHttpRequest
+        // polyfill builds responseXML this way, so fetched markup naming a defined element reaches this path
+        // too.
         Assert.Equal(
             "ctor:true,connected",
             Run(PlainFramePage, Reactions(

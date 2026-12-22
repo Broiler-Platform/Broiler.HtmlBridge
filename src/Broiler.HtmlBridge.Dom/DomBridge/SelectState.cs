@@ -70,7 +70,8 @@ public sealed partial class DomBridge
     /// HTML's legacy factory function <c>new Option(text, value, defaultSelected, selected)</c>, on
     /// <paramref name="window"/>: an <c>option</c> element with a text node when the text is not empty, a <c>value</c> attribute when a value is given, a <c>selected</c> attribute when
     /// <c>defaultSelected</c> is true -- and selected only when <c>selected</c> is, whatever its attribute
-    /// says (measured). Called without <c>new</c> it throws, as Chromium does.
+    /// says (measured). It belongs to the document whose script makes it. Called without <c>new</c> it throws,
+    /// as Chromium does.
     /// </summary>
     /// <remarks>
     /// It did not exist, so the page that empties a select with <c>options.length = 0</c> and fills it
@@ -85,10 +86,11 @@ public sealed partial class DomBridge
                 throw call.Realm.Error(JsErrorKind.TypeError,
                     "Failed to construct 'Option': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
 
-            var option = NoteCreatedByScript(CreateBridgeElement("option"));
+            var document = CurrentScriptDomDocument();
+            var option = document.CreateElementNS(DomNamespaces.Html, "option");
             var text = call.Length > 0 && !call[0].IsUndefined ? call.Realm.ToJsString(call[0]) : string.Empty;
             if (text.Length > 0)
-                option.AppendChild(CreateBridgeTextNode(text));
+                option.AppendChild(document.CreateTextNode(text));
             if (call.Length > 1 && !call[1].IsUndefined)
                 SetAttr(option, "value", call.Realm.ToJsString(call[1]));
             if (call.Length > 2 && call.Realm.ToBoolean(call[2]))

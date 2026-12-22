@@ -94,6 +94,14 @@ internal sealed class BrowsingContextManager
     /// </remarks>
     public JsValue CurrentWindowOverride { get; set; }
 
+    /// <summary>The document whose script is running in that window's context, or <see langword="null"/>
+    /// for the top document's. Set with it by <see cref="WindowContextManager.RunWithWindowContext"/>.</summary>
+    /// <remarks>
+    /// Kept rather than looked up by the window's container: a frame's script goes on running after another
+    /// document's has given the frame a new <c>srcdoc</c>, and it is still the old document's script.
+    /// </remarks>
+    public DomDocument? CurrentScriptDocument { get; set; }
+
     // ── Sub-document JS-object identity ──────────────────────────────────────
     public bool TryGetSubDocument(DomElement container, out JsValue subDocument) =>
         _subDocuments.TryGetValue(container, out subDocument);
@@ -248,6 +256,7 @@ internal sealed class BrowsingContextManager
         _retiredSubWindows.Clear();
         _names.Clear();
         CurrentWindowOverride = JsValue.Missing;
+        CurrentScriptDocument = null;
     }
 }
 
