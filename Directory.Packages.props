@@ -15,7 +15,7 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- Broiler component packages -->
-    <PackageVersion Include="Broiler.CSS.Dom" Version="0.1.0-preview.19" />
+    <PackageVersion Include="Broiler.CSS.Dom" Version="0.1.0-preview.20" />
     <PackageVersion Include="Broiler.Dom.Html" Version="$(BroilerDomHtmlVersion)" />
     <PackageVersion Include="Broiler.JavaScript.Engine" Version="0.1.0-preview.10" />
     <PackageVersion Include="Broiler.JavaScript.Modules" Version="0.1.0-preview.10" />

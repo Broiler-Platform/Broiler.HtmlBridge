@@ -97,10 +97,6 @@ public sealed partial class DomBridge
         return false;
     }
 
-    // The elements made fullscreen, beside the modal dialogs (DomBridge/Inertness.cs) and the showing popovers
-    // (DomBridge/Popovers.cs): all there can be in the top layer.
-    private readonly HashSet<DomElement> _fullscreenElements = new(ReferenceEqualityComparer.Instance);
-
     /// <summary>
     /// The elements of <paramref name="document"/> in the top layer, those in shadow trees included, in the order
     /// they went into it.
