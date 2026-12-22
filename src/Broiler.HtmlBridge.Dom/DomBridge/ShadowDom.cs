@@ -98,7 +98,7 @@ public sealed partial class DomBridge
         foreach (var shadowRoot in GetDescendantShadowRoots(root))
         {
             var host = shadowRoot.Host;
-            if (host == null || ShadowTreeHasSlot(shadowRoot))
+            if (host == null || HasSlot(shadowRoot))
                 continue;
 
             foreach (var child in host.ChildNodes.ToArray())
@@ -114,7 +114,7 @@ public sealed partial class DomBridge
     private void UnwrapShadowRootsForRender(DomElement root)
     {
         var shadowRoots = GetDescendantShadowRoots(root)
-            .Where(e => !ShadowTreeHasSlot(e))
+            .Where(e => !HasSlot(e))
             .ToList();
 
         shadowRoots.Reverse();
@@ -130,20 +130,6 @@ public sealed partial class DomBridge
                 host.AppendChild(child);
             }
         }
-    }
-
-    /// <summary>
-    /// Whether <paramref name="shadowRoot"/>'s tree contains a <c>&lt;slot&gt;</c>.
-    /// </summary>
-    private static bool ShadowTreeHasSlot(DomNode shadowRoot)
-    {
-        foreach (var child in shadowRoot.Descendants().OfType<DomElement>())
-        {
-            if (child.TagName.Equals("slot", StringComparison.OrdinalIgnoreCase))
-                return true;
-        }
-
-        return false;
     }
 }
 

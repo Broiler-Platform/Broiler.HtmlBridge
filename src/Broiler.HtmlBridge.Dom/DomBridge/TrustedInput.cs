@@ -38,6 +38,12 @@ namespace Broiler.HtmlBridge;
 /// boundaries first, as the move a browser would have seen.
 /// </para>
 /// <para>
+/// <b>A component is no border for the pointer.</b> The element under it can be in a shadow tree. What a click
+/// activates, what a press focuses and what is hovered is looked for from there outward as the page is drawn
+/// (<see cref="DomBridgeUtils.FlatParentOf"/>): a click on an icon in a button is a click on the button, also
+/// when the icon is a component, or the button is one and the icon is in its slot.
+/// </para>
+/// <para>
 /// <b>A press focuses</b> what it lands on, or the nearest focusable element above it, unless its
 /// <c>pointerdown</c> or <c>mousedown</c> was cancelled (<see cref="FocusForPress"/>).
 /// </para>
@@ -179,21 +185,20 @@ public sealed partial class DomBridge
         if (IsDisabledFormControl(clickTarget))
             return new PointerInputResult(true, false);
 
-        allowed = FireClick(clickHit, input, input.ClickCount, labelDepth: 0);
+        (allowed, var activated) = FireClick(clickHit, input, input.ClickCount);
 
         // A submit or reset button's activation is the page's: the form is validated, gets its submit
         // event and is submitted, or is reset (DomBridge/FormSubmission.cs). The host performs none of
         // its own for the click.
         // An image button submits where in it it was clicked.
-        var handled = allowed && FormButtonClickedAt(clickTarget) is { } button &&
-                      ActivateFormButton(button, ReferenceEquals(button, clickTarget)
-                          ? ((int)(input.X - clickHit.TargetLeft), (int)(input.Y - clickHit.TargetTop))
-                          : default);
+        var handled = activated is not null && ActivateFormButton(activated, ReferenceEquals(activated, clickTarget)
+            ? ((int)(input.X - clickHit.TargetLeft), (int)(input.Y - clickHit.TargetTop))
+            : default);
 
         // A button's popovertarget shows or hides its popover once the click is dispatched (measured:
         // beforetoggle after the click), unless it is a form's submit button (DomBridge/Popovers.cs).
-        if (allowed && ActivationElementOf(clickTarget) is { } invoker && invoker.TagName.ToLowerInvariant() is "button" or "input")
-            ActivatePopoverTarget(invoker, clickTarget);
+        if (activated?.TagName.ToLowerInvariant() is "button" or "input")
+            ActivatePopoverTarget(activated, IsInclusiveAncestor(activated, clickTarget) ? clickTarget : activated);
         if (input.ClickCount == 2)
             FireInputEvent(clickHit, input, "dblclick", 2);
 
@@ -240,7 +245,9 @@ public sealed partial class DomBridge
 
         for (var depth = 0; ; depth++)
         {
-            var (left, top, _, _) = GetBoundingClientRectForDomElement(target, isRoot: false);
+            // A slot has no box. The text in it is drawn in the box of its host.
+            var measured = IsSlot(target) && GetShadowHost(target) is { } host ? host : target;
+            var (left, top, _, _) = GetBoundingClientRectForDomElement(measured, isRoot: false);
             levels.Add(new InputHit(target, frame, originX, originY, left, top));
 
             if (depth >= MaxInputFrameDepth ||
@@ -279,7 +286,7 @@ public sealed partial class DomBridge
     private static HoverLevel ToHoverLevel(InputHit hit)
     {
         var chain = new List<DomElement>();
-        for (var current = hit.Target; current is not null; current = ParentEl(current))
+        for (var current = hit.Target; current is not null; current = FlatParentOf(current))
             chain.Add(current);
 
         return new HoverLevel(hit, GetOwningDocument(hit.Target), [.. chain]);
@@ -384,7 +391,7 @@ public sealed partial class DomBridge
     private static List<DomElement> AncestorsBelow(DomElement element, DomElement? stop)
     {
         var ancestors = new List<DomElement>();
-        for (var current = element; current is not null && !ReferenceEquals(current, stop); current = ParentEl(current))
+        for (var current = element; current is not null && !ReferenceEquals(current, stop); current = FlatParentOf(current))
             ancestors.Add(current);
 
         return ancestors;
@@ -392,9 +399,7 @@ public sealed partial class DomBridge
 
     private DomElement TopmostElementAt(DomElement root, double x, double y)
     {
-        var hits = new List<DomElement>();
-        CollectHitTestMatches(root, x, y, hits);
-        foreach (var hit in InPaintOrder(root, hits))
+        foreach (var hit in HitTest(root, x, y))
         {
             // The root's own rectangle is its viewport, which inside a frame is not where the frame is.
             if (!ReferenceEquals(hit, root))
@@ -411,9 +416,9 @@ public sealed partial class DomBridge
     private static DomElement? CommonInclusiveAncestor(DomElement first, DomElement second)
     {
         var ancestors = new HashSet<DomElement>(ReferenceEqualityComparer.Instance);
-        for (var current = first; current != null; current = ParentEl(current))
+        for (var current = first; current != null; current = FlatParentOf(current))
             ancestors.Add(current);
-        for (var current = second; current != null; current = ParentEl(current))
+        for (var current = second; current != null; current = FlatParentOf(current))
         {
             if (ancestors.Contains(current))
                 return current;
@@ -426,22 +431,23 @@ public sealed partial class DomBridge
     /// Fires a <c>click</c> at <paramref name="hit"/>'s target with the activation behaviour of the
     /// element it activates: a checkbox or a radio button changes before the click is dispatched and
     /// changes back if it is cancelled, and fires <c>input</c> and <c>change</c> when it is not; a
-    /// label clicks its control. Answers whether the click was not cancelled.
+    /// label focuses its control and clicks it; a summary opens its details or closes it. Answers whether the
+    /// click was not cancelled, and which element is left for the caller to activate, if any: a button or a
+    /// link, which can be the control of the label that was clicked.
     /// </summary>
-    private bool FireClick(InputHit hit, PointerInput input, int detail, int labelDepth)
+    private (bool Allowed, DomElement? Activated) FireClick(InputHit hit, PointerInput input, int detail)
     {
-        var activation = ActivationTargetOf(hit.Target);
+        var activation = ActivationElementOf(hit.Target);
         var undo = PreActivate(activation, out var changed);
 
-        var allowed = FireInputEvent(hit, input, "click", detail);
-        if (!allowed)
+        if (!FireInputEvent(hit, input, "click", detail))
         {
             undo?.Invoke();
-            return false;
+            return (false, null);
         }
 
-        if (activation is null)
-            return true;
+        if (activation is null || IsDisabledFormControl(activation))
+            return (true, null);
 
         if (changed)
         {
@@ -449,44 +455,55 @@ public sealed partial class DomBridge
             MarkUserInteracted(activation);
             FireInputNotification(hit with { Target = activation }, "input", composed: true);
             FireInputNotification(hit with { Target = activation }, "change", composed: false);
-        }
-        else if (labelDepth == 0 &&
-                 activation.TagName.Equals("label", StringComparison.OrdinalIgnoreCase) &&
-                 LabeledControlOf(activation) is { } control &&
-                 !IsInclusiveAncestor(control, hit.Target) &&
-                 !IsDisabledFormControl(control))
-        {
-            // A label's activation clicks the control it labels, which then does what its own click does.
-            FireClick(hit with { Target = control }, input, detail: 0, labelDepth + 1);
+            return (true, null);
         }
 
-        return true;
+        if (IsLabel(activation))
+        {
+            // The control's click is the label's once more, at the same point and with the same count (measured).
+            DomElement? activated = null;
+            ActivateLabel(activation, hit.Target, FocusOrigin.Pointer, control => RunAsClickOf(control, () =>
+                activated = FireClick(hit with { Target = control }, input, detail).Activated));
+            return (true, activated);
+        }
+
+        if (DetailsOf(activation) is { } details)
+        {
+            ToggleDetails(details);
+            return (true, null);
+        }
+
+        return (true, activation);
     }
 
+    private static bool IsLabel(DomElement element) => element.TagName.Equals("label", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
-    /// The element <paramref name="target"/>'s click activates: the target, or the nearest ancestor
-    /// that does something when clicked -- here, a checkbox, a radio button or a label.
+    /// The activation of <paramref name="label"/>, clicked at <paramref name="target"/>: the control it labels is
+    /// focused, if it can be -- one that is not shown is clicked all the same -- and then <paramref name="click"/>
+    /// clicks it, which does what its own click does. A disabled one is neither, nor is one that was clicked itself.
     /// </summary>
-    private static DomElement? ActivationTargetOf(DomElement target)
+    /// <remarks>
+    /// A label whose activation is running does nothing more when it is clicked again (measured): by a listener of
+    /// the control, or through the control, which can be in another label that is for something in this one.
+    /// </remarks>
+    private void ActivateLabel(DomElement label, DomElement target, FocusOrigin origin, Action<DomElement> click)
     {
-        for (var current = target; current != null; current = ParentEl(current))
+        if (LabeledControlOf(label) is not { } control || IsInclusiveAncestor(control, target) || !_labelsActivating.Add(label))
+            return;
+
+        try
         {
-            if (IsCheckable(current, out _))
-                return current;
-            if (current.TagName.Equals("label", StringComparison.OrdinalIgnoreCase))
-                return current;
-
-            // An element that is activated itself stops the search: a click on a link inside a label
-            // follows the link, it does not click the label's control.
-            if (current.TagName.Equals("a", StringComparison.OrdinalIgnoreCase) && HasAttr(current, "href") ||
-                current.TagName.Equals("button", StringComparison.OrdinalIgnoreCase) ||
-                current.TagName.Equals("input", StringComparison.OrdinalIgnoreCase))
-            {
-                return null;
-            }
+            if (IsFocusable(control))
+                MoveFocus(GetOwningDocument(control), control, origin);
+            // Looked at only now, for a listener of the focus can disable it.
+            if (!IsDisabledFormControl(control))
+                click(control);
         }
-
-        return null;
+        finally
+        {
+            _labelsActivating.Remove(label);
+        }
     }
 
     private static bool IsCheckable(DomElement element, out bool isRadio)
@@ -543,14 +560,14 @@ public sealed partial class DomBridge
     private bool IsChecked(DomElement element) =>
         _formState.TryGetDirtyChecked(element, out var isChecked) ? isChecked : HasAttr(element, "checked");
 
-    /// <summary>The other radio buttons of <paramref name="radio"/>'s group: the same name, in the same form, in the same document.</summary>
+    /// <summary>The other radio buttons of <paramref name="radio"/>'s group: the same name, in the same form, in the same tree.</summary>
     private IEnumerable<DomElement> RadioGroupOf(DomElement radio)
     {
         if (!TryGetAttribute(radio, "name", out var name) || name.Length == 0)
             yield break;
 
         var form = NearestAncestor(radio, "form");
-        foreach (var candidate in GetOwningDocument(radio).Descendants().OfType<DomElement>())
+        foreach (var candidate in radio.GetRootNode().Descendants().OfType<DomElement>())
         {
             if (!ReferenceEquals(candidate, radio) &&
                 IsCheckable(candidate, out var isRadio) && isRadio &&
@@ -574,14 +591,14 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// The control a label labels: the element its <c>for</c> attribute names in its document, when that
-    /// is labelable, or else its first labelable descendant (HTML §4.10.4).
+    /// The control a label labels: the element its <c>for</c> attribute names in its tree -- its document, or
+    /// the shadow tree it is in -- when that is labelable, or else its first labelable descendant (HTML §4.10.4).
     /// </summary>
     private static DomElement? LabeledControlOf(DomElement label)
     {
         if (TryGetAttribute(label, "for", out var id))
         {
-            var named = GetOwningDocument(label).Descendants().OfType<DomElement>()
+            var named = label.GetRootNode().Descendants().OfType<DomElement>()
                 .FirstOrDefault(element => TryGetAttribute(element, "id", out var elementId) && elementId == id);
             return named is not null && IsLabelable(named) ? named : null;
         }
@@ -597,9 +614,10 @@ public sealed partial class DomBridge
             _ => false,
         };
 
+    /// <summary>Whether <paramref name="node"/> is <paramref name="ancestor"/>, or in it as the page is drawn, shadow trees and slots included.</summary>
     private static bool IsInclusiveAncestor(DomElement ancestor, DomElement node)
     {
-        for (var current = node; current != null; current = ParentEl(current))
+        for (var current = node; current != null; current = FlatParentOf(current))
         {
             if (ReferenceEquals(current, ancestor))
                 return true;
@@ -668,9 +686,9 @@ public sealed partial class DomBridge
         var realm = Realm;
         var isPointerEvent = IsPointerEventType(type);
 
-        // gotpointercapture and lostpointercapture bubble, and are neither cancelable nor composed.
+        // gotpointercapture and lostpointercapture bubble and are composed, but are not cancelable.
         var isCaptureEvent = type is "gotpointercapture" or "lostpointercapture";
-        var evt = NewTrustedEvent(realm, type, bubbles, cancelable: bubbles && !isCaptureEvent, composed: bubbles && !isCaptureEvent,
+        var evt = NewTrustedEvent(realm, type, bubbles, cancelable: bubbles && !isCaptureEvent, composed: bubbles,
             isPointerEvent ? PointerEventPrototype(realm) : MouseEventPrototype(realm));
 
         var clientX = input.X - (hit.InFrame ? hit.OriginX : input.ScrollX);

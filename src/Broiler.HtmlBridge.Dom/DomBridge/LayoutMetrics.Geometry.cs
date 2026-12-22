@@ -558,9 +558,9 @@ public sealed partial class DomBridge
     {
         DomElement? htmlElement = null;
         var current = element;
-        while (ParentEl(current) != null)
+        while (DrawnParentOf(current) is { } parent)
         {
-            current = ParentEl(current);
+            current = parent;
             if (string.Equals(current.TagName, "html", StringComparison.OrdinalIgnoreCase))
                 htmlElement = current;
         }
@@ -665,7 +665,7 @@ public sealed partial class DomBridge
         Span<double> ys = [box.Top, box.Top, box.Top + box.Height, box.Top + box.Height];
 
         var transformed = false;
-        for (DomElement? current = element; current is not null; current = ParentEl(current))
+        for (DomElement? current = element; current is not null; current = DrawnParentOf(current))
         {
             // The chain stops at a <foreignObject>. Above it the ancestors are SVG elements whose
             // `transform` is a user-space mapping, not a CSS transform on a box, and the element's

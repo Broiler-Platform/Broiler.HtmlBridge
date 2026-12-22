@@ -123,7 +123,7 @@ public sealed partial class DomBridge
     private void FireLostCaptureAtDocument(DomDocument document)
     {
         var realm = Realm;
-        var evt = NewTrustedEvent(realm, "lostpointercapture", bubbles: true, cancelable: false, composed: false, PointerEventPrototype(realm));
+        var evt = NewTrustedEvent(realm, "lostpointercapture", bubbles: true, cancelable: false, composed: true, PointerEventPrototype(realm));
         Define(realm, evt, "pointerId", JsValue.Number(MousePointerId));
         Define(realm, evt, "pointerType", JsValue.String("mouse"));
         Define(realm, evt, "isPrimary", JsValue.True);

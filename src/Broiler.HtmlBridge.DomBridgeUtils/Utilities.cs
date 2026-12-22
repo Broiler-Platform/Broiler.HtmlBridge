@@ -93,9 +93,9 @@ public static partial class DomBridgeUtils
     /// </summary>
     internal static DomDocument GetOwningDocument(DomNode node) =>
         // The absolute-root walk is canonical DomNode.GetRootNode() (the identical `while ParentNode`
-        // climb); a connected node roots to its DomDocument, a detached one falls back to the
-        // canonical owner-document set at construction/adoption.
-        node.GetRootNode() as DomDocument ?? node.OwnerDocument;
+        // climb, and on from a shadow root to its host); a connected node roots to its DomDocument, a
+        // detached one falls back to the canonical owner-document set at construction/adoption.
+        node.GetRootNode(composed: true) as DomDocument ?? node.OwnerDocument;
 }
 
 public static partial class DomBridgeUtils

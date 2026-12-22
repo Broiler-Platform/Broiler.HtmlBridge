@@ -30,6 +30,11 @@ public sealed partial class DomBridge
     /// the selection changed; the option already selected, a disabled select or one that is not there changes
     /// nothing and fires nothing.
     /// </summary>
+    /// <remarks>
+    /// The host counts the selects of the page it is handed to draw, in which what is drawn of a component is
+    /// one with the rest. They were counted without those: with a select in a component on the page, a choice in
+    /// one of those after it was made in another.
+    /// </remarks>
     internal bool SelectOptionByUser(int selectIndex, int optionIndex) =>
         SelectOptionsByUser(selectIndex, [optionIndex]);
 
@@ -44,7 +49,7 @@ public sealed partial class DomBridge
         if (_realm is null || selectIndex < 0)
             return false;
 
-        var select = _document.Descendants().OfType<DomElement>()
+        var select = DrawnDescendantsOf(_document)
             .Where(static element => element.TagName.Equals("select", StringComparison.OrdinalIgnoreCase))
             .ElementAtOrDefault(selectIndex);
         if (select is null || IsDisabledFormControl(select) || !_select.ChooseByUser(select, optionIndexes))

@@ -367,6 +367,7 @@ public sealed partial class DomBridge
                 function Event(type, options) {
                     options = options || {};
                     var evt = document.createEvent('Event');
+                    evt.composed = options.composed === true;
                     evt.initEvent(type, options.bubbles === true, options.cancelable === true);
                     return evt;
                 }
@@ -374,6 +375,7 @@ public sealed partial class DomBridge
                 function CustomEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('CustomEvent');
+                    evt.composed = options.composed === true;
                     evt.initCustomEvent(
                         type,
                         options.bubbles === true,
@@ -385,6 +387,7 @@ public sealed partial class DomBridge
                 function MouseEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('MouseEvents');
+                    evt.composed = options.composed === true;
                     evt.initMouseEvent(
                         type,
                         options.bubbles === true,
@@ -407,6 +410,7 @@ public sealed partial class DomBridge
                 function FocusEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('FocusEvents');
+                    evt.composed = options.composed === true;
                     evt.initFocusEvent(
                         type,
                         options.bubbles === true,
@@ -420,6 +424,7 @@ public sealed partial class DomBridge
                 function KeyboardEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('KeyboardEvents');
+                    evt.composed = options.composed === true;
                     evt.initKeyboardEvent(
                         type,
                         options.bubbles === true,
@@ -440,6 +445,7 @@ public sealed partial class DomBridge
                 function WheelEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('WheelEvents');
+                    evt.composed = options.composed === true;
                     var modifiers = [];
                     if (options.ctrlKey === true) modifiers.push('Control');
                     if (options.altKey === true) modifiers.push('Alt');
@@ -468,6 +474,7 @@ public sealed partial class DomBridge
                 function UIEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('UIEvents');
+                    evt.composed = options.composed === true;
                     evt.initUIEvent(
                         type,
                         options.bubbles === true,
@@ -480,6 +487,7 @@ public sealed partial class DomBridge
                 function InputEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('InputEvent');
+                    evt.composed = options.composed === true;
                     evt.initInputEvent(
                         type,
                         options.bubbles === true,
@@ -494,6 +502,7 @@ public sealed partial class DomBridge
                 function PointerEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('PointerEvent');
+                    evt.composed = options.composed === true;
                     evt.initMouseEvent(
                         type,
                         options.bubbles === true,
@@ -529,6 +538,7 @@ public sealed partial class DomBridge
                 function CompositionEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('CompositionEvent');
+                    evt.composed = options.composed === true;
                     evt.initUIEvent(
                         type,
                         options.bubbles === true,
@@ -542,6 +552,7 @@ public sealed partial class DomBridge
                 function SubmitEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('SubmitEvent');
+                    evt.composed = options.composed === true;
                     evt.initEvent(type, options.bubbles === true, options.cancelable === true);
                     evt.submitter = options.submitter !== undefined ? options.submitter : null;
                     return evt;
@@ -551,6 +562,7 @@ public sealed partial class DomBridge
                     if (!options || typeof options.formData !== 'object' || options.formData === null)
                         throw new TypeError(""Failed to construct 'FormDataEvent': Failed to read the 'formData' property from 'FormDataEventInit': Required member is undefined."");
                     var evt = document.createEvent('FormDataEvent');
+                    evt.composed = options.composed === true;
                     evt.initEvent(type, options.bubbles === true, options.cancelable === true);
                     evt.formData = options.formData;
                     return evt;
@@ -559,6 +571,7 @@ public sealed partial class DomBridge
                 function PopStateEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('PopStateEvent');
+                    evt.composed = options.composed === true;
                     evt.initEvent(type, options.bubbles === true, options.cancelable === true);
                     evt.state = options.state !== undefined ? options.state : null;
                     evt.hasUAVisualTransition = options.hasUAVisualTransition === true;
@@ -568,6 +581,7 @@ public sealed partial class DomBridge
                 function ToggleEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('ToggleEvent');
+                    evt.composed = options.composed === true;
                     evt.initEvent(type, options.bubbles === true, options.cancelable === true);
                     evt.oldState = options.oldState !== undefined ? String(options.oldState) : '';
                     evt.newState = options.newState !== undefined ? String(options.newState) : '';
@@ -577,6 +591,7 @@ public sealed partial class DomBridge
                 function HashChangeEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('HashChangeEvent');
+                    evt.composed = options.composed === true;
                     evt.initEvent(type, options.bubbles === true, options.cancelable === true);
                     evt.oldURL = options.oldURL !== undefined ? String(options.oldURL) : '';
                     evt.newURL = options.newURL !== undefined ? String(options.newURL) : '';

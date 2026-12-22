@@ -90,10 +90,11 @@ public sealed partial class DomBridge
 
         if (FocusedElementIn(FocusedDocument) is { } focused && ReferenceEquals(GetOwningDocument(focused), document))
         {
-            if (ReferenceEquals(focused, element))
+            // The host of a shadow tree with the focus in it has the focus too, though it does not show it (measured).
+            if (ReferenceEquals(Retarget(focused, element), element))
             {
                 state |= CssUserActionState.Focus;
-                if (_focusVisible)
+                if (_focusVisible && ReferenceEquals(focused, element))
                     state |= CssUserActionState.FocusVisible;
             }
 
@@ -110,7 +111,7 @@ public sealed partial class DomBridge
         var states = new Dictionary<DomElement, CssUserActionState>(ReferenceEqualityComparer.Instance);
         void Chain(DomElement? from, CssUserActionState state)
         {
-            for (var current = from; current is not null; current = ParentEl(current))
+            for (var current = from; current is not null; current = FlatParentOf(current))
                 states[current] = states.GetValueOrDefault(current) | state;
         }
 
@@ -123,7 +124,10 @@ public sealed partial class DomBridge
         if (FocusedElementIn(FocusedDocument) is { } focused)
         {
             Chain(focused, CssUserActionState.FocusWithin);
-            states[focused] |= CssUserActionState.Focus | (_focusVisible ? CssUserActionState.FocusVisible : CssUserActionState.None);
+            for (DomElement? current = focused; current is not null; current = (current.GetRootNode() as DomShadowRoot)?.Host)
+                states[current] |= CssUserActionState.Focus;
+            if (_focusVisible)
+                states[focused] |= CssUserActionState.FocusVisible;
         }
 
         return states;

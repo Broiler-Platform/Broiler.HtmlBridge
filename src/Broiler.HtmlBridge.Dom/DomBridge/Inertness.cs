@@ -60,7 +60,7 @@ public sealed partial class DomBridge
     /// <summary>Whether <paramref name="element"/> or an element it is in has an <c>inert</c> attribute -- short of a modal dialog, which escapes it.</summary>
     private bool HasInertAttributeAbove(DomElement element)
     {
-        for (var current = element; current is not null; current = ParentEl(current))
+        for (var current = element; current is not null; current = FlatParentOf(current))
         {
             if (HasAttr(current, "inert"))
                 return true;
@@ -75,7 +75,7 @@ public sealed partial class DomBridge
     private bool EscapesModalInertness(DomElement element, DomElement dialog)
     {
         var dialogOrder = DialogStateFor(dialog).TopLayerOrder.Value;
-        for (var current = element; current is not null; current = ParentEl(current))
+        for (var current = element; current is not null; current = FlatParentOf(current))
         {
             if (ReferenceEquals(current, dialog))
                 return true;
@@ -92,13 +92,18 @@ public sealed partial class DomBridge
     /// <paramref name="dialog"/>, else its first focusable one, else the dialog; what had focus is
     /// remembered for its close.
     /// </summary>
+    /// <remarks>
+    /// It is looked for in the flat tree, so in components in the dialog and in its slots too. An
+    /// <c>autofocus</c> on a host that delegates its focus counts, as in the standard. Chromium passes over that
+    /// one in a dialog, and not in a popover.
+    /// </remarks>
     private void RunDialogFocusingSteps(DomElement dialog)
     {
         var document = GetOwningDocument(dialog);
         _dialogPreviouslyFocused[dialog] = FocusedElementIn(document);
 
-        var control = AutofocusDelegateOf(dialog) ??
-                      dialog.Descendants().OfType<DomElement>().FirstOrDefault(IsFocusable) ??
+        var control = AutofocusDelegateIn(FlatDescendantsOf(dialog)) ??
+                      FlatDescendantsOf(dialog).FirstOrDefault(IsFocusable) ??
                       dialog;
         FocusElement(control);
     }
@@ -130,7 +135,7 @@ public sealed partial class DomBridge
 
         foreach (var dialog in _modalDialogs.ToList())
         {
-            if (!ReferenceEquals(dialog, removed) && !(removed is DomElement root && IsInclusiveAncestor(root, dialog)))
+            if (!IsInTreeOf(dialog, removed))
                 continue;
 
             _modalDialogs.Remove(dialog);

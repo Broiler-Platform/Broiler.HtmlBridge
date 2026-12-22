@@ -62,41 +62,72 @@ public sealed partial class DomBridge
         // Nested calls already share the outermost pass, so every inner read now reuses this one
         // snapshot. Wrapping the private method covers both public entries (ISubDocumentHost and
         // IHitTestHost), which delegate here.
-        return WithLayoutGeometryCache<IReadOnlyList<DomElement>>(() =>
-        {
-            var hits = new List<DomElement>();
-            CollectHitTestMatches(documentElement, x, y, hits);
-            return InPaintOrder(documentElement, hits);
-        });
+        return WithLayoutGeometryCache<IReadOnlyList<DomElement>>(() => HitTest(documentElement, x, y));
     }
 
-    private void CollectHitTestMatches(DomElement element, double x, double y, List<DomElement> hits)
+    /// <summary>
+    /// What <c>elementsFromPoint</c> of <paramref name="scope"/>, a document or a shadow root, answers: the
+    /// elements at the point as they are seen from there, topmost first.
+    /// </summary>
+    private IReadOnlyList<DomElement> ElementsAt(DomNode scope, double x, double y) =>
+    [
+        .. HitTestDocumentPoint(scope is DomShadowRoot ? GetOwningDocument(scope) : scope, x, y)
+            .Select(hit => Retarget(hit, scope)).OfType<DomElement>().Distinct(),
+    ];
+
+    /// <summary>
+    /// The elements under <paramref name="root"/> that cover a point, topmost first, those in shadow trees
+    /// included.
+    /// </summary>
+    /// <remarks>
+    /// <b>It went by the children of each element</b>, and so stopped at the host of a shadow tree: whatever of a
+    /// component was pressed, its host was hit, and no button in one could be clicked. It goes by what is drawn
+    /// now. Where the renderer draws the text of a host in place of the slot that shows it, the slot is hit.
+    /// </remarks>
+    private List<DomElement> HitTest(DomElement root, double x, double y)
     {
-        for (var i = element.ChildNodes.Count - 1; i >= 0; i--)
+        var hits = new List<DomElement>();
+        CollectHitTestMatches(root, Shown.Visible, x, y, hits);
+
+        // The root is hit where nothing else is, also when it is hidden or takes no pointer events (measured).
+        if (!hits.Contains(root))
+            hits.Add(root);
+
+        hits = InPaintOrder(root, hits);
+        if (SlotOfTextIn(hits[0]) is { } slot && IsElementRenderedForHitTesting(slot) && TakesPointerEvents(slot))
+            hits.Insert(0, slot);
+
+        return hits;
+    }
+
+    /// <param name="around">How the element that <paramref name="element"/> is drawn in is shown.</param>
+    private void CollectHitTestMatches(DomElement element, Shown around, double x, double y, List<DomElement> hits)
+    {
+        var shown = ShownIn(around, element);
+        var content = DrawnContentOf(element);
+        for (var i = content.ChildNodes.Count - 1; i >= 0; i--)
         {
             // Only element children are hit-test candidates (skip text/comment).
-            if (ChildAt(element, i) is DomElement child && !child.TagName.StartsWith('#'))
-                CollectHitTestMatches(child, x, y, hits);
+            if (ChildAt(content, i) is DomElement child && !child.TagName.StartsWith('#'))
+                CollectHitTestMatches(child, shown, x, y, hits);
         }
 
-        if (IsElementHitTestCandidate(element, x, y))
+        if (IsElementHitTestCandidate(element, shown, x, y))
             hits.Add(element);
     }
 
-
-    private bool IsElementHitTestCandidate(DomElement element, double x, double y)
+    private bool IsElementHitTestCandidate(DomElement element, Shown shown, double x, double y)
     {
         if (IsAreaElement(element))
             return IsImageMapAreaHit(element, x, y);
 
-        if (!IsElementRenderedForHitTesting(element))
+        if (shown != Shown.Visible)
             return false;
 
         if (IsTableStructuralHitTestOnlyElement(element))
             return false;
 
-        var props = GetComputedProps(element);
-        if (string.Equals(props.GetValueOrDefault("pointer-events"), "none", StringComparison.OrdinalIgnoreCase))
+        if (OwnPointerEvents(element) == false)
             return false;
 
         var rect = GetHitTestRectForElement(element);
@@ -106,9 +137,12 @@ public sealed partial class DomBridge
         if (!IsPointInsideRoundedHitRect(element, rect, x, y))
             return false;
 
+        // Every element of the page comes this far with every move of the pointer. The two that climb come last,
+        // for the few that are at the point.
         return x >= rect.Left && x < rect.Left + rect.Width &&
                y >= rect.Top && y < rect.Top + rect.Height &&
-               !IsClippedAwayAt(element, x, y);
+               !IsClippedAwayAt(element, x, y) &&
+               TakesPointerEvents(element);
     }
 
     /// <summary>How a box's containing block is found, which decides the ancestors whose clips it escapes.</summary>
@@ -158,7 +192,7 @@ public sealed partial class DomBridge
     private bool IsClippedAwayAt(DomElement element, double x, double y)
     {
         var escape = ClipEscapeOf(GetComputedProps(element));
-        for (var ancestor = ParentEl(element); ancestor is not null && !IsDocumentElement(ancestor); ancestor = ParentEl(ancestor))
+        for (var ancestor = DrawnParentOf(element); ancestor is not null && !IsDocumentElement(ancestor); ancestor = DrawnParentOf(ancestor))
         {
             // GetComputedProps has seeded the user-agent display, so an absent one is the initial inline.
             var props = GetComputedProps(ancestor);
@@ -467,28 +501,107 @@ public sealed partial class DomBridge
         return ParseCssLengthToPixelsWithViewport(firstToken, element, percentageBasis: Math.Min(width, height));
     }
 
+    /// <summary>How an element is shown, which what is drawn in it takes on.</summary>
+    private enum Shown
+    {
+        /// <summary>Not at all, for a <c>display: none</c> or a closed details, on it or around it. Nothing in it is shown either.</summary>
+        No,
+
+        /// <summary>It is <c>visibility: hidden</c> or <c>collapse</c>, and what is in it is too, unless it is made visible itself.</summary>
+        Hidden,
+
+        Visible,
+    }
+
+    /// <summary>How <paramref name="element"/> is shown in something that is shown as <paramref name="around"/> says.</summary>
+    /// <remarks>
+    /// <b>Anything hidden around an element hid it</b>, also when it is made visible itself. Chromium hits and
+    /// focuses such an element (measured): <c>visibility</c> is inherited, and its own value is what counts.
+    /// </remarks>
+    private Shown ShownIn(Shown around, DomElement element)
+    {
+        if (around == Shown.No || IsHiddenByDetails(element))
+            return Shown.No;
+
+        var props = GetComputedProps(element);
+        if (string.Equals(props.GetValueOrDefault("display"), "none", StringComparison.OrdinalIgnoreCase))
+            return Shown.No;
+
+        return props.GetValueOrDefault("visibility")?.Trim().ToLowerInvariant() switch
+        {
+            "hidden" or "collapse" => Shown.Hidden,
+
+            // GetComputedProps looks for what is inherited up to the root of the element's own tree. In a shadow
+            // tree it says `visible` for an `inherit` when nothing in there is set, however the host is.
+            "visible" when around == Shown.Visible ||
+                           DeclaredValueOf(element, "visibility") is not (null or "inherit" or "unset" or "revert" or "revert-layer") => Shown.Visible,
+            _ => around,
+        };
+    }
+
+    /// <summary>Whether <paramref name="element"/> is displayed, with all that it is drawn in, and is visible.</summary>
     private bool IsElementRenderedForHitTesting(DomElement element)
     {
-        for (var current = element; current != null; current = ParentEl(current))
+        var path = new Stack<DomElement>();
+        for (var current = element; current is not null; current = DrawnParentOf(current))
+            path.Push(current);
+
+        var shown = Shown.Visible;
+        foreach (var current in path)
+            shown = ShownIn(shown, current);
+
+        return shown == Shown.Visible;
+    }
+
+    /// <summary>
+    /// Whether the <c>pointer-events</c> of <paramref name="element"/> let it be hit: its own, or else those of the
+    /// nearest element it is drawn in that has some.
+    /// </summary>
+    /// <remarks>
+    /// <b>Only its own counted.</b> What is in an element with <c>pointer-events: none</c> was hit, where Chromium
+    /// hits what is behind it (measured): the property is inherited.
+    /// </remarks>
+    private bool TakesPointerEvents(DomElement element)
+    {
+        var inheriting = new List<DomElement>();
+        for (var current = element; current is not null; current = DrawnParentOf(current))
         {
-            if (current.TagName.StartsWith('#'))
-                continue;
+            // GetComputedProps has nothing for an `initial`, as if nothing was set, and that is `auto` again.
+            if (OwnPointerEvents(current) is { } takes)
+                return takes || inheriting.Exists(inner => DeclaredValueOf(inner, "pointer-events") == "initial");
 
-            var props = GetComputedProps(current);
-            var display = props.GetValueOrDefault("display");
-            if (string.Equals(display, "none", StringComparison.OrdinalIgnoreCase))
-                return false;
-
-            var visibility = props.GetValueOrDefault("visibility");
-            if (string.Equals(visibility, "hidden", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(visibility, "collapse", StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
+            inheriting.Add(current);
         }
 
         return true;
     }
+
+    /// <summary>
+    /// Whether <paramref name="element"/> can be hit by the <c>pointer-events</c> it is given itself, which in SVG an
+    /// attribute can do; null when it is given none that are valid, and inherits them.
+    /// </summary>
+    private bool? OwnPointerEvents(DomElement element)
+    {
+        var value = GetComputedProps(element).GetValueOrDefault("pointer-events") ??
+                    (element.NamespaceUri == DomNamespaces.Svg ? GetAttr(element, "pointer-events") : null);
+        return value?.Trim().ToLowerInvariant() switch
+        {
+            "none" => false,
+            "auto" or "all" or "visible" or "visiblepainted" or "visiblefill" or "visiblestroke" or
+                "painted" or "fill" or "stroke" or "bounding-box" => true,
+            _ => null,
+        };
+    }
+
+    /// <summary>
+    /// What <paramref name="element"/> itself is given for <paramref name="property"/>, as it is written: by its
+    /// <c>style</c>, or else by a style sheet, or null.
+    /// </summary>
+    private string? DeclaredValueOf(DomElement element, string property) =>
+        InlineStyleForRead(element).TryGetValue(property, out var value) ||
+        CollectMatchedRuleProperties(element).TryGetValue(property, out value)
+            ? CssPriority.Strip(value).ToLowerInvariant()
+            : null;
 
     private bool DocumentHasViewport(DomElement documentElement)
     {

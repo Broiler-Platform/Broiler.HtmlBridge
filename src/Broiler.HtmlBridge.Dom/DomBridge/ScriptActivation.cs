@@ -25,9 +25,10 @@ namespace Broiler.HtmlBridge;
 /// running. Otherwise an untrusted click is dispatched, and the nearest element on its path with an
 /// activation behaviour acts: a checkbox or a radio button changes before the listeners run and back if
 /// they cancel the click, and otherwise gets a trusted <c>input</c> and <c>change</c> when it is in a
-/// document; a label clicks its control the same way; a submit button submits its form as a user's
-/// click would -- validated, with its <c>submit</c> -- and a reset button resets it; a link is followed,
-/// a <c>javascript:</c> one by running its script.
+/// document; a label focuses its control and clicks it the same way; a summary opens its details or
+/// closes it; a submit button submits its form as a user's click would -- validated, with its
+/// <c>submit</c> -- and a reset button resets it; a link is followed, a <c>javascript:</c> one by running
+/// its script.
 /// A dispatched click that is a <c>MouseEvent</c> does the same, and one that is a plain <c>Event</c>
 /// only runs its listeners.
 /// </para>
@@ -45,9 +46,12 @@ public sealed partial class DomBridge
     // events they fire end with no microtask checkpoint (DispatchKeyboardEvent, DispatchTrusted).
     private int _scriptCallDepth;
 
-    // The elements whose click() is running: a click() on one of them does nothing (HTML "click in
-    // progress flag").
+    // The elements whose click() is running, or which their label is clicking: a click() on one of them does
+    // nothing (HTML "click in progress flag").
     private readonly HashSet<DomElement> _clicksInProgress = new(ReferenceEqualityComparer.Instance);
+
+    // The labels whose activation is running (ActivateLabel).
+    private readonly HashSet<DomElement> _labelsActivating = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>Runs <paramref name="call"/>, a script's call into a default action: the events it fires end with no microtask checkpoint.</summary>
     private T RunAsScriptCall<T>(Func<T> call)
@@ -78,14 +82,23 @@ public sealed partial class DomBridge
     /// behaviour of the element it activates. A disabled form control is not clicked, nor is an element
     /// whose <c>click()</c> is still running.
     /// </summary>
-    private void ClickByScript(DomElement element)
+    /// <param name="element">The element.</param>
+    /// <param name="labelClick">The click on its label that this one follows from, if it does.</param>
+    private void ClickByScript(DomElement element, JsValue labelClick = default)
     {
-        if (IsDisabledFormControl(element) || !_clicksInProgress.Add(element))
+        if (!IsDisabledFormControl(element))
+            RunAsClickOf(element, () => RunAsScriptCall(() => DispatchScriptClick(element, NewScriptClickEvent(element, labelClick))));
+    }
+
+    /// <summary>Runs <paramref name="click"/>, which clicks <paramref name="element"/>, unless a click is being made on it already.</summary>
+    private void RunAsClickOf(DomElement element, Action click)
+    {
+        if (!_clicksInProgress.Add(element))
             return;
 
         try
         {
-            RunAsScriptCall(() => DispatchScriptClick(element, NewScriptClickEvent(element)));
+            click();
         }
         finally
         {
@@ -110,7 +123,8 @@ public sealed partial class DomBridge
     /// </summary>
     private bool DispatchScriptClick(DomElement target, JsValue evt)
     {
-        var activation = ActivationElementOf(target);
+        var realm = Realm;
+        var activation = ActivationElementOf(target, realm.GetProperty(evt, "bubbles").AsBoolean, realm.GetProperty(evt, "composed").AsBoolean);
         var undo = PreActivate(activation, out var changed);
 
         if (!DispatchKeyboardEvent(target, evt))
@@ -120,24 +134,34 @@ public sealed partial class DomBridge
         }
 
         if (activation is not null)
-            ActivateByScript(activation, target, changed);
+            ActivateByScript(activation, target, evt, changed);
         return true;
     }
 
     /// <summary>
-    /// The element a click at <paramref name="target"/> activates: the target or its nearest ancestor
-    /// with an activation behaviour -- an input, a button, a label or a link -- or null.
+    /// The element a click at <paramref name="target"/> activates: the target or the nearest element after it on
+    /// the event's path with an activation behaviour -- a form control, a label, a link or a summary -- or null. A
+    /// user's click bubbles and is composed. One a script made need not be.
     /// </summary>
     /// <remarks>
-    /// An input or a button that does nothing when clicked still stops the search, as it does a user's
-    /// click (<see cref="ActivationTargetOf"/>): a click on a text field inside a label does not click the
-    /// label's control.
+    /// <para>
+    /// <b>An event that does not come to an element does not activate it</b> (DOM "dispatch", step 5.9;
+    /// measured). A click that does not bubble activates its target alone, and one that is not composed nothing
+    /// outside the shadow tree it is in. The bridge activated the button around the target of a click that does
+    /// not bubble.
+    /// </para>
+    /// <para>
+    /// One that does nothing when clicked still stops the search (measured): a click on a text field, a select or a
+    /// link in a label does not click the label's control, nor does one in a summary open the details. A label in
+    /// a summary keeps the click to itself even when it labels nothing.
+    /// </para>
     /// </remarks>
-    private static DomElement? ActivationElementOf(DomElement target)
+    private static DomElement? ActivationElementOf(DomElement target, bool bubbles = true, bool composed = true)
     {
-        for (var current = target; current != null; current = ParentEl(current))
+        var beyond = !bubbles ? FlatParentOf(target) : !composed ? GetShadowHost(target) : null;
+        for (var current = target; current != null && !ReferenceEquals(current, beyond); current = FlatParentOf(current))
         {
-            if (current.TagName.ToLowerInvariant() is "input" or "button" or "label" || IsHyperlink(current))
+            if (current.TagName.ToLowerInvariant() is "input" or "button" or "select" or "textarea" or "label" or "summary" || IsHyperlink(current))
                 return current;
         }
 
@@ -145,11 +169,11 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// The activation behaviour of <paramref name="activation"/> for a script's click at
+    /// The activation behaviour of <paramref name="activation"/> for <paramref name="evt"/>, a script's click at
     /// <paramref name="target"/> that nobody cancelled; <paramref name="changed"/> says whether a checkbox
     /// or a radio button it is changed before the click.
     /// </summary>
-    private void ActivateByScript(DomElement activation, DomElement target, bool changed)
+    private void ActivateByScript(DomElement activation, DomElement target, JsValue evt, bool changed)
     {
         if (IsCheckable(activation, out _))
         {
@@ -163,11 +187,15 @@ public sealed partial class DomBridge
             return;
         }
 
-        if (activation.TagName.Equals("label", StringComparison.OrdinalIgnoreCase))
+        if (IsLabel(activation))
         {
-            // A label clicks the control it labels, which then does what its own click does.
-            if (LabeledControlOf(activation) is { } control && !IsInclusiveAncestor(control, target))
-                ClickByScript(control);
+            ActivateLabel(activation, target, FocusOrigin.Script, control => ClickByScript(control, evt));
+            return;
+        }
+
+        if (DetailsOf(activation) is { } details)
+        {
+            ToggleDetails(details);
             return;
         }
 
@@ -264,9 +292,10 @@ public sealed partial class DomBridge
     /// The click <c>click()</c> fires, as Chromium makes it (measured): a pointer event with no pointer --
     /// <c>pointerId</c> -1 and an empty <c>pointerType</c> -- untrusted, bubbling, cancelable and composed,
     /// its coordinates, buttons and modifier keys all zero. A <c>PointerEvent</c>, and so a
-    /// <c>MouseEvent</c>, to <c>instanceof</c>.
+    /// <c>MouseEvent</c>, to <c>instanceof</c>. One that follows from <paramref name="labelClick"/>, a click on
+    /// the label of <paramref name="target"/>, has the coordinates and modifier keys of that (measured).
     /// </summary>
-    private JsValue NewScriptClickEvent(DomElement target)
+    private JsValue NewScriptClickEvent(DomElement target, JsValue labelClick)
     {
         var realm = Realm;
         var evt = NewEvent(realm, "click", bubbles: true, cancelable: true, composed: true, PointerEventPrototype(realm), trusted: false);
@@ -275,8 +304,10 @@ public sealed partial class DomBridge
         Define(realm, evt, "detail", JsValue.Number(0));
         foreach (var zero in ScriptClickZeroes)
             Define(realm, evt, zero, JsValue.Number(0));
+        foreach (var coordinate in ScriptClickCoordinates)
+            Define(realm, evt, coordinate, FromLabel(coordinate) is { IsNumber: true } value ? value : JsValue.Number(0));
         foreach (var modifier in ScriptClickModifiers)
-            Define(realm, evt, modifier, JsValue.False);
+            Define(realm, evt, modifier, FromLabel(modifier) is { IsBoolean: true } value ? value : JsValue.False);
         Define(realm, evt, "relatedTarget", JsValue.Null);
         realm.DefineMethod(evt, "getModifierState", 1, static (in _) => JsValue.False);
 
@@ -293,12 +324,19 @@ public sealed partial class DomBridge
         Define(realm, evt, "altitudeAngle", JsValue.Number(Math.PI / 2));
         Define(realm, evt, "azimuthAngle", JsValue.Number(0));
         return evt;
+
+        JsValue FromLabel(string name) => labelClick.IsObject ? realm.GetProperty(labelClick, name) : default;
     }
 
-    private static readonly string[] ScriptClickZeroes =
-        ["screenX", "screenY", "clientX", "clientY", "x", "y", "pageX", "pageY", "offsetX", "offsetY", "movementX", "movementY", "button", "buttons"];
+    private static readonly string[] ScriptClickCoordinates = ["screenX", "screenY", "clientX", "clientY", "x", "y", "pageX", "pageY"];
+
+    private static readonly string[] ScriptClickZeroes = ["offsetX", "offsetY", "movementX", "movementY", "button", "buttons"];
 
     private static readonly string[] ScriptClickModifiers = ["ctrlKey", "shiftKey", "altKey", "metaKey"];
 
-    private void ResetScriptActivation() => _clicksInProgress.Clear();
+    private void ResetScriptActivation()
+    {
+        _clicksInProgress.Clear();
+        _labelsActivating.Clear();
+    }
 }
