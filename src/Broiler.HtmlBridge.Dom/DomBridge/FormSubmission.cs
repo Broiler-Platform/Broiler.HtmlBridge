@@ -24,11 +24,12 @@ namespace Broiler.HtmlBridge;
 /// <b>As Chromium submits, measured.</b> A submission marks every control of the form as interacted with
 /// (<c>:user-valid</c>, <c>:user-invalid</c>), whether or not the form is valid. Unless the form has
 /// <c>novalidate</c> or the submitter <c>formnovalidate</c>, each invalid control in tree order gets a
-/// cancelable <c>invalid</c>, and the first whose <c>invalid</c> was not cancelled is focused; the form
-/// is not submitted. Otherwise the form gets a trusted <c>submit</c> naming its submitter, and unless
-/// that is cancelled the host is asked to submit it. <c>form.submit()</c> skips all of it
-/// (Features/FormSubmitBinding.cs). A submission asked for while the form's own <c>submit</c> -- or its
-/// validation -- is being fired is ignored, as is a reset asked for while its <c>reset</c> is.
+/// cancelable <c>invalid</c>, and the first whose <c>invalid</c> was not cancelled and that can have the focus
+/// is scrolled to and focused; the form is not submitted. Otherwise the form gets a trusted <c>submit</c>
+/// naming its submitter, and unless that is cancelled the host is asked to submit it. <c>form.submit()</c>
+/// skips all of it (Features/FormSubmitBinding.cs). A submission asked for while the form's own
+/// <c>submit</c> -- or its validation -- is being fired is ignored, as is a reset asked for while its
+/// <c>reset</c> is.
 /// </para>
 /// <para>
 /// <b>A submission's entry list is constructed here, with its <c>formdata</c> event</b> (HTML "constructing
@@ -67,7 +68,7 @@ public sealed partial class DomBridge
             MarkFormInteracted(form);
 
             var validates = !HasAttr(form, "novalidate") && !(submitter is not null && HasAttr(submitter, "formnovalidate"));
-            if (validates && !ValidateInteractively(form))
+            if (validates && !ReportValidity(form))
                 return false;
 
             var realm = Realm;
@@ -241,27 +242,25 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// HTML's "interactively validate the constraints": <c>invalid</c> at each invalid control of
-    /// <paramref name="form"/>, and the first whose <c>invalid</c> nobody cancelled focused. Answers
-    /// whether the form is valid.
+    /// HTML's "interactively validate the constraints", for <paramref name="form"/> or for one control:
+    /// <c>invalid</c> at each invalid control, and then the first whose <c>invalid</c> nobody cancelled, and that
+    /// can have the focus, shown to the user. Answers whether all are valid.
     /// </summary>
-    private bool ValidateInteractively(DomElement form)
+    /// <remarks>
+    /// As Chromium shows it, measured: it is scrolled to, also when it has the focus already, and by as little as
+    /// brings it into view; then it is focused, so what loses the focus hears its <c>blur</c> after the scroll. One
+    /// that cannot have the focus -- it is hidden -- was focused all the same.
+    /// </remarks>
+    private bool ReportValidity(DomElement element)
     {
-        var invalid = InvalidControlsOf(form);
-        if (invalid.Count == 0)
-            return true;
-
-        DomElement? report = null;
-        foreach (var control in invalid)
+        var invalid = InvalidControlsAmong(element);
+        if (invalid.FindAll(FireInvalid).Find(control => control.IsConnected && IsFocusable(control)) is { } shown)
         {
-            if (FireInvalid(control) && report is null)
-                report = control;
+            ScrollToInvalid(shown);
+            MoveFocus(GetOwningDocument(shown), shown, FocusOrigin.Script);
         }
 
-        if (report is { IsConnected: true })
-            MoveFocus(GetOwningDocument(report), report, FocusOrigin.Script);
-
-        return false;
+        return invalid.Count == 0;
     }
 
     /// <summary>
@@ -271,25 +270,9 @@ public sealed partial class DomBridge
     /// </summary>
     private bool CheckValidity(DomElement element)
     {
-        var invalid = IsFormElement(element) ? InvalidControlsOf(element) : IsInvalidControl(element) ? [element] : [];
+        var invalid = InvalidControlsAmong(element);
         foreach (var control in invalid)
             FireInvalid(control);
-        return invalid.Count == 0;
-    }
-
-    /// <summary><c>reportValidity()</c>: <see cref="CheckValidity"/>, then focus on the first invalid control whose <c>invalid</c> nobody cancelled.</summary>
-    private bool ReportValidity(DomElement element)
-    {
-        var invalid = IsFormElement(element) ? InvalidControlsOf(element) : IsInvalidControl(element) ? [element] : [];
-        DomElement? report = null;
-        foreach (var control in invalid)
-        {
-            if (FireInvalid(control) && report is null)
-                report = control;
-        }
-
-        if (report is { IsConnected: true })
-            MoveFocus(GetOwningDocument(report), report, FocusOrigin.Script);
         return invalid.Count == 0;
     }
 
@@ -329,9 +312,9 @@ public sealed partial class DomBridge
         return true;
     }
 
-    /// <summary>The controls of <paramref name="form"/> that do not satisfy their constraints, in tree order.</summary>
-    private List<DomElement> InvalidControlsOf(DomElement form) =>
-        CollectFormControlsIncludingCustom(form).Where(IsInvalidControl).ToList();
+    /// <summary>The controls that do not satisfy their constraints, in tree order, of a form or of one control.</summary>
+    private List<DomElement> InvalidControlsAmong(DomElement element) =>
+        (IsFormElement(element) ? CollectFormControlsIncludingCustom(element) : [element]).Where(IsInvalidControl).ToList();
 
     /// <summary>
     /// Whether <paramref name="element"/> is a candidate for constraint validation that does not satisfy

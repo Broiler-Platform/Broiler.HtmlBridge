@@ -493,40 +493,40 @@ public sealed partial class DomBridge
     /// document's own stylesheets, so the renderer applies the adopted rules in cascade order.
     /// A no-op when nothing is adopted. Runs from <see cref="ApplySerializationTransforms"/>.
     /// </summary>
+    private void ApplyAdoptedStyleSheets(DomElement root)
+    {
+        DomElement? container = null;
+        foreach (var rules in AdoptedStyleSheetRules())
+        {
+            container ??= FindFirstElementByTagName(root, "head") ?? root;
+            var styleElement = CreateBridgeElement("style");
+            styleElement.TextContent = string.Join("\n", rules.Select(CssSerializer.Serialize));
+            container.AppendChild(styleElement);
+        }
+    }
+
+    /// <summary>The rules of each sheet in <c>document.adoptedStyleSheets</c> that has some and is not disabled, in their order.</summary>
     /// <remarks>
     /// The walk is by index rather than by the engine's hole-skipping enumerator, which reaches the same
     /// sheets: a hole reads as <c>undefined</c>, and the very next test — is this an object the
     /// constructed-sheet table knows — rejects it exactly as the enumerator's skip did.
     /// </remarks>
-    private void ApplyAdoptedStyleSheets(DomElement root)
+    private IEnumerable<List<CssRule>> AdoptedStyleSheetRules()
     {
         if (!_adoptedStyleSheets.IsObject)
-            return;
+            yield break;
 
         var realm = Realm;
         // Array length is a number by construction, so the handle carries it and no coercion is needed.
         var length = realm.GetProperty(_adoptedStyleSheets, "length").AsNumber;
-        if (!(length > 0))
-            return;
-
-        var head = FindFirstElementByTagName(root, "head");
-        var container = head ?? root;
-
         for (var i = 0u; i < length; i++)
         {
             var item = realm.GetIndex(_adoptedStyleSheets, i);
-            if (!item.IsObject ||
-                !_constructedSheetRules.TryGetValue(item, out var rules) ||
-                rules.Count == 0)
-                continue;
-
-            if (realm.GetProperty(item, "disabled").AsBoolean)
-                continue;
-
-            var css = string.Join("\n", rules.Select(CssSerializer.Serialize));
-            var styleElement = CreateBridgeElement("style");
-            styleElement.TextContent = css;
-            container.AppendChild(styleElement);
+            if (item.IsObject && _constructedSheetRules.TryGetValue(item, out var rules) && rules.Count > 0 &&
+                !realm.GetProperty(item, "disabled").AsBoolean)
+            {
+                yield return rules;
+            }
         }
     }
 

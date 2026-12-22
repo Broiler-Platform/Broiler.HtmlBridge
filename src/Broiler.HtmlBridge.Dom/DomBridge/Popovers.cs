@@ -443,7 +443,8 @@ public sealed partial class DomBridge
     /// <summary>
     /// HTML "hide popover algorithm": the popovers above it closed first, then -- with
     /// <paramref name="fireEvents"/> -- a <c>beforetoggle</c> that cannot be cancelled, it closes and its
-    /// <c>toggle</c> is queued; focus goes back to what had it before its stack showed when it is inside.
+    /// <c>toggle</c> is queued; focus goes back to what had it before its stack showed when it is inside, and the
+    /// page does not scroll to that (measured).
     /// </summary>
     private void HidePopover(DomElement element, bool focusPreviousElement, bool fireEvents, IJsRealm? realm, string method = "hidePopover")
     {
@@ -533,7 +534,7 @@ public sealed partial class DomBridge
             if (focusPreviousElement && showing.PreviouslyFocused is { IsConnected: true } previous &&
                 FocusedElementIn(document) is { } focused && IsInclusiveAncestor(element, focused))
             {
-                FocusElement(previous);
+                FocusElement(previous, preventScroll: true);
             }
         }
         finally

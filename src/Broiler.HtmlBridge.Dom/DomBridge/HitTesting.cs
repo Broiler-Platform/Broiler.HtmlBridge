@@ -204,19 +204,46 @@ public sealed partial class DomBridge
     /// </remarks>
     private bool IsClippedAwayAt(DomElement element, double x, double y)
     {
-        var escape = ClipEscapeOf(GetComputedProps(element));
-        for (var ancestor = DrawnParentOf(element); ancestor is not null && !IsDocumentElement(ancestor); ancestor = DrawnParentOf(ancestor))
+        foreach (var (box, props) in BoxesAround(element))
         {
-            // GetComputedProps has seeded the user-agent display, so an absent one is the initial inline.
+            if (!IsDocumentElement(box) && OverflowAppliesTo(props) && !IsInsideOverflowClip(box, props, x, y))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The boxes <paramref name="element"/> is laid out in, from the inside out, with their styles: those on its
+    /// chain of containing blocks, whose <c>overflow</c> clips and scrolls it. The root element is the last, and
+    /// stands for the viewport -- unless a fixed box is on the way, which the viewport does not scroll.
+    /// </summary>
+    /// <remarks>
+    /// What is in the top layer is laid out in the viewport, whatever is around it: its ancestors neither clip nor
+    /// scroll it (measured).
+    /// </remarks>
+    private IEnumerable<(DomElement Box, Dictionary<string, string> Props)> BoxesAround(DomElement element)
+    {
+        var inTopLayer = IsInTopLayer(element);
+        var escape = ClipEscapeOf(element, GetComputedProps(element));
+        for (var ancestor = DrawnParentOf(element); ancestor is not null; ancestor = DrawnParentOf(ancestor))
+        {
             var props = GetComputedProps(ancestor);
-            var display = props.GetValueOrDefault("display")?.Trim().ToLowerInvariant() ?? "inline";
-            if (display == "contents")
+            if (IsDocumentElement(ancestor))
+            {
+                if (escape != ClipEscape.ToTransformedAncestor)
+                    yield return (ancestor, props);
+                yield break;
+            }
+
+            var display = DisplayOf(props);
+            if (inTopLayer || display == "contents")
                 continue;
 
             var inline = display is "" or "inline";
             var containsBox = escape switch
             {
-                ClipEscape.ToPositionedAncestor => EstablishesContainingBlock(props),
+                ClipEscape.ToPositionedAncestor => EstablishesContainingBlock(props) || ClipEscapeOf(ancestor, props) != ClipEscape.None,
                 ClipEscape.ToTransformedAncestor => !inline && CssContainingBlock.CreatedByTransformContainOrWillChange(
                     props.GetValueOrDefault("transform"),
                     props.GetValueOrDefault("contain"),
@@ -226,22 +253,35 @@ public sealed partial class DomBridge
             if (!containsBox)
                 continue;
 
-            if (!inline && !IsTableTrackDisplay(display) && !IsInsideOverflowClip(ancestor, props, x, y))
-                return true;
+            yield return (ancestor, props);
 
-            escape = ClipEscapeOf(props);
+            inTopLayer = IsInTopLayer(ancestor);
+            escape = ClipEscapeOf(ancestor, props);
         }
-
-        return false;
     }
 
-    private static ClipEscape ClipEscapeOf(Dictionary<string, string> props) =>
+    /// <summary>
+    /// What <paramref name="element"/> escapes by its <c>position</c>. The bridge's styles leave out what the user
+    /// agent's sheet gives it: a dialog is absolute, and what is in the top layer fixed, where nothing is in the
+    /// flow whatever <c>position</c> it asks for (CSS Position 4 §3.1).
+    /// </summary>
+    private ClipEscape ClipEscapeOf(DomElement element, Dictionary<string, string> props) =>
         props.GetValueOrDefault("position")?.Trim().ToLowerInvariant() switch
         {
             "absolute" => ClipEscape.ToPositionedAncestor,
             "fixed" => ClipEscape.ToTransformedAncestor,
-            _ => ClipEscape.None,
+            null or "" when IsInTopLayer(element) => ClipEscape.ToTransformedAncestor,
+            null or "" when element.TagName.Equals("dialog", StringComparison.OrdinalIgnoreCase) => ClipEscape.ToPositionedAncestor,
+            _ => IsInTopLayer(element) ? ClipEscape.ToPositionedAncestor : ClipEscape.None,
         };
+
+    /// <summary>The <c>display</c> of <paramref name="props"/>. <c>GetComputedProps</c> has seeded the user agent's, so an absent one is the initial <c>inline</c>.</summary>
+    private static string DisplayOf(Dictionary<string, string> props) =>
+        props.GetValueOrDefault("display")?.Trim().ToLowerInvariant() ?? "inline";
+
+    /// <summary>Whether a box with <paramref name="props"/> is one that <c>overflow</c> applies to: no inline box, and no row or column of a table.</summary>
+    private static bool OverflowAppliesTo(Dictionary<string, string> props) =>
+        DisplayOf(props) is not ("" or "inline") and var display && !IsTableTrackDisplay(display);
 
     private static bool IsTableTrackDisplay(string display) =>
         display is "table-row" or "table-row-group" or "table-header-group" or "table-footer-group" or "table-column" or "table-column-group";
@@ -256,13 +296,9 @@ public sealed partial class DomBridge
         if (!clipsX && !clipsY)
             return true;
 
-        // The body's overflow went to the viewport, whose bounds the hit test already keeps to.
-        if (ancestor.TagName.Equals("body", StringComparison.OrdinalIgnoreCase) &&
-            ParentEl(ancestor) is { } root && IsDocumentElement(root) &&
-            OverflowClipAxes(GetComputedProps(root)) is (false, false))
-        {
+        // The hit test already keeps to the bounds of the viewport.
+        if (IsOverflowOfViewport(ancestor))
             return true;
-        }
 
         if (!TryGetSharedLayoutGeometry(ancestor, out var geometry))
             return true;
@@ -272,6 +308,11 @@ public sealed partial class DomBridge
         return (!clipsX || x >= left && x < left + width) &&
                (!clipsY || y >= top && y < top + height);
     }
+
+    /// <summary>Whether the <c>overflow</c> of <paramref name="element"/> went to the viewport: it is the body, and the root has none of its own (CSS Overflow 3 §3.3).</summary>
+    private bool IsOverflowOfViewport(DomElement element) =>
+        ParentEl(element) is { } root && IsDocumentElement(root) && IsViewportBodyElement(element, root) &&
+        OverflowClipAxes(GetComputedProps(root)) is (false, false);
 
     /// <summary>
     /// The axes <paramref name="props"/>' overflow clips: each whose <c>overflow</c> is not <c>visible</c>,

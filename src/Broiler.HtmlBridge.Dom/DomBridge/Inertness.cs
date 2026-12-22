@@ -110,7 +110,7 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// What a dialog's close does to focus: what had it before the dialog opened gets it back, when focus is in
-    /// the dialog or the dialog was modal.
+    /// the dialog or the dialog was modal. The page does not scroll to it (measured).
     /// </summary>
     private void RestoreFocusAfterDialog(DomElement dialog, bool wasModal)
     {
@@ -119,7 +119,7 @@ public sealed partial class DomBridge
 
         var focused = FocusedElementIn(GetOwningDocument(dialog));
         if (wasModal || focused is not null && IsInclusiveAncestor(dialog, focused))
-            FocusElement(previous);
+            FocusElement(previous, preventScroll: true);
     }
 
     /// <summary>

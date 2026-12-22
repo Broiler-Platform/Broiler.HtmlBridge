@@ -90,7 +90,7 @@ public sealed partial class DomBridge
             if (FocusedElementIn(FocusedDocument) is not null && !_focusVisible)
             {
                 _focusVisible = true;
-                NoteUserActionStateChange();
+                NoteFocusStateChange();
             }
 
             if (input.Key != "Escape")
