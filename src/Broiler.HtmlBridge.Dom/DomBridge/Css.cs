@@ -588,7 +588,7 @@ public sealed partial class DomBridge
 
         try
         {
-            var (outerWidth, outerHeight) = GetViewportForDocRoot(GetDocumentRootFor(frame));
+            var (outerWidth, outerHeight) = GetViewportForDocRoot(GetStyleRootFor(frame));
             var props = GetComputedProps(frame);
             var width = ResolveFrameLength("width");
             var height = ResolveFrameLength("height");

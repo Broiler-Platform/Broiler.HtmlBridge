@@ -94,13 +94,20 @@ public sealed partial class DomBridge
     /// can be seen.
     /// </summary>
     /// <remarks>
-    /// An area has no box to tell by. Chromium asks the first image in the document that names its map (measured):
-    /// it has to be drawn, visible and not inert, and it makes no difference what the area and the map are. So there
-    /// is none for an area in a shadow tree. A negative <c>tabindex</c> keeps focus from an area altogether.
+    /// An area has no box to tell by: its image has to be drawn, visible and not inert, and it makes no difference
+    /// what the area and the map are (measured). A negative <c>tabindex</c> keeps focus from an area altogether.
     /// </remarks>
     private bool IsFocusableArea(DomElement area) =>
-        TabIndexOf(area) is >= 0 &&
-        area.GetRootNode() is DomDocument document && NearestAncestor(area, "map") is { } map &&
-        document.Descendants().OfType<DomElement>().FirstOrDefault(element => MapNameOf(element) is { } name && IsMapNamed(map, name)) is { } image &&
+        TabIndexOf(area) is >= 0 && ImageOf(area) is { } image &&
         IsElementRenderedForHitTesting(image) && !IsReplacedByShadowTree(image) && !IsInert(image);
+
+    /// <summary>
+    /// The image that stands for <paramref name="area"/> where the focus is concerned: whether it can have it, and
+    /// what is scrolled to when it gets it (DomBridge/FocusScrolling.cs). Chromium takes the first in the document
+    /// that names its map (measured), so there is none for an area in a shadow tree.
+    /// </summary>
+    private static DomElement? ImageOf(DomElement area) =>
+        area.GetRootNode() is DomDocument document && NearestAncestor(area, "map") is { } map
+            ? document.Descendants().OfType<DomElement>().FirstOrDefault(element => MapNameOf(element) is { } name && IsMapNamed(map, name))
+            : null;
 }

@@ -125,6 +125,7 @@ public sealed partial class DomBridge
 
         // Per-bridge instance tables — each owns its CopyTo.
         _formState.CopyControlState(source, clone);
+        SetIndeterminate(clone, IsIndeterminate(source));
         CopySelectState(source, clone);
         ScrollStateFor(source).CopyTo(ScrollStateFor(clone));
         DialogStateFor(source).CopyTo(DialogStateFor(clone));
