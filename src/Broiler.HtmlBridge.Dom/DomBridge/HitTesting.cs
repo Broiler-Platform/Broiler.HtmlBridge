@@ -504,7 +504,7 @@ public sealed partial class DomBridge
     /// <summary>How an element is shown, which what is drawn in it takes on.</summary>
     private enum Shown
     {
-        /// <summary>Not at all, for a <c>display: none</c> on it or around it. Nothing in it is shown either.</summary>
+        /// <summary>Not at all, for a <c>display: none</c> or a closed details, on it or around it. Nothing in it is shown either.</summary>
         No,
 
         /// <summary>It is <c>visibility: hidden</c> or <c>collapse</c>, and what is in it is too, unless it is made visible itself.</summary>
@@ -520,7 +520,7 @@ public sealed partial class DomBridge
     /// </remarks>
     private Shown ShownIn(Shown around, DomElement element)
     {
-        if (around == Shown.No)
+        if (around == Shown.No || IsHiddenByDetails(element))
             return Shown.No;
 
         var props = GetComputedProps(element);

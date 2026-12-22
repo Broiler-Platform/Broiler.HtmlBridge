@@ -314,31 +314,12 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// The submit or reset button a user's click at <paramref name="target"/> activates -- the target,
-    /// the button it is inside, or the button the label it is inside labels -- or null.
-    /// </summary>
-    private DomElement? FormButtonClickedAt(DomElement target)
-    {
-        for (var current = target; current != null; current = FlatParentOf(current))
-        {
-            if (current.TagName.Equals("a", StringComparison.OrdinalIgnoreCase) && HasAttr(current, "href"))
-                return null;
-            if (current.TagName.ToLowerInvariant() is "button" or "input")
-                return IsSubmitButton(current) || IsResetButton(current) ? current : null;
-            if (current.TagName.Equals("label", StringComparison.OrdinalIgnoreCase))
-                return LabeledControlOf(current) is { } control && (IsSubmitButton(control) || IsResetButton(control)) ? control : null;
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// The activation of a submit or reset button a user's click reached: the form submitted or reset.
-    /// Answers whether there was one.
+    /// The activation of <paramref name="button"/>, which a user's click activates, when it is a submit or reset
+    /// button: the form submitted or reset. Answers whether there was one.
     /// </summary>
     private bool ActivateFormButton(DomElement button, (int X, int Y) imagePoint = default)
     {
-        if (IsDisabledFormControl(button) || FormOwnerOf(button) is not { } form)
+        if (!IsSubmitButton(button) && !IsResetButton(button) || IsDisabledFormControl(button) || FormOwnerOf(button) is not { } form)
             return false;
 
         if (IsSubmitButton(button))
