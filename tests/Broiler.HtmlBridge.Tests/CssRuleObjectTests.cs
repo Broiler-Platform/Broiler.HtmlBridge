@@ -60,7 +60,8 @@ public partial class CssRuleObjectTests
     /// <c>sheet</c> is a constructed sheet over some text, which is what most tests read because it needs
     /// no markup; <c>sheetOf</c> finds an element-backed sheet by its owner's <c>id</c>;
     /// <c>describeRule</c> spells a rule as its type, its selector (<c>-</c> when it has none) and its
-    /// media text when it has one, and names a missing rule rather than throwing on it.
+    /// media text when it has one, and names a missing rule rather than throwing on it; <c>describeRules</c>
+    /// spells a list of them.
     /// </summary>
     private const string Helpers = """
         function sheet(text) {
@@ -81,6 +82,11 @@ public partial class CssRuleObjectTests
           if (r === undefined) return 'undefined';
           return r.type + ':' + (r.selectorText === undefined ? '-' : r.selectorText) +
                  (r.media !== undefined ? '/media=' + r.media : '');
+        }
+        function describeRules(rules) {
+          var parts = [];
+          for (var i = 0; i < rules.length; i++) parts.push(describeRule(rules[i]));
+          return parts.join(' ');
         }
         """;
 
@@ -155,6 +161,181 @@ public partial class CssRuleObjectTests
                          ' afterDelete=' + color() + ' len=' + r.length +
                          ' kept=' + r[0].style.color + ',' + r[r.length - 1].style.color;
                 })()
+                """));
+    }
+
+    // ── Rules nested in a style rule ──────────────────────────────────────────────────────────────
+    //
+    // The consumed parser flattens CSS Nesting, and the nested rules stand behind the rule they are in, where
+    // the cascade reads them. The answers below are Chromium's.
+
+    /// <summary>
+    /// Runs <paramref name="body"/> as a function of <c>s</c>, a sheet with the text <paramref name="css"/>: that
+    /// of a <c>&lt;style&gt;</c> in the page, or a constructed one. There is an <c>i.inner</c> in a <c>div.n</c>,
+    /// and <c>color()</c> answers the color of the <c>i</c>, or nothing for a constructed sheet, which
+    /// <c>getComputedStyle</c> does not read.
+    /// </summary>
+    private static string RunSheet(string kind, string css, string body) => Run($$"""
+        (function () {
+          var outer = document.createElement('div'), inner = document.createElement('i'), s;
+          outer.className = 'n';
+          inner.className = 'inner';
+          outer.appendChild(inner);
+          document.body.appendChild(outer);
+          if ('{{kind}}' === 'constructed') {
+            s = sheet('{{css}}');
+          } else {
+            var style = document.createElement('style');
+            style.id = 'probed';
+            style.textContent = '{{css}}';
+            document.head.appendChild(style);
+            s = sheetOf('probed');
+          }
+          function color() { return '{{kind}}' === 'constructed' ? '' : getComputedStyle(inner).color; }
+          {{body}}
+        })()
+        """);
+
+    [Theory]
+    [InlineData("style")]
+    [InlineData("constructed")]
+    public void ARuleNestedInAStyleRuleIsNotOneOfTheSheet(string kind)
+    {
+        // This used to answer 1:.a 1:.a .b 1:.a 1:.c / 1:.a 1:.a 1:.c: the nested rule and the color behind it
+        // were rules of the sheet, and deleteRule(1) removed the nested one instead of .c.
+        Assert.Equal(
+            "1:.a 1:.c / 1:.a",
+            RunSheet(kind, ".a { .b { top: 0 } color: red } .c { top: 0 }", """
+                var before = describeRules(s.cssRules);
+                s.deleteRule(1);
+                return before + ' / ' + describeRules(s.cssRules);
+                """));
+    }
+
+    [Theory]
+    [InlineData(".a { .b { .d { top: 0 } color: red } .e { top: 0 } } .c { top: 0 }")]
+    [InlineData(".a { @media all { .b { .d { top: 0 } } color: red } } .c { top: 0 }")]
+    // Neither is valid in a style rule. The browser drops them.
+    [InlineData(".a { @font-face { font-family: Probe } @layer x; .b { top: 0 } } .c { top: 0 }")]
+    // The end of the text closes what is open.
+    [InlineData(".a { top: 0 } .c { .b { top: 0")]
+    public void WhateverIsInAStyleRuleIsNotOneOfTheSheet(string css) =>
+        Assert.Equal("1:.a 1:.c", RunSheet("style", css, "return describeRules(s.cssRules);"));
+
+    [Theory]
+    [InlineData("@media all")]
+    [InlineData("@supports (top: 0)")]
+    [InlineData("@layer x")]
+    [InlineData("@container (width > 0px)")]
+    [InlineData("@scope (.x)")]
+    [InlineData("@starting-style")]
+    public void ARuleNestedInAStyleRuleIsNotOneOfTheGroupingRuleAroundThem(string group) =>
+        // Each used to have the .a .b between the two. The last is a group that a page inserts, in another one.
+        Assert.Equal(
+            "1:.a 1:.c / 1:.a 1:.c / 1:.a 1:.c",
+            RunSheet("style", group + " { .a { .b { top: 0 } } .c { top: 0 } }", $$"""
+                var text = '{{group}} { .a { .b { top: 0 } } .c { top: 0 } }';
+                s.insertRule(text, 1);
+                s.insertRule('@media all { ' + text + ' }', 2);
+                return describeRules(s.cssRules[0].cssRules) + ' / ' + describeRules(s.cssRules[1].cssRules) + ' / ' +
+                       describeRules(s.cssRules[2].cssRules[0].cssRules);
+                """));
+
+    [Theory]
+    [InlineData("style", "rgb(3, 3, 3)", "rgb(2, 2, 2)", "rgb(1, 1, 1)", "rgb(4, 4, 4)", "rgb(4, 4, 4)", "rgb(0, 0, 0)")]
+    [InlineData("constructed", "", "", "", "", "", "")]
+    public void AnIndexBehindARuleWithNestedOnesIsThatOfTheRuleAPageSeesThere(
+        string kind, string all, string withoutTheLast, string nestedOnly, string inserted, string withoutTheFirst, string none)
+    {
+        // The rules for the i weigh the same, nested or not, so its color is that of the last one in the sheet.
+        // It used to stay rgb(3, 3, 3) through every step: each index was one short, for the nested rule in
+        // front, so no delete reached the last rule, and the insert landed ahead of it.
+        Assert.Equal(
+            $".n .n .inner .n .inner {all} / .n .n .inner {withoutTheLast} / .n {nestedOnly} / " +
+            $"at=1 .n .n {inserted} / .n {withoutTheFirst} /  {none}",
+            RunSheet(kind,
+                ".n { .inner { color: rgb(1, 1, 1) } } .n .inner { color: rgb(2, 2, 2) } .n .inner { color: rgb(3, 3, 3) }", """
+                function state() {
+                  var list = [];
+                  for (var i = 0; i < s.cssRules.length; i++) list.push(s.cssRules[i].selectorText);
+                  return list.join(' ') + ' ' + color();
+                }
+                var steps = [state()];
+                s.deleteRule(2);
+                steps.push(state());
+                s.deleteRule(1);
+                steps.push(state());
+                var at = s.insertRule('.n { .inner { color: rgb(4, 4, 4) } }', 1);
+                steps.push('at=' + at + ' ' + state());
+                s.deleteRule(0);
+                steps.push(state());
+                s.deleteRule(0);
+                steps.push(state());
+                return steps.join(' / ');
+                """));
+    }
+
+    [Fact]
+    public void AWriteToAStyleKeepsTheRuleTogetherWithTheOnesNestedInIt()
+    {
+        // The write replaces the rule in the sheet's list (StyleSheetRuleModel), and in a grouping rule it
+        // rebuilds that around the replaced one. The nested rules still belong to the one in its place.
+        Assert.Equal(
+            "1:.n 4:-/media=all 1:.n 1:.c rgb(3, 3, 3) / 1:.n rgb(2, 2, 2) /  rgb(0, 0, 0)",
+            RunSheet("style",
+                ".n { .inner { color: rgb(2, 2, 2) } } @media all { .n { .inner { color: rgb(3, 3, 3) } } .c { top: 0 } }", """
+                s.cssRules[0].style.color = 'rgb(8, 8, 8)';
+                s.cssRules[1].cssRules[0].style.color = 'rgb(9, 9, 9)';
+                var written = describeRules(s.cssRules) + ' ' + describeRules(s.cssRules[1].cssRules) + ' ' + color();
+                s.deleteRule(1);
+                var first = describeRules(s.cssRules) + ' ' + color();
+                s.deleteRule(0);
+                return written + ' / ' + first + ' / ' + describeRules(s.cssRules) + ' ' + color();
+                """));
+    }
+
+    [Fact]
+    public void ACloneOfAStyleSeesItsNestedRulesTheSameAndKeepsThemWhenItsSourceDeletesThem()
+    {
+        // The two sheets have the same rule objects in lists of their own.
+        Assert.Equal(
+            "source=1:.c clone=1:.n 1:.c rgb(2, 2, 2) / clone=1:.c rgb(0, 0, 0)",
+            RunSheet("style", ".n { .inner { color: rgb(2, 2, 2) } } .c { top: 0 }", """
+                var element = s.ownerNode.cloneNode(true);
+                element.id = 'clone';
+                document.head.appendChild(element);
+                var clone = sheetOf('clone');
+                s.deleteRule(0);
+                var kept = 'source=' + describeRules(s.cssRules) + ' clone=' + describeRules(clone.cssRules) + ' ' + color();
+                clone.deleteRule(0);
+                return kept + ' / clone=' + describeRules(clone.cssRules) + ' ' + color();
+                """));
+    }
+
+    [Fact]
+    public void ADeleteTakesTheNestedRulesAlongAndNoHiddenRuleBehindThem()
+    {
+        // The cascade still reads the @custom-media, which Chromium does not have, and so has no color here.
+        Assert.Equal(
+            "1:.a 1:.c 4:-/media=(--any) rgb(1, 2, 3) / 1:.c 4:-/media=(--any) rgb(1, 2, 3)",
+            RunSheet("style",
+                ".a { .b { top: 0 } } @custom-media --any all; .c { top: 0 } @media (--any) { .inner { color: rgb(1, 2, 3) } }", """
+                var before = describeRules(s.cssRules) + ' ' + color();
+                s.deleteRule(0);
+                return before + ' / ' + describeRules(s.cssRules) + ' ' + color();
+                """));
+    }
+
+    [Fact]
+    public void ARuleNestedInAKeyframeIsNotAKeyframe()
+    {
+        // A keyframe holds nothing but declarations. This used to answer 25%|25% .b|50%.
+        Assert.Equal(
+            "25%|50%",
+            RunSheet("style", "@keyframes spin { 25% { top: 0; .b { top: 1px } } 50% { top: 2px } }", """
+                var list = s.cssRules[0].cssRules, keys = [];
+                for (var i = 0; i < list.length; i++) keys.push(list[i].keyText);
+                return keys.join('|');
                 """));
     }
 

@@ -1,5 +1,4 @@
-﻿using System.Runtime.CompilerServices;
-using Broiler.CSS;
+﻿using Broiler.CSS;
 using Broiler.CSS.Cssom;
 using Broiler.Dom;
 using Broiler.JSeal;
@@ -65,18 +64,6 @@ internal static partial class StyleSheetBinding
     };
 
     /// <summary>
-    /// The rules nested in a rule a page inserted. The consumed parser flattens them out of it
-    /// (<see cref="ParseSingleRule"/>), and they stand behind it in the sheet's rule list, where the cascade
-    /// and the renderer read them. To the page the insert added one rule, so these are not in the CSSOM
-    /// (<see cref="IsCssomVisible"/>), and they leave the list with that one (<see cref="RemoveRuleAt"/>).
-    /// </summary>
-    /// <remarks>
-    /// Keyed on the rule for all sheets, not per sheet: a <c>cloneNode</c> copy of a <c>&lt;style&gt;</c> has
-    /// a list of its own with the same rule objects in it.
-    /// </remarks>
-    private static readonly ConditionalWeakTable<CssRule, object> NestedInInsertedRule = [];
-
-    /// <summary>
     /// <see cref="CssomRuleMetadata.GetRuleType"/>, with <c>@-webkit-keyframes</c> answered as
     /// <see cref="CssomRuleType.Keyframes"/>: Chromium parses it as an alias of <c>@keyframes</c>, and the
     /// consumed metadata matches names exactly.
@@ -94,8 +81,7 @@ internal static partial class StyleSheetBinding
     /// Whether <paramref name="rule"/> is in the CSSOM: every kind the metadata names except
     /// <c>@charset</c>, plus the grouping and opaque at-rules above, each in the form its grammar takes —
     /// <c>@import</c> and <c>@namespace</c> without a block, <c>@layer</c> with or without one, and every
-    /// other at-rule with one. Every other at-rule is not, and nor is a rule nested in an inserted one
-    /// (<see cref="NestedInInsertedRule"/>).
+    /// other at-rule with one. Every other at-rule is not.
     /// </summary>
     /// <remarks>
     /// CSSOM "parse a CSS rule" yields no rule for an at-rule the UA does not support, or for one whose
@@ -113,9 +99,6 @@ internal static partial class StyleSheetBinding
     /// </remarks>
     private static bool IsCssomVisible(CssRule rule)
     {
-        if (NestedInInsertedRule.TryGetValue(rule, out _))
-            return false;
-
         if (rule is not CssAtRule atRule)
             return rule is CssStyleRule;
 
@@ -130,8 +113,24 @@ internal static partial class StyleSheetBinding
         };
     }
 
-    /// <summary>The rules of <paramref name="rules"/> a page sees, in order — see <see cref="IsCssomVisible"/>.</summary>
-    internal static List<CssRule> CssomRules(IReadOnlyList<CssRule> rules) => [.. rules.Where(IsCssomVisible)];
+    /// <summary>
+    /// Whether the rule at <paramref name="index"/> of <paramref name="rules"/>, a sheet's list or a grouping rule's,
+    /// is one of that list to a page: it sees the rule (<see cref="IsCssomVisible"/>), and not as part of a style rule
+    /// in front of it.
+    /// </summary>
+    /// <remarks>
+    /// The consumed parser flattens CSS Nesting: <c>.a { .b { } color: red }</c> gives <c>.a</c>, <c>.a .b</c> and
+    /// another <c>.a</c> for the color, one behind the other in the list the first is in, where the cascade and the
+    /// renderer read them. The nested ones have that rule for a <see cref="CssRule.ParentRule"/>. The first rule of a
+    /// list is never one of them, so all that are in the list itself have the parent it has: none in a sheet's list,
+    /// and in that of an <c>@media</c> the style rule the <c>@media</c> is nested in, if there is one.
+    /// </remarks>
+    private static bool IsCssomEntry(IReadOnlyList<CssRule> rules, int index) =>
+        ReferenceEquals(rules[index].ParentRule, rules[0].ParentRule) && IsCssomVisible(rules[index]);
+
+    /// <summary>The rules of <paramref name="rules"/> a page sees in this list, in order — see <see cref="IsCssomEntry"/>.</summary>
+    internal static List<CssRule> CssomRules(IReadOnlyList<CssRule> rules) =>
+        [.. rules.Where((_, index) => IsCssomEntry(rules, index))];
 
     /// <summary>The length of <see cref="CssomRules"/>, counted without building the list.</summary>
     private static int CssomRuleCount(IReadOnlyList<CssRule> rules)
@@ -139,7 +138,7 @@ internal static partial class StyleSheetBinding
         var count = 0;
         for (var i = 0; i < rules.Count; i++)
         {
-            if (IsCssomVisible(rules[i]))
+            if (IsCssomEntry(rules, i))
                 count++;
         }
 
@@ -157,7 +156,7 @@ internal static partial class StyleSheetBinding
         var seen = 0;
         for (var i = 0; i < rules.Count; i++)
         {
-            if (!IsCssomVisible(rules[i]))
+            if (!IsCssomEntry(rules, i))
                 continue;
             if (seen == cssomIndex)
                 return i;
@@ -168,15 +167,15 @@ internal static partial class StyleSheetBinding
     }
 
     /// <summary>
-    /// Removes the visible rule at <paramref name="cssomIndex"/>, with the rules nested in it when it was
-    /// inserted. Those stand right behind it: every insert lands before a visible rule or at the end
-    /// (<see cref="ModelIndexOf"/>), so never between them.
+    /// Removes the visible rule at <paramref name="cssomIndex"/> of a sheet's list, with the rules nested in it. Those
+    /// stand right behind it: the parser puts them there, and every insert lands before a visible rule or at
+    /// the end (<see cref="ModelIndexOf"/>), so never between them.
     /// </summary>
     private static void RemoveRuleAt(List<CssRule> rules, int cssomIndex)
     {
         var start = ModelIndexOf(rules, cssomIndex);
         var end = start + 1;
-        while (end < rules.Count && NestedInInsertedRule.TryGetValue(rules[end], out _))
+        while (end < rules.Count && rules[end].ParentRule is not null)
             end++;
 
         rules.RemoveRange(start, end - start);
@@ -265,25 +264,26 @@ internal static partial class StyleSheetBinding
 
     /// <summary>
     /// Builds the nested rule objects for a grouping rule from its parsed children, leaving out the ones
-    /// the CSSOM does not show (<see cref="IsCssomVisible"/>) exactly as a sheet's own list does.
+    /// the CSSOM does not show (<see cref="CssomRules"/>) exactly as a sheet's own list does.
     /// </summary>
     private static List<JsValue> BuildNestedRuleObjects(IJsRealm realm, IReadOnlyList<CssRule> nested,
         JsValue parentStyleSheet,
         JsValue parentRule,
         StyleSheetRuleModel? model) =>
-        [.. nested.Where(IsCssomVisible).Select(rule => BuildCssRuleObject(realm, rule, parentStyleSheet, parentRule, model))];
+        [.. CssomRules(nested).Select(rule => BuildCssRuleObject(realm, rule, parentStyleSheet, parentRule, model))];
 
     /// <summary>
     /// Keyframe-rule variant of <see cref="BuildNestedRuleObjects"/>: a keyframe is a style rule whose
-    /// selector is the key list, and anything else in a <c>@keyframes</c> block (an <c>@media</c>, say) is
-    /// not a keyframe, so Chromium drops it and so does this.
+    /// selector is the key list, and anything else in a <c>@keyframes</c> block (an <c>@media</c>, say, or a
+    /// rule nested in a keyframe) is not a keyframe, so Chromium drops it and so does this.
     /// </summary>
     private static List<JsValue> BuildNestedKeyframeObjects(
         IJsRealm realm,
         IReadOnlyList<CssRule> nested,
         JsValue parentStyleSheet,
         JsValue parentRule) =>
-        [.. nested.OfType<CssStyleRule>().Select(keyframe => BuildCssKeyframeRuleObject(realm, keyframe, parentStyleSheet, parentRule))];
+        [.. CssomRules(nested).OfType<CssStyleRule>()
+            .Select(keyframe => BuildCssKeyframeRuleObject(realm, keyframe, parentStyleSheet, parentRule))];
 
     private static JsValue BuildCssKeyframeRuleObject(IJsRealm realm, CssStyleRule keyframe, JsValue parentStyleSheet, JsValue parentRule)
     {

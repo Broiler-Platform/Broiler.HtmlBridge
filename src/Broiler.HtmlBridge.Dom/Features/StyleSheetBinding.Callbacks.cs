@@ -68,15 +68,14 @@ internal static partial class StyleSheetBinding
     /// the rules nested in it.
     /// </summary>
     /// <remarks>
-    /// The consumed parser answers a rule list and diagnostics rather than one rule or a failure, so
-    /// "exactly one" is read off source ranges. It flattens CSS Nesting: <c>.e { .f {} }</c> parses into
-    /// <c>.e</c> followed by <c>.e .f</c>, and a nested at-rule likewise, so a later rule whose range lies
-    /// inside the first rule's is part of that rule, and one outside it is a second rule of the text. The
-    /// same test applies to Error diagnostics: text left after the rule (<c>.b {} junk</c>) is reported
-    /// outside it, while a block cut off by the end of the text (CSS1002–CSS1004) is reported over the rule
-    /// itself, which CSS Syntax still accepts as a rule, as Chromium does. A dropped declaration is a
-    /// Warning and never rejects the rule. Whether the one rule is one this list accepts is the caller's
-    /// question.
+    /// The consumed parser answers a rule list and diagnostics rather than one rule or a failure. It flattens
+    /// CSS Nesting: <c>.e { .f {} }</c> parses into <c>.e</c> followed by <c>.e .f</c>, and a nested at-rule
+    /// likewise, so a later rule with a <see cref="CssRule.ParentRule"/> is part of the first, and one without is a
+    /// second rule of the text. Error diagnostics are told apart by source ranges: text left after the rule
+    /// (<c>.b {} junk</c>) is reported outside it, while a block cut off by the end of the text (CSS1002–CSS1004)
+    /// is reported over the rule itself, which CSS Syntax still accepts as a rule, as Chromium does. A dropped
+    /// declaration is a Warning and never rejects the rule. Whether the one rule is one this list accepts is
+    /// the caller's question.
     /// </remarks>
     private static IReadOnlyList<CssRule> ParseSingleRule(IJsRealm realm, string ruleText)
     {
@@ -84,7 +83,7 @@ internal static partial class StyleSheetBinding
         if (parsed.Rules.Count > 0)
         {
             var extent = RangeOf(parsed.Rules[0]);
-            if (parsed.Rules.Skip(1).All(rule => Encloses(extent, RangeOf(rule))) &&
+            if (parsed.Rules.Skip(1).All(rule => rule.ParentRule is not null) &&
                 parsed.Diagnostics.All(diagnostic =>
                     diagnostic.Severity != CssDiagnosticSeverity.Error || Encloses(extent, diagnostic.Range)))
                 return parsed.Rules;
@@ -144,11 +143,8 @@ internal static partial class StyleSheetBinding
         if (!IsCssomVisible(inserted[0]))
             throw SyntaxError(call.Realm, ruleText);
 
-        // What is nested in the rule goes along, or it would not apply, and counts as part of it.
-        foreach (var nested in inserted.Skip(1))
-            NestedInInsertedRule.Add(nested, nested);
-
-        // Just before the visible rule now at the index, so a hidden rule ahead of it keeps its place.
+        // Just before the visible rule now at the index, so a hidden rule ahead of it keeps its place. What is
+        // nested in the rule goes along, or it would not apply.
         rules.InsertRange(ModelIndexOf(rules, index), inserted);
         markRulesMutated();
         syncLiveCssRulesIndices();
