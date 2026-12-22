@@ -542,13 +542,15 @@ public class DependencyAlignmentTransformSplitTests
     /// <summary>
     /// CHANGED: the function <em>after</em> one with a nested argument is still read. The old scan
     /// resumed just past calc's <c>)</c>, so the next name it cut out was <c>") translatey"</c> —
-    /// no switch arm, identity, and the 30px translation was silently dropped.
+    /// no switch arm, identity, and the 30px translation was silently dropped. The argument has a
+    /// percentage in it because Broiler.CSS computes a <c>calc()</c> of lengths alone, and nothing is
+    /// nested in what the bridge then reads.
     /// </summary>
     [Fact]
     public void AFunctionFollowingANestedArgumentIsStillApplied() =>
         Assert.Equal(
             "30",
-            RectTopOf("<div id=\"t\" style=\"transform: translateX(calc(1px + 1px)) translateY(30px)\"></div>"));
+            RectTopOf("<div id=\"t\" style=\"transform: translateX(calc(100% - 10px)) translateY(30px)\"></div>"));
 
     /// <summary>
     /// PRESERVED: the ordinary values, which have no nesting for the two scans to disagree about.
