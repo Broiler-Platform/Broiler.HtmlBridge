@@ -23,17 +23,21 @@ public enum PointerInputKind
 /// <param name="Kind">What the pointer did.</param>
 /// <param name="X">
 /// Where, across the page's layout, in CSS pixels: the point in the viewport plus the viewport's
-/// scroll. What boxes and frames in the page are scrolled to the page counts itself. The bridge lays its
-/// document out at <c>DomBridge.ViewportWidth</c>, so a host that shows the page at another size sets that
-/// first, or the point lands on another element than the one shown.
+/// scroll (<see cref="ScrollX"/>), over what is fixed in the viewport too. What boxes and frames in the page
+/// are scrolled to the page counts itself. The bridge lays its document out at <c>DomBridge.ViewportWidth</c>,
+/// so a host that shows the page at another size sets that first, or the point lands on another element than
+/// the one shown.
 /// </param>
 /// <param name="Y">As <paramref name="X"/>, down the page's layout.</param>
 public readonly record struct PointerInput(PointerInputKind Kind, double X, double Y)
 {
-    /// <summary>How far the viewport is scrolled across, in CSS pixels; <c>clientX</c> is <see cref="X"/> less this.</summary>
+    /// <summary>
+    /// How far the viewport is scrolled across as the host shows it, in CSS pixels; <c>clientX</c> is <see cref="X"/>
+    /// less this, which is also where what is fixed is looked for.
+    /// </summary>
     public double ScrollX { get; init; }
 
-    /// <summary>How far the viewport is scrolled down, in CSS pixels; <c>clientY</c> is <see cref="Y"/> less this.</summary>
+    /// <summary>As <see cref="ScrollX"/>, down the page.</summary>
     public double ScrollY { get; init; }
 
     /// <summary>The button that changed: 0 the main one, 1 the middle one, 2 the secondary one (<c>MouseEvent.button</c>).</summary>

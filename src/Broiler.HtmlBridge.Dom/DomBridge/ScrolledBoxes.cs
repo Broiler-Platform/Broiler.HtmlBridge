@@ -7,8 +7,8 @@ using static Broiler.HtmlBridge.DomBridgeUtils;
 namespace Broiler.HtmlBridge;
 
 /// <summary>
-/// Where the content of a scrolled box or frame is: what a script measures, what the pointer hits and where the
-/// focused field is, by a layout in which nothing is scrolled.
+/// Where the content of a scrolled box or frame is, and what is on a page that is scrolled itself: what a script
+/// measures, what the pointer hits and where the focused field is, by a layout in which nothing is scrolled.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -25,26 +25,41 @@ namespace Broiler.HtmlBridge;
 /// frame's own viewport, wherever the page has the frame and whatever that is scrolled to.
 /// </para>
 /// <para>
+/// <b>A viewport moves the root element</b> of its document, and with that what is laid out in it: a page is counted
+/// from the top of its window, however far it is scrolled. What is fixed stays there, a modal dialog or a popover that
+/// is <c>absolute</c> does not. The root's transform draws the document before the viewport moves it, and its zoom
+/// makes no difference to how far.
+/// </para>
+/// <para>
 /// <b>The layout stays the one of a page that is not scrolled.</b> No scroll changes it, so a script that scrolls in a
 /// loop has the page laid out once (<see cref="LayoutSnapshotKey"/>), and the scroll to the focus works out where a
 /// box has to be scrolled to from it (<see cref="BringIntoView"/>). The offsets come off when a place is asked for.
 /// The host draws from markup that says where the boxes are scrolled to (DomBridge/Serialization.Scrolling.cs).
 /// </para>
 /// <para>
-/// <b>The page's own viewport is not one of these boxes.</b> The host scrolls it (<see cref="ViewportScroll"/>), and
-/// places on the page are places in its layout, as those of the pointer are (<see cref="PointerInput"/>).
+/// <b>The page's own viewport is not one of the boxes</b> that are drawn scrolled and scrolled back: its host does both
+/// (<see cref="ViewportScroll"/>). To the host, a place on the page is one in its layout, wherever that is scrolled to:
+/// the window's and as far as the host has scrolled it (<see cref="PointerInput"/>, <see cref="FocusedTextField"/>).
 /// </para>
 /// </remarks>
 public sealed partial class DomBridge
 {
-    // The boxes that are scrolled, and the root elements of the frames that are.
+    // The boxes that are scrolled, and the root elements of the frames that are. That of the page is not one of them.
     private readonly ConcurrentDictionary<DomElement, byte> _scrolledBoxes = new(ReferenceEqualityComparer.Instance);
 
+    // Where the host shows the page, while it is looked up what a pointer of its is at (WhereShown); null otherwise.
+    private (double X, double Y)? _pageShownAt;
+
     /// <summary>
-    /// Whether scroll offsets have to come off the layout. A page in which no box is scrolled pays for nothing here, and
+    /// Whether scroll offsets have to come off the layout. A page in which nothing is scrolled pays for nothing here, and
     /// the layout of a page that the capture path has marked has them off already (<see cref="ApplyScrollSimulation"/>).
     /// </summary>
-    private bool TakesScrollsOff => !_scrolledBoxes.IsEmpty && !_anchorPassAppliedToLiveTree;
+    private bool TakesScrollsOff => (!_scrolledBoxes.IsEmpty || IsPageScrolled) && !_anchorPassAppliedToLiveTree;
+
+    /// <summary>Whether the page itself is scrolled. Asked for every element that is measured, so by what is stored alone.</summary>
+    private bool IsPageScrolled =>
+        _pageShownAt is { } at ? at != default
+        : DocumentElement is { } root && _scrollRuntimeStates.TryGetValue(root, out var state) && (state.Left.Value != 0 || state.Top.Value != 0);
 
     // The layout that the scrolled boxes were last seen to be in range by; null once one is scrolled again.
     private object? _scrollsInRangeOf;
@@ -135,11 +150,12 @@ public sealed partial class DomBridge
     /// </summary>
     /// <remarks>
     /// Nothing did this as long as an offset was only a number a script read back. Now that the box is drawn by it, it
-    /// would show nothing at all.
+    /// would show nothing at all. The page itself is scrolled back by its host, which knows how far it goes
+    /// (<see cref="ScrollViewportTo"/>).
     /// </remarks>
     private void BringScrollsIntoRange()
     {
-        if (!TakesScrollsOff || ReferenceEquals(_scrollsInRangeOf, _sharedGeometrySnapshot))
+        if (_scrolledBoxes.IsEmpty || !TakesScrollsOff || ReferenceEquals(_scrollsInRangeOf, _sharedGeometrySnapshot))
             return;
 
         _scrollsInRangeOf = _sharedGeometrySnapshot;
@@ -202,11 +218,15 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Where <paramref name="box"/>, a box that scrolls or the root element of a frame, shows what is in it, by the
-    /// coordinates of the layout: its padding box, or the content box of the frame. Null when it is not laid out.
+    /// Where <paramref name="box"/>, a box that scrolls or the root element of a document, shows what is in it, by the
+    /// coordinates of the layout: its padding box, the content box of the frame, or the window. Null when it is not laid
+    /// out.
     /// </summary>
     private RectangleF? ScrollportOf(DomElement box)
     {
+        if (IsRootOfPage(box))
+            return new RectangleF(0, 0, _viewportWidth, _viewportHeight);
+
         var frame = IsDocumentElement(box) ? GetOuterFrameElement(box) : null;
         return !TryGetSharedLayoutGeometry(frame ?? box, out var geometry) ? null
             : frame is null ? geometry.PaddingBox
@@ -217,7 +237,7 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// Where <paramref name="box"/>, a box of <paramref name="element"/> by the coordinates of the layout, is drawn: in the
-    /// viewport of the frame the element is in, or on the page.
+    /// viewport of the frame the element is in, or in the window.
     /// </summary>
     private (double Left, double Top, double Width, double Height) WhereDrawn(
         DomElement element, (double Left, double Top, double Width, double Height) box)
@@ -266,10 +286,13 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// Where <paramref name="element"/> is drawn on the page, by the coordinates of the page's layout: that of an element
-    /// in a frame too.
+    /// in a frame too, and that of a fixed one where the page is scrolled to.
     /// </summary>
     private (double Left, double Top, double Width, double Height) WhereDrawnOnPage(DomElement element)
     {
+        if (!TryGetLaidOutBox(element, out _))
+            return default;
+
         var box = GetBoundingClientRectForDomElement(element, isRoot: false);
         while (GetFrameForContentDocument(element.OwnerDocument) is { } frame && TryGetSharedLayoutGeometry(frame, out var geometry))
         {
@@ -277,7 +300,8 @@ public sealed partial class DomBridge
             element = frame;
         }
 
-        return box;
+        var (x, y) = TakesScrollsOff ? PageShift : default;
+        return (box.Left + x, box.Top + y, box.Width, box.Height);
     }
 
     /// <summary>
@@ -304,7 +328,7 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// Where the viewport of the document of <paramref name="element"/> starts in the layout, in which a frame's document
-    /// is laid out in the frame: at the corner of its content box. That of the page starts where the layout does.
+    /// is laid out in the frame: at the corner of its content box. The window starts where the layout does.
     /// </summary>
     private (double X, double Y) ViewportOriginOf(DomElement element) =>
         GetFrameForContentDocument(element.OwnerDocument) is { } frame && TryGetSharedLayoutGeometry(frame, out var geometry)
@@ -326,7 +350,7 @@ public sealed partial class DomBridge
         way = new WayDrawn(own.X, own.Y, transforms && !string.IsNullOrWhiteSpace(GetElementTransformValue(element)));
         foreach (var (box, props) in BoxesAround(element))
         {
-            var (around, shift) = (WayDrawnOf(box), ContentShiftOf(box, props));
+            var (around, shift) = (WayDrawnOf(box), ShiftIn(box, props));
             way = new WayDrawn(own.X + around.X - shift.X, own.Y + around.Y - shift.Y, way.Transformed || transforms && around.Transformed);
             break;
         }
@@ -355,7 +379,7 @@ public sealed partial class DomBridge
         Draw(element, GetComputedProps(element), xs, ys);
         foreach (var (box, props) in BoxesAround(element))
         {
-            var (x, y) = ContentShiftOf(box, props);
+            var (x, y) = ShiftIn(box, props);
             Move(xs, ys, -x, -y);
             Draw(box, props, xs, ys);
         }
@@ -394,18 +418,47 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
+    /// How far <paramref name="box"/> moves what is in it besides itself. A root element does not: it goes along when its
+    /// viewport is scrolled (<see cref="OwnMoveOf"/>).
+    /// </summary>
+    private (double X, double Y) ShiftIn(DomElement box, Dictionary<string, string> props) =>
+        IsDocumentElement(box) ? default : ContentShiftOf(box, props);
+
+    /// <summary>
+    /// How far the page's viewport has moved the page, to the left and up: by what the page is scrolled to, or by where
+    /// its host shows it while a pointer is looked up. The root's zoom makes no difference to that (measured).
+    /// </summary>
+    private (double X, double Y) PageShift
+    {
+        get
+        {
+            if (_pageShownAt is { } at)
+                return at;
+
+            // A pinched page is laid out bigger as a whole.
+            var ((x, y), pinch) = (ViewportScroll, RootUsedZoomBase());
+            return (x * pinch, y * pinch);
+        }
+    }
+
+    /// <summary>
     /// How far <paramref name="box"/> has moved what is in it, to the left and up, by the coordinates of the layout:
-    /// not at all unless it is scrolled.
+    /// not at all unless it is scrolled. For a root element, that is how far its viewport has.
     /// </summary>
     private (double X, double Y) ContentShiftOf(DomElement box, Dictionary<string, string> props)
     {
-        if (!_scrolledBoxes.ContainsKey(box))
+        var isPage = IsRootOfPage(box);
+        if (!isPage && !_scrolledBoxes.ContainsKey(box))
             return default;
 
         if (_contentShifts.TryGetValue(box, out var shift))
             return shift;
 
-        if (IsDocumentElement(box) || IsScrollContainer(box, props))
+        if (isPage)
+        {
+            shift = PageShift;
+        }
+        else if (IsDocumentElement(box) || IsScrollContainer(box, props))
         {
             var zoom = GetUsedZoomForElement(box);
             var (left, top) = (GetElementScrollOffset(box, vertical: false), GetElementScrollOffset(box, vertical: true));
@@ -464,10 +517,16 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// How far <paramref name="element"/> itself is from where the boxes around it move it to: what sticks to the edge
-    /// of a box, or is placed by an anchor in another one.
+    /// of a box, or is placed by an anchor in another one, and the root element, which has the viewport around it.
     /// </summary>
     private (double X, double Y) OwnMoveOf(DomElement element, Dictionary<string, string> props)
     {
+        if (IsDocumentElement(element))
+        {
+            var (x, y) = ContentShiftOf(element, props);
+            return (0 - x, 0 - y);
+        }
+
         if (IsSticky(props))
             return StuckBy(element, props);
 
@@ -478,7 +537,8 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// How far a <c>position: sticky</c> element is held back by the box that scrolls it: it stays inside that by its
-    /// insets, but no further than the block it is in goes (CSS Positioned Layout 3 §6.3).
+    /// insets, but no further than the block it is in goes (CSS Positioned Layout 3 §6.3). What sticks around it to the
+    /// same box takes it along with its block, and it is only held by what is missing then (measured).
     /// </summary>
     private (double X, double Y) StuckBy(DomElement element, Dictionary<string, string> props)
     {
@@ -486,12 +546,17 @@ public sealed partial class DomBridge
             return default;
 
         DomElement? block = null;
+        (double X, double Y) along = default;
         foreach (var (box, boxProps) in BoxesAround(element))
         {
             if (OverflowAppliesTo(boxProps))
                 block ??= box;
             if (!IsDocumentElement(box) && !IsScrollContainer(box, boxProps))
+            {
+                var (x, y) = IsSticky(boxProps) ? StuckBy(box, boxProps) : default;
+                along = (along.X + x, along.Y + y);
                 continue;
+            }
 
             // The layout has it stick in a box that is not scrolled.
             var shift = ContentShiftOf(box, boxProps);
@@ -506,7 +571,7 @@ public sealed partial class DomBridge
                 port = scroller.ContentBox;
 
             // Straight in the box, it goes as far as the content of that does, and not as far as the box shows.
-            var (own, room, next) = (geometry.BorderBox, around.ContentBox, NextInFlow(element));
+            var (own, room) = (geometry.BorderBox, around.ContentBox);
             if (ReferenceEquals(block, box))
             {
                 var zoom = GetUsedZoomForElement(box);
@@ -515,28 +580,28 @@ public sealed partial class DomBridge
             }
 
             return (
-                HeldBack(element, props, "left", "right", (own.Left, own.Right), (room.Left, room.Right), (port.Left, port.Right), next?.Left, shift.X),
-                HeldBack(element, props, "top", "bottom", (own.Top, own.Bottom), (room.Top, room.Bottom), (port.Top, port.Bottom), next?.Top, shift.Y));
+                HeldBack(element, props, vertical: false, (own.Left, own.Right), (room.Left, room.Right), (port.Left, port.Right), shift.X - along.X),
+                HeldBack(element, props, vertical: true, (own.Top, own.Bottom), (room.Top, room.Bottom), (port.Top, port.Bottom), shift.Y - along.Y));
         }
 
         return default;
     }
 
-    /// <summary><see cref="StuckBy"/> on one axis, from <paramref name="start"/> to <paramref name="end"/>.</summary>
+    /// <summary><see cref="StuckBy"/> on one axis.</summary>
     /// <param name="own">Where the element is laid out.</param>
     /// <param name="room">Where the block is that it stays in.</param>
     /// <param name="port">Where the box shows what is in it.</param>
-    /// <param name="next">Where what follows the element starts, if anything does.</param>
-    /// <param name="shift">How far the box has moved what is in it.</param>
-    private double HeldBack(DomElement element, Dictionary<string, string> props, string start, string end,
-        (double Start, double End) own, (double Start, double End) room, (double Start, double End) port, double? next, double shift)
+    /// <param name="shift">How far the box has moved what is in it, less what has taken the element along.</param>
+    private double HeldBack(DomElement element, Dictionary<string, string> props, bool vertical,
+        (double Start, double End) own, (double Start, double End) room, (double Start, double End) port, double shift)
     {
+        var (start, end) = vertical ? ("top", "bottom") : ("left", "right");
         var zoom = GetUsedZoomForElement(element);
         if (shift == 0)
             return 0;
 
         if (Inset(start) is { } fromStart &&
-            Math.Min(port.Start + fromStart - (own.Start - shift), room.End - Margin(end) - own.End) is > 0 and var held)
+            Math.Min(port.Start + fromStart - (own.Start - shift), room.End - MarginOf(element, props, end) - own.End) is > 0 and var held)
         {
             return held;
         }
@@ -544,34 +609,76 @@ public sealed partial class DomBridge
         if (Inset(end) is not { } fromEnd)
             return 0;
 
-        // One that is held at the end already with nothing scrolled comes loose where its place in the flow comes by,
-        // and the layout does not say where that is. It is right before what follows it, or at the end of its block.
+        // One that is held at the end already with nothing scrolled comes loose where its place in the flow comes by.
         var edge = port.End - fromEnd;
-        var place = own.End < edge - 0.5 ? own.End : Math.Max(own.End, next ?? room.End - Margin(end));
-        return Math.Max(Math.Min(place - shift, edge) - (own.End - shift), Math.Min(0, room.Start + Margin(start) - own.Start));
+        var place = own.End < edge - 0.5 ? own.End : Math.Max(own.End, EndInFlow(element, props, vertical, own, room));
+        return Math.Max(Math.Min(place - shift, edge) - (own.End - shift), Math.Min(0, room.Start + MarginOf(element, props, start) - own.Start));
 
-        double? Inset(string side) => IsAutoInset(props.GetValueOrDefault(side)) ? null : Length(side, (port.End - port.Start) / zoom);
-
-        double Margin(string side) => Length("margin-" + side, percentageBasis: null);
-
-        double Length(string property, double? percentageBasis) =>
-            ParseCssLengthToPixelsWithViewport(props.GetValueOrDefault(property), element, percentageBasis: percentageBasis) * zoom;
+        double? Inset(string side) => IsAutoInset(props.GetValueOrDefault(side)) ? null
+            : ParseCssLengthToPixelsWithViewport(props.GetValueOrDefault(side), element, percentageBasis: (port.End - port.Start) / zoom) * zoom;
     }
 
-    /// <summary>Where the element that follows <paramref name="element"/> in the flow is laid out, or null.</summary>
-    private RectangleF? NextInFlow(DomElement element)
+    /// <summary>
+    /// Where the place of <paramref name="element"/> in the flow ends, of which the layout does not say where it is when it
+    /// has the element held elsewhere, at <paramref name="own"/>. What comes first in its block is held there, for it goes
+    /// no further up. Else it is before what follows it, after what comes before it, or at the end of its block,
+    /// <paramref name="room"/>.
+    /// </summary>
+    /// <remarks>
+    /// By the margins between them. A neighbour that is held at the end itself says nothing, nor one with text in between.
+    /// </remarks>
+    private double EndInFlow(DomElement element, Dictionary<string, string> props, bool vertical,
+        (double Start, double End) own, (double Start, double End) room)
     {
-        for (var next = element.NextSibling; next is not null; next = next.NextSibling)
-        {
-            if (next is DomElement sibling && ClipEscapeOf(sibling, GetComputedProps(sibling)) == ClipEscape.None &&
-                TryGetLaidOutBox(sibling, out var geometry))
-            {
-                return geometry.BorderBox;
-            }
-        }
+        var (start, end) = vertical ? ("top", "bottom") : ("left", "right");
+        var isBlock = DisplayOf(props) is "block" or "flow-root" or "list-item" or "table" or "flex" or "grid" &&
+            DrawnParentOf(element) is { } parent && !DisplayOf(GetComputedProps(parent)).Contains("flex", StringComparison.Ordinal) &&
+            !DisplayOf(GetComputedProps(parent)).Contains("grid", StringComparison.Ordinal);
 
-        return null;
+        // A block has its block to itself across.
+        if (isBlock && !vertical)
+            return room.Start + MarginOf(element, props, start) + own.End - own.Start;
+
+        var before = Neighbour(static node => node.PreviousSibling, start, end, out var isFirst);
+        if (isBlock && isFirst)
+            return own.End;
+
+        if (Neighbour(static node => node.NextSibling, end, start, out _) is { } next)
+            return (vertical ? next.Box.Top : next.Box.Left) - next.Gap;
+
+        return isBlock && before is { } last ? last.Box.Bottom + last.Gap + own.End - own.Start : room.End - MarginOf(element, props, end);
+
+        // The next element in the flow on one side, and how far their margins keep it off; whether there is none on that side.
+        (RectangleF Box, double Gap)? Neighbour(Func<DomNode, DomNode?> beside, string side, string facing, out bool isNone)
+        {
+            isNone = false;
+            for (var node = beside(element); node is not null; node = beside(node))
+            {
+                if (node is DomText text && !string.IsNullOrWhiteSpace(text.Data))
+                    return null;
+
+                if (node is not DomElement sibling || GetComputedProps(sibling) is not { } its ||
+                    ClipEscapeOf(sibling, its) != ClipEscape.None || !TryGetLaidOutBox(sibling, out var geometry))
+                {
+                    continue;
+                }
+
+                if (IsSticky(its) && !IsAutoInset(its.GetValueOrDefault(end)))
+                    return null;
+
+                var (one, other) = (MarginOf(element, props, side), MarginOf(sibling, its, facing));
+                var gap = !isBlock ? one + other : Math.Max(0, Math.Max(one, other)) + Math.Min(0, Math.Min(one, other));
+                return (geometry.BorderBox, gap);
+            }
+
+            isNone = true;
+            return null;
+        }
     }
+
+    /// <summary>The margin of <paramref name="element"/> on <paramref name="side"/>, in the pixels of the layout.</summary>
+    private double MarginOf(DomElement element, Dictionary<string, string> props, string side) =>
+        ParseCssLengthToPixelsWithViewport(props.GetValueOrDefault("margin-" + side), element) * GetUsedZoomForElement(element);
 
     /// <summary>Whether an inset with the value <paramref name="value"/> leaves it to the layout where the box is.</summary>
     private static bool IsAutoInset(string? value) =>
@@ -581,12 +688,19 @@ public sealed partial class DomBridge
     /// How far <paramref name="element"/> goes besides the boxes around it, for its <paramref name="anchor"/>, which the
     /// layout has it placed by, to be where it was next to it: the anchor can be in a scrolled box that it is not in.
     /// </summary>
+    /// <remarks>
+    /// It is moved by what scrolls the anchor and not itself, and not kept back from what scrolls itself alone: next to
+    /// an anchor that is fixed, an <c>absolute</c> element goes with the page (measured).
+    /// </remarks>
     private (double X, double Y) MovedWithAnchor(DomElement element, DomElement anchor)
     {
         var goes = WayDrawnOf(anchor);
         foreach (var (box, props) in BoxesAround(element))
         {
-            var (around, shift) = (WayDrawnOf(box), ContentShiftOf(box, props));
+            if (!ReferenceEquals(anchor, box) && !BoxesAround(anchor).Any(other => ReferenceEquals(other.Box, box)))
+                break;
+
+            var (around, shift) = (WayDrawnOf(box), ShiftIn(box, props));
             return (goes.X - around.X + shift.X, goes.Y - around.Y + shift.Y);
         }
 

@@ -389,7 +389,7 @@ public sealed partial class DomBridge
         var rootName = ResolveRootViewTransitionName(rootStyle);
         if (rootName is not null)
         {
-            var (l, t, w, h) = GetBoundingClientRectForDomElement(DocumentElement, isRoot: true);
+            var (l, t, w, h) = SnapshotContainingBlock;
             // Content-less unless the live page provably cannot stand in for this snapshot — see
             // RootSnapshotNeedsContent. The fallback fill stays exactly what it was:
             // AttachSnapshotPaint only uses it when there is no content box, i.e. on the ungated
@@ -411,7 +411,6 @@ public sealed partial class DomBridge
                 continue;
 
             var (l, t, w, h) = GetBoundingClientRectForDomElement(element, isRoot: false);
-            (l, t) = ToSnapshotContainingBlockCoordinates(element, l, t);
             // Snapshot the old content now, before the update callback mutates (or removes) the
             // element — the "old" image must show its pre-callback state.
             state.OldCaptures[name] = new NamedSnapshot(l, t, w, h,
@@ -459,55 +458,16 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Converts a captured rect's origin from the live layout's document coordinates into the
-    /// snapshot containing block — i.e. subtracts the page scroll.
-    /// <para>
-    /// The old and new captures both call <see cref="GetBoundingClientRectForDomElement"/>, but at
-    /// different moments against different layouts, and only one of them has the scroll folded in.
-    /// The new capture runs on the render projection, where the scroll is already baked into box
-    /// positions; the old one runs during script, against a layout where it is not. So a page that
-    /// scrolls and *then* starts a transition captured its old geometry unscrolled while the new
-    /// geometry was correct — measured on WPT
-    /// <c>massive-element-left-of-viewport-partially-onscreen</c> (issue #1538 problems 22/23/25/26)
-    /// as <c>old=(8,8,…)</c> against <c>new=(-38986,8,…)</c>, where the page had scrolled 38 994px.
-    /// The <c>-old</c> variants paint <c>::view-transition-old</c>, so they showed the element's
-    /// leading edge where the reference shows its trailing one.
-    /// </para>
-    /// <para>
-    /// A <c>position: fixed</c> element — or anything inside one — does not move with the page, so
-    /// its document coordinates are already viewport coordinates and subtracting the scroll would
-    /// push it off by the scroll amount. Measured: without this exception
-    /// <c>new-content-transform-position-fixed</c> falls from 100% to 98.73%.
-    /// </para>
-    /// <para>
-    /// Only the page scroll is subtracted, which is what these tests exercise and what the render
-    /// bake accounts for. An element inside a scrolled sub-container is not adjusted here.
-    /// </para>
+    /// The snapshot containing block, which a root's snapshot shows and the others are placed in: the window, wherever
+    /// the page is scrolled to.
     /// </summary>
-    private (double Left, double Top) ToSnapshotContainingBlockCoordinates(DomElement element, double left, double top)
-    {
-        if (DocumentElement is not { } documentElement || HasFixedPositionAncestorOrSelf(element))
-            return (left, top);
-
-        return (left - GetElementScrollOffset(documentElement, vertical: false),
-                top - GetElementScrollOffset(documentElement, vertical: true));
-    }
-
-    private bool HasFixedPositionAncestorOrSelf(DomElement element)
-    {
-        for (DomNode? node = element; node is not null; node = node.ParentNode)
-        {
-            if (node is not DomElement ancestor)
-                continue;
-            if (string.Equals(
-                    UsedStyleForCapture(ancestor).GetValueOrDefault("position"),
-                    "fixed",
-                    System.StringComparison.OrdinalIgnoreCase))
-                return true;
-        }
-
-        return false;
-    }
+    /// <remarks>
+    /// An element's snapshot goes where <c>getBoundingClientRect()</c> has the element, which counts from the window: as
+    /// far up as the page is scrolled, and not at all for what is fixed (measured). An old one is captured while the
+    /// script runs, over a layout in which nothing is scrolled, and a new one in a render projection, over that or, in
+    /// the capture path, over one that has the scroll in it: the rect is the same.
+    /// </remarks>
+    private (double Left, double Top, double Width, double Height) SnapshotContainingBlock => (0, 0, _viewportWidth, _viewportHeight);
 
     /// <summary>
     /// Whether the live layout transposes <paramref name="element"/> — i.e. whether it lies inside a

@@ -359,7 +359,7 @@ public sealed partial class DomBridge
         var document = GetOwningDocument(element);
         var frame = GetFrameForContentDocument(document);
         var window = WindowOfDocument(document);
-        var hit = new InputHit(element, frame, Affine.Identity, 0, 0) { Window = window };
+        var hit = new InputHit(element, frame, Affine.Identity, 0, 0) { Scroll = ViewportScrollOf(element), Window = window };
         var input = new PointerInput(PointerInputKind.Up, 0, 0)
         {
             CtrlKey = key.CtrlKey,

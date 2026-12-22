@@ -21,9 +21,11 @@ namespace Broiler.HtmlBridge;
 /// listening for exactly these.
 /// </para>
 /// <para>
-/// <b>Coordinates.</b> The point is in the page's layout coordinates, where the host shows the page: in a box
-/// or a frame that is scrolled, that is where it has moved what is in it (DomBridge/ScrolledBoxes.cs). Each frame
-/// the point is in has coordinates of its own, from the corner of its content box as it is drawn.
+/// <b>Coordinates.</b> The host says a point by the page's layout, and how far it has scrolled that: the one less the
+/// other is a point of its window, and what is hit is what the user sees there -- the part of the page that is scrolled
+/// to it, or what is fixed. The scroll is the host's, for the page can have scrolled itself since the host has drawn
+/// it. In a box or a frame that is scrolled, what is hit is where that has moved it (DomBridge/ScrolledBoxes.cs). Each
+/// frame the point is in has coordinates of its own, from the corner of its content box as it is drawn.
 /// <c>clientX</c>/<c>clientY</c> are relative to the viewport, the page's or the frame's, and
 /// <c>pageX</c>/<c>pageY</c> count what that is scrolled by as well.
 /// </para>
@@ -36,7 +38,8 @@ namespace Broiler.HtmlBridge;
 /// Chromium's order, measured. A document the pointer left is done first, from the inside out, and one
 /// it entered last, from the outside in; across two documents no event names the other's element as
 /// its <c>relatedTarget</c>. A press or a release where the pointer was not reported crosses the
-/// boundaries first, as the move a browser would have seen.
+/// boundaries first, as the move a browser would have seen. The element it left is measured where it is by then: the
+/// page can have been scrolled under the pointer.
 /// </para>
 /// <para>
 /// <b>A component is no border for the pointer.</b> The element under it can be in a shadow tree. What a click
@@ -88,7 +91,7 @@ public sealed partial class DomBridge
         // The hit test is one geometry pass, in which no script may run; the window of each frame it
         // passes through is resolved after it, since building a frame's window can run the frame's
         // scripts.
-        var levels = WithLayoutGeometryCache(() => HitTestLevels(input.X, input.Y));
+        (var levels, _hoverLevels) = WhereShown(input, () => (HitTestLevels(input), _hoverLevels.ConvertAll(MeasuredAgain)));
         for (var i = 0; i < levels.Count; i++)
             levels[i] = levels[i] with { Window = levels[i].Frame is { } frame ? _subWindows.GetOrCreate(frame) : WindowHandle };
 
@@ -97,13 +100,13 @@ public sealed partial class DomBridge
             // A captured pointer's events go to the element that captured it, wherever the pointer is
             // (DomBridge/PointerCapture.cs).
             ProcessPendingPointerCapture(input);
-            return MovePointer(input, CapturedLevels() ?? levels);
+            return MovePointer(input, CapturedLevels(input) ?? levels);
         }
 
         if (input.Kind == PointerInputKind.Up)
         {
             ProcessPendingPointerCapture(input);
-            levels = CapturedLevels() ?? levels;
+            levels = CapturedLevels(input) ?? levels;
         }
 
         var hit = levels[^1];
@@ -215,11 +218,29 @@ public sealed partial class DomBridge
         return new PointerInputResult(true, !allowed) { Handled = handled };
     }
 
+    /// <summary>
+    /// Answers <paramref name="evaluate"/> in a geometry pass of the page where its host shows it, by what
+    /// <paramref name="input"/> says: that is where the user sees what the pointer is at.
+    /// </summary>
+    private T WhereShown<T>(PointerInput input, Func<T> evaluate)
+    {
+        var previous = _pageShownAt;
+        _pageShownAt = (input.ScrollX, input.ScrollY);
+        try
+        {
+            return WithLayoutGeometryCache(evaluate);
+        }
+        finally
+        {
+            _pageShownAt = previous;
+        }
+    }
+
     /// <summary>The element under the pointer, and how the coordinates of its events are measured.</summary>
     /// <param name="Target">The element.</param>
     /// <param name="Frame">The frame container whose document the element is in, or <see langword="null"/> for the page.</param>
     /// <param name="IntoDocument">
-    /// What takes a point of the page into the element's document: to the viewport of its frame, or nowhere else for an
+    /// What takes a point of the window into the element's document: to the viewport of its frame, or nowhere else for an
     /// element of the page.
     /// </param>
     /// <param name="TargetLeft">Where the element's border box starts across that, for <c>offsetX</c>.</param>
@@ -231,8 +252,8 @@ public sealed partial class DomBridge
     private readonly record struct InputHit(
         DomElement Target, DomElement? Frame, Affine IntoDocument, double TargetLeft, double TargetTop)
     {
-        /// <summary>What the frame's viewport is scrolled to; (0, 0) for the page, whose host says so (<see cref="PointerInput.ScrollX"/>).</summary>
-        public (double X, double Y) FrameScroll { get; init; }
+        /// <summary>What the viewport of the element's document is scrolled to: the page's by its host (<see cref="PointerInput.ScrollX"/>).</summary>
+        public (double X, double Y) Scroll { get; init; }
 
         /// <summary>The window the element's document is shown in; resolved after the hit test.</summary>
         public JsValue Window { get; init; }
@@ -240,32 +261,30 @@ public sealed partial class DomBridge
         /// <summary>Whether the element is in a frame.</summary>
         public bool InFrame => Frame is not null;
 
-        /// <summary>Where <paramref name="input"/> is in the element's document.</summary>
-        public (double X, double Y) PointOf(PointerInput input) => IntoDocument.Map(input.X, input.Y);
+        /// <summary>Where <paramref name="input"/> is in the viewport of the element's document.</summary>
+        public (double X, double Y) PointOf(PointerInput input) => IntoDocument.Map(input.X - input.ScrollX, input.Y - input.ScrollY);
     }
 
     /// <summary>
-    /// The element at (<paramref name="x"/>, <paramref name="y"/>) in the page's layout coordinates in
-    /// each document the point is in: the page's, then the frame's it is over, and so on inward. The
-    /// last is where the pointer's events go.
+    /// The element where <paramref name="input"/> is in each document that is in: the page's, then the
+    /// frame's it is over, and so on inward. The last is where the pointer's events go.
     /// </summary>
     /// <remarks>
-    /// The same walk <c>elementFromPoint</c> makes, without its viewport bounds: a point further down
-    /// than the viewport is tall is on the page once the page is scrolled. A point on no element is on
+    /// The same walk <c>elementFromPoint</c> makes, without its viewport bounds: a pointer can be dragged out
+    /// of the window, and is over the part of the page then that would be there. A point on no element is on
     /// the document's root element.
     /// </remarks>
-    private List<InputHit> HitTestLevels(double x, double y)
+    private List<InputHit> HitTestLevels(PointerInput input)
     {
         var levels = new List<InputHit>();
+        var (x, y) = (input.X - input.ScrollX, input.Y - input.ScrollY);
         var target = TopmostElementAt(DocumentElement, x, y);
         DomElement? frame = null;
         var intoDocument = Affine.Identity;
 
         for (var depth = 0; ; depth++)
         {
-            // A slot has no box. The text in it is drawn in the box of its host.
-            var measured = IsSlot(target) && GetShadowHost(target) is { } host ? host : target;
-            levels.Add(HitAt(target, measured, frame, intoDocument));
+            levels.Add(HitAt(target, frame, intoDocument));
 
             if (depth >= MaxInputFrameDepth ||
                 !IsFrameContainerElement(target) ||
@@ -290,23 +309,38 @@ public sealed partial class DomBridge
         return levels;
     }
 
-    /// <summary>
-    /// <paramref name="target"/> as what an input goes to, in the document that <paramref name="frame"/> shows or in the
-    /// page, with the box of <paramref name="measured"/> for its own.
-    /// </summary>
-    private InputHit HitAt(DomElement target, DomElement measured, DomElement? frame, Affine intoDocument)
+    /// <summary><paramref name="target"/> as what an input goes to, in the document that <paramref name="frame"/> shows or in the page.</summary>
+    private InputHit HitAt(DomElement target, DomElement? frame, Affine intoDocument)
     {
-        var scroll = frame is not null && GetContentDocument(frame) is { } content && GetDocumentElement(content) is { } root
-            ? (GetElementScrollOffset(root, vertical: false), GetElementScrollOffset(root, vertical: true))
-            : (0d, 0d);
-        var (left, top) = OffsetOriginOf(measured, scroll);
-        return new InputHit(target, frame, intoDocument, left, top) { FrameScroll = scroll };
+        var scroll = ViewportScrollOf(target);
+
+        // A slot has no box. The text in it is drawn in the box of its host.
+        var (left, top) = OffsetOriginOf(IsSlot(target) && GetShadowHost(target) is { } host ? host : target, scroll);
+        return new InputHit(target, frame, intoDocument, left, top) { Scroll = scroll };
     }
+
+    /// <summary>
+    /// What the viewport of the document of <paramref name="element"/> is scrolled to: for the page, where its host shows
+    /// it while a pointer is looked up.
+    /// </summary>
+    private (double X, double Y) ViewportScrollOf(DomElement element) =>
+        GetFrameForContentDocument(GetOwningDocument(element)) is null ? _pageShownAt ?? ViewportScroll
+        : GetDocumentElement(GetOwningDocument(element)) is { } root ? (GetElementScrollOffset(root, vertical: false), GetElementScrollOffset(root, vertical: true))
+        : default;
+
+    /// <summary>
+    /// <paramref name="level"/>, in which the pointer was, with its element measured where that is now. In a frame that is
+    /// gone it stays as it was.
+    /// </summary>
+    private HoverLevel MeasuredAgain(HoverLevel level) =>
+        level.Element is { } element && MeasureLevelsOf(element)[^1] is var hit && ReferenceEquals(hit.Frame, level.Hit.Frame)
+            ? level with { Hit = hit with { Target = level.Hit.Target, Window = level.Hit.Window } }
+            : level;
 
     /// <summary>
     /// Where the <c>offsetX</c> and <c>offsetY</c> of an event at <paramref name="target"/> are measured from: the
     /// corner of its border box. For an area of an image map, which has none, that is the corner of its document,
-    /// which a frame is scrolled away from by <paramref name="scroll"/>, and not that of the image (measured).
+    /// which the viewport is scrolled away from by <paramref name="scroll"/>, and not that of the image (measured).
     /// </summary>
     private (double Left, double Top) OffsetOriginOf(DomElement target, (double X, double Y) scroll)
     {
@@ -359,7 +393,10 @@ public sealed partial class DomBridge
     /// <summary>The pointer left the page: every document it was in, from the inside out, sees it leave.</summary>
     private void LeavePage(PointerInput input)
     {
-        var previous = _hoverLevels;
+        // The page is not laid out for this unless it has been scrolled under the pointer.
+        var previous = _hoverLevels is [var onPage, ..] && onPage.Hit.Scroll != (input.ScrollX, input.ScrollY)
+            ? WhereShown(input, () => _hoverLevels.ConvertAll(MeasuredAgain))
+            : _hoverLevels;
         _hoverLevels = [];
         _lastPointerPosition = null;
         for (var i = previous.Count - 1; i >= 0; i--)
@@ -747,9 +784,7 @@ public sealed partial class DomBridge
         var evt = NewTrustedEvent(realm, type, bubbles, cancelable: bubbles && !isCaptureEvent, composed: bubbles,
             isPointerEvent ? PointerEventPrototype(realm) : MouseEventPrototype(realm));
 
-        var (x, y) = hit.PointOf(input);
-        var clientX = hit.InFrame ? x : x - input.ScrollX;
-        var clientY = hit.InFrame ? y : y - input.ScrollY;
+        var (clientX, clientY) = hit.PointOf(input);
         var pressed = type is "pointerdown" or "mousedown";
 
         Define(realm, evt, "view", hit.Window.IsObject ? hit.Window : JsValue.Null);
@@ -760,10 +795,10 @@ public sealed partial class DomBridge
         Define(realm, evt, "clientY", JsValue.Number(clientY));
         Define(realm, evt, "x", JsValue.Number(clientX));
         Define(realm, evt, "y", JsValue.Number(clientY));
-        Define(realm, evt, "pageX", JsValue.Number(x + hit.FrameScroll.X));
-        Define(realm, evt, "pageY", JsValue.Number(y + hit.FrameScroll.Y));
-        Define(realm, evt, "offsetX", JsValue.Number(x - hit.TargetLeft));
-        Define(realm, evt, "offsetY", JsValue.Number(y - hit.TargetTop));
+        Define(realm, evt, "pageX", JsValue.Number(clientX + hit.Scroll.X));
+        Define(realm, evt, "pageY", JsValue.Number(clientY + hit.Scroll.Y));
+        Define(realm, evt, "offsetX", JsValue.Number(clientX - hit.TargetLeft));
+        Define(realm, evt, "offsetY", JsValue.Number(clientY - hit.TargetTop));
         Define(realm, evt, "movementX", JsValue.Number(movementX));
         Define(realm, evt, "movementY", JsValue.Number(movementY));
 

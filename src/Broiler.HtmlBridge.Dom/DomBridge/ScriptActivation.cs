@@ -296,7 +296,8 @@ public sealed partial class DomBridge
     /// <summary>
     /// The click <c>click()</c> fires, as Chromium makes it (measured): a pointer event with no pointer --
     /// <c>pointerId</c> -1 and an empty <c>pointerType</c> -- untrusted, bubbling, cancelable and composed,
-    /// its coordinates, buttons and modifier keys all zero. A <c>PointerEvent</c>, and so a
+    /// its coordinates, buttons and modifier keys all zero, but for the <c>pageX</c> and <c>pageY</c> of a page that is
+    /// scrolled. A <c>PointerEvent</c>, and so a
     /// <c>MouseEvent</c>, to <c>instanceof</c>. One that follows from <paramref name="labelClick"/>, a click on
     /// the label of <paramref name="target"/>, has the coordinates and modifier keys of that (measured).
     /// </summary>
@@ -309,8 +310,13 @@ public sealed partial class DomBridge
         Define(realm, evt, "detail", JsValue.Number(0));
         foreach (var zero in ScriptClickZeroes)
             Define(realm, evt, zero, JsValue.Number(0));
+        var (scrolledX, scrolledY) = ViewportScrollOf(target);
         foreach (var coordinate in ScriptClickCoordinates)
-            Define(realm, evt, coordinate, FromLabel(coordinate) is { IsNumber: true } value ? value : JsValue.Number(0));
+        {
+            var corner = coordinate switch { "pageX" => scrolledX, "pageY" => scrolledY, _ => 0 };
+            Define(realm, evt, coordinate, FromLabel(coordinate) is { IsNumber: true } value ? value : JsValue.Number(corner));
+        }
+
         foreach (var modifier in ScriptClickModifiers)
             Define(realm, evt, modifier, FromLabel(modifier) is { IsBoolean: true } value ? value : JsValue.False);
         Define(realm, evt, "relatedTarget", JsValue.Null);

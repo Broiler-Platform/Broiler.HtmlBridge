@@ -57,7 +57,7 @@ public sealed partial class DomBridge
     /// </summary>
     private DrawnScrolls? FindDrawnScrolls()
     {
-        if (!TakesScrollsOff)
+        if (_scrolledBoxes.IsEmpty || !TakesScrollsOff)
             return null;
 
         return _scrollsInDoubt || _scrolledBoxes.Keys.Any(box =>

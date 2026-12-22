@@ -534,7 +534,7 @@ public sealed partial class DomBridge
         var rootName = ResolveRootViewTransitionName(rootStyle);
         if (rootName is not null)
         {
-            var (l, t, w, h) = GetBoundingClientRectForDomElement(root, isRoot: true);
+            var (l, t, w, h) = SnapshotContainingBlock;
             // Content-less unless the live page provably cannot stand in for this snapshot — see
             // RootSnapshotNeedsContent for the two ways that happens and why cloning it
             // unconditionally was reverted.

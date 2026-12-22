@@ -237,9 +237,6 @@ public sealed partial class DomBridge
     /// </summary>
     private (Stretch Across, Stretch Down)? ViewOf(DomElement scroller)
     {
-        if (ReferenceEquals(scroller, DocumentElement))
-            return (new(0, _viewportWidth), new(0, _viewportHeight));
-
         if (ScrollportOf(scroller) is not { } box)
             return null;
 

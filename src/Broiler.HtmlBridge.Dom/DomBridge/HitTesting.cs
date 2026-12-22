@@ -233,7 +233,8 @@ public sealed partial class DomBridge
     /// </summary>
     /// <remarks>
     /// What is in the top layer is laid out in the viewport, whatever is around it: its ancestors neither clip nor
-    /// scroll it (measured).
+    /// scroll it (measured). A root element with a transform, or that contains its layout or its paint, has the fixed
+    /// boxes laid out in it, as any other element has, and they are scrolled with the page (measured).
     /// </remarks>
     private IEnumerable<(DomElement Box, Dictionary<string, string> Props)> BoxesAround(DomElement element)
     {
@@ -244,7 +245,7 @@ public sealed partial class DomBridge
             var props = GetComputedProps(ancestor);
             if (IsDocumentElement(ancestor))
             {
-                if (escape != ClipEscape.ToTransformedAncestor)
+                if (escape != ClipEscape.ToTransformedAncestor || !inTopLayer && ContainsFixedBoxes(props))
                     yield return (ancestor, props);
                 yield break;
             }
@@ -257,10 +258,7 @@ public sealed partial class DomBridge
             var containsBox = escape switch
             {
                 ClipEscape.ToPositionedAncestor => EstablishesContainingBlock(props) || ClipEscapeOf(ancestor, props) != ClipEscape.None,
-                ClipEscape.ToTransformedAncestor => !inline && CssContainingBlock.CreatedByTransformContainOrWillChange(
-                    props.GetValueOrDefault("transform"),
-                    props.GetValueOrDefault("contain"),
-                    props.GetValueOrDefault("will-change")),
+                ClipEscape.ToTransformedAncestor => !inline && ContainsFixedBoxes(props),
                 _ => true,
             };
             if (!containsBox)
@@ -271,6 +269,11 @@ public sealed partial class DomBridge
             inTopLayer = IsInTopLayer(ancestor);
             escape = ClipEscapeOf(ancestor, props);
         }
+
+        static bool ContainsFixedBoxes(Dictionary<string, string> props) => CssContainingBlock.CreatedByTransformContainOrWillChange(
+            props.GetValueOrDefault("transform"),
+            props.GetValueOrDefault("contain"),
+            props.GetValueOrDefault("will-change"));
     }
 
     /// <summary>

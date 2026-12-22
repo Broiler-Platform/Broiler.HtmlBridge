@@ -6,7 +6,7 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// <summary>
 /// The narrow host surface <see cref="HitTestBinding"/> needs from the bridge: the realm the element
 /// stack is minted in, the document root, the JS-wrapper factory, and the point hit-test that returns the
-/// front-to-back stack of elements at a document coordinate.
+/// front-to-back stack of elements at a point of the document's viewport.
 /// </summary>
 /// <remarks>
 /// The contract names no engine type, and that includes the wrapper factory's own name

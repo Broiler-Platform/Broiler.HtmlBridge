@@ -182,6 +182,13 @@ public sealed partial class DomBridge
             return false;
 
         double elementEdge = vertical ? elementGeometry.BorderBox.Top : elementGeometry.BorderBox.Left;
+        if (TakesScrollsOff && GetComputedProps(element) is var props && IsSticky(props))
+        {
+            // What sticks is where it is held, in these too, and not where it is laid out (measured).
+            var (heldX, heldY) = StuckBy(element, props);
+            elementEdge += vertical ? heldY : heldX;
+        }
+
         double parentEdge = 0;
         if (offsetParent != null)
         {
@@ -652,11 +659,18 @@ public sealed partial class DomBridge
         });
 
     /// <summary>
-    /// The rect of a document's root element or body, of the size of its viewport: a frame that is scrolled has moved it,
-    /// so what else is in the frame is as far from it as ever.
+    /// The rect of a document's root element or body: its box as it is laid out, or one of the size of its viewport when
+    /// it has none. A page or a frame that is scrolled has moved it, so what else is in there is as far from it as ever.
     /// </summary>
+    /// <remarks>
+    /// <b>It was as big as the viewport</b> however much of a page there is, which a page that asks for the end of its
+    /// root to see whether to load more took for the end, wherever it was scrolled to.
+    /// </remarks>
     private (double Left, double Top, double Width, double Height) RootRectOf(DomElement element)
     {
+        if (TryGetLaidOutBox(element, out _))
+            return ComputeRenderedRect(element);
+
         var root = GetOwningDocumentElement(element);
         var (left, top) = TakesScrollsOff ? ContentShiftOf(root, GetComputedProps(root)) : default;
         return (0 - left, 0 - top, GetViewportReferenceLength(element, vertical: false), GetViewportReferenceLength(element, vertical: true));
@@ -684,8 +698,8 @@ public sealed partial class DomBridge
         // box, document coords), which powers getBoundingClientRect and offset top/left.
         // The snapshot is in zoom-baked space and ComputeRenderedRect re-applies zoom to
         // the SIZE, so the size is divided back to the element's own unzoomed CSS pixels
-        // here; the position stays in the rendered document coordinate space, which is
-        // what getBoundingClientRect wants (a no-op for unzoomed elements). An element with
+        // here; the position stays in the rendered document coordinate space, from which
+        // WhereDrawn goes on to the viewport (a no-op for unzoomed elements). An element with
         // no shared box (detached / display:none) reports a zero rect.
         if (TryGetSharedLayoutGeometry(element, out var sharedGeometry))
         {

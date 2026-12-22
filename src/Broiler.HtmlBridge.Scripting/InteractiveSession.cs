@@ -78,7 +78,8 @@ public sealed class InteractiveSession : IDisposable
     /// <remarks>
     /// <para>
     /// The input is hit-tested against the document's own layout, at the viewport the bridge was
-    /// given (<see cref="SetViewport"/>), and followed into a frame. A press is <c>pointerdown</c> and
+    /// given (<see cref="SetViewport"/>) and where the input says that is scrolled to
+    /// (<see cref="PointerInput.ScrollY"/>), and followed into a frame. A press is <c>pointerdown</c> and
     /// <c>mousedown</c>, and moves focus; a release is <c>pointerup</c>, <c>mouseup</c> and then
     /// <c>click</c> (with a checkbox's, a radio button's or a label's activation), <c>dblclick</c> after
     /// a double click's second, or <c>auxclick</c> for another button. A link is the host's to follow, by
