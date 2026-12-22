@@ -508,9 +508,15 @@ public class FrameBaseUrlTests
     // ---------------------------------------------------------------- where a navigation goes
 
     /// <summary>
-    /// A frame's own navigation goes by the frame's document, however it is said, and by its <c>&lt;base&gt;</c>.
+    /// A frame's own navigation goes by the frame's document, however it is said, and by its <c>&lt;base&gt;</c>. A
+    /// <c>srcdoc</c> frame's went to <c>about:next.html</c>, which is nothing.
     /// </summary>
     [Theory]
+    [InlineData(Srcdoc, "", "location.href = 'next.html'", "https://bank.test/account/next.html")]
+    [InlineData(Srcdoc, "", "location = 'next.html'", "https://bank.test/account/next.html")]
+    [InlineData(Srcdoc, "", "location.assign('next.html')", "https://bank.test/account/next.html")]
+    [InlineData(Srcdoc, "", "location.replace('next.html')", "https://bank.test/account/next.html")]
+    [InlineData(Srcdoc, "<base href=\"https://frame.test/dir/\">", "location.href = 'next.html'", "https://frame.test/dir/next.html")]
     [InlineData(OtherOrigin, "", "location.href = 'next.html'", "https://other.test/frames/next.html")]
     [InlineData(OtherOrigin, "", "document.body.appendChild(make('a', 'href', 'next.html')).click()", "https://other.test/frames/next.html")]
     [InlineData(OtherOrigin, "", "document.body.appendChild(make('form', 'action', 'next.html')).submit()", "https://other.test/frames/next.html?")]
@@ -522,6 +528,20 @@ public class FrameBaseUrlTests
 
         Assert.Equal([expected], scene.Asked);
         Assert.Null(scene.Session.TakePendingNavigation());
+    }
+
+    /// <summary>
+    /// A URL that one document's script gives another's <c>location</c> goes by the document that gives it: the page
+    /// sends its frame to a file beside the page, and a frame sends the page to one beside the frame's document.
+    /// </summary>
+    [Fact]
+    public void ANavigationGoesByTheDocumentThatStartsIt()
+    {
+        using (var scene = new Scene(SameOrigin, Document(";"), pageScript: "document.getElementById('frame').contentWindow.location = 'next.html';"))
+            Assert.Equal(["https://bank.test/account/next.html"], scene.Asked);
+
+        using (var scene = new Scene(SameOrigin, Document("top.location = 'next.html';")))
+            Assert.Equal("https://bank.test/frames/next.html", scene.Session.TakePendingNavigation()?.Url);
     }
 
     /// <summary>
@@ -563,6 +583,8 @@ public class FrameBaseUrlTests
     /// document around that.
     /// </summary>
     [Theory]
+    [InlineData("location.href = 'x'")]
+    [InlineData("document.body.appendChild(make('a', 'href', 'x')).click()")]
     [InlineData("document.body.appendChild(make('form', 'action', 'x')).submit()")]
     [InlineData("var f = document.body.appendChild(make('form', 'action', 'x')); f.target = '_top'; f.submit()")]
     [InlineData("var f = document.body.appendChild(make('form', 'action', 'x')); f.method = 'post'; f.submit()")]

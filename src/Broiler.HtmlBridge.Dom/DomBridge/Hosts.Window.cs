@@ -33,6 +33,8 @@ public sealed partial class DomBridge : Dom.Features.ILocationHost
         return pending;
     }
 
+    string Dom.Features.ILocationHost.BaseUrl => CurrentScriptBaseUrl();
+
     void Dom.Features.ILocationHost.RequestNavigation(NavigationRequest request)
         => RequestNavigation(request);
 
