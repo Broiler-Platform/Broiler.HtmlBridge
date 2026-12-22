@@ -432,10 +432,7 @@ public sealed partial class DomBridge
             "a" or "area" => HasAttr(element, "href"),
             "button" or "select" or "textarea" or "iframe" or "frame" or "embed" or "object" => true,
             "input" => !(TryGetAttribute(element, "type", out var type) && type.Trim().Equals("hidden", StringComparison.OrdinalIgnoreCase)),
-            "summary" => ParentEl(element) is { } details &&
-                         details.TagName.Equals("details", StringComparison.OrdinalIgnoreCase) &&
-                         ReferenceEquals(ChildElements(details).FirstOrDefault(static child =>
-                             child.TagName.Equals("summary", StringComparison.OrdinalIgnoreCase)), element),
+            "summary" => DetailsOf(element) is not null,
             "audio" or "video" => HasAttr(element, "controls"),
             _ => false,
         };

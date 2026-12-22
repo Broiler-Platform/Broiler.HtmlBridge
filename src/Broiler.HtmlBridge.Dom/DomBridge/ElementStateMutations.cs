@@ -7,8 +7,9 @@ namespace Broiler.HtmlBridge;
 /// taken out of its document or given another <c>popover</c> state, which closes it; a modal dialog taken
 /// out of its document, which stops being modal (DomBridge/Inertness.cs); any change that can leave the
 /// focused element unable to have focus, which the focus fixup checks at the next frame (DomBridge/Focus.cs);
-/// and options added to or taken out of a select, or their <c>selected</c> attribute, or the select's
-/// <c>multiple</c>, which change which of them are selected (DomBridge/SelectState.cs).
+/// a details that comes, or whose <c>open</c> or <c>name</c> changes (DomBridge/Details.cs); and options
+/// added to or taken out of a select, or their <c>selected</c> attribute, or the select's <c>multiple</c>,
+/// which change which of them are selected (DomBridge/SelectState.cs).
 /// </summary>
 public sealed partial class DomBridge
 {
@@ -26,6 +27,8 @@ public sealed partial class DomBridge
                     UnblockRemovedModalDialogs(removed);
                 }
 
+                foreach (var added in record.AddedNodes ?? [])
+                    OnDetailsAdded(added);
                 OnSelectChildListMutation(record);
                 break;
 
@@ -33,6 +36,8 @@ public sealed partial class DomBridge
                 if (IsImageElement(element) && (name.Equals("src", StringComparison.OrdinalIgnoreCase) ||
                     name.Equals("crossorigin", StringComparison.OrdinalIgnoreCase)))
                     UpdateImage(element);
+                if (IsDetails(element))
+                    OnDetailsAttributeChanged(element, name, record.OldValue);
                 if (name.Equals("popover", StringComparison.OrdinalIgnoreCase))
                     OnPopoverAttributeChanged(element, record.OldValue);
                 else
