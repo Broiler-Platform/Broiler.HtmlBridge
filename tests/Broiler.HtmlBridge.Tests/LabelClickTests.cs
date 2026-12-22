@@ -16,6 +16,10 @@ public class LabelClickTests
 
     private const string Listen = "listen('mousedown mouseup click focus blur input change', 'l c o');";
 
+    // What a click did, but for a submit that is held back.
+    private const string Acts =
+        "['submit', 'reset', 'toggle', 'change'].forEach(function (type) { document.addEventListener(type, function (e) { if (type === 'submit') e.preventDefault(); note(type); }, true); });";
+
     /// <summary>The field has the focus before it is clicked, and what is typed goes into it.</summary>
     [Fact]
     public void TheFieldOfALabelCanBeTypedIn()
@@ -206,6 +210,112 @@ public class LabelClickTests
 
         Assert.Equal(acted, page.Click(10, 45).Notes());
         Assert.Equal(acted, page.Do("$('l').click()").Notes());
+    }
+
+    /// <summary>
+    /// A label with nothing to click is a part of the button it is in: one that is for nothing, or for the button itself, and
+    /// one whose control is what was clicked. When it has something to click, the button is not pressed.
+    /// </summary>
+    /// <remarks><b>It took the click</b>, so that a button could not be pressed at the text of a label in it.</remarks>
+    [Theory]
+    [InlineData("<label id=\"l\">x</label>", "l", "submit")]
+    [InlineData("<label id=\"l\"><b id=\"x\">x</b></label>", "x", "submit")]
+    [InlineData("<label id=\"l\" for=\"b\">x</label>", "l", "submit")]
+    [InlineData("<label id=\"l\" for=\"none\">x</label>", "l", "submit")]
+    [InlineData("<label id=\"l\">x<input type=\"hidden\"></label>", "l", "submit")]
+    [InlineData("<label id=\"l\">x<meter id=\"x\"></meter></label>", "x", "submit")]
+    [InlineData("<label id=\"l\">x<meter id=\"x\"></meter></label>", "l", "submit")]
+    [InlineData("<label id=\"l\" for=\"c\">x<img id=\"x\" usemap></label>", "x", "submit")]
+    [InlineData("<label id=\"l\" for=\"c\">x</label>", "l", "change")]
+    [InlineData("<label id=\"l\" for=\"d\">x</label>", "l", "")]
+    [InlineData("<label id=\"l\">x<input type=\"checkbox\" id=\"x\"></label>", "l", "change")]
+    public void ALabelWithNothingToClickIsAPartOfItsButton(string label, string clicked, string done)
+    {
+        using var page = new ComponentPage($"<form><button id=\"b\">{label}</button></form><input type=\"checkbox\" id=\"c\"><input type=\"checkbox\" id=\"d\" disabled>",
+            Boxes + " b 0,0,200,60", Acts);
+
+        Assert.Equal(done, page.Click(clicked == "x" ? 60 : 10, 10).Notes());
+        Assert.Equal(done == "submit", page.Result.Handled);
+        Assert.Equal(done, page.Do($"$('{clicked}').click()").Notes());
+    }
+
+    /// <summary>
+    /// The click is for the next button or link around such a label. A label or a summary around it does nothing, and is not in
+    /// the way either.
+    /// </summary>
+    [Theory]
+    [InlineData("<form><button id=\"b\" type=\"reset\">LABEL</button></form>", "reset")]
+    [InlineData("<button id=\"b\" popovertarget=\"p\">LABEL</button><div popover id=\"p\">x</div>", "toggle")]
+    [InlineData("<form><button id=\"b\" disabled>LABEL</button></form>", "")]
+    [InlineData("<button id=\"b\" popovertarget=\"p\" disabled>LABEL</button><div popover id=\"p\">x</div>", "")]
+    [InlineData("<label id=\"b\" for=\"c\">LABEL</label>", "")]
+    [InlineData("<details><summary id=\"b\">LABEL</summary></details>", "")]
+    [InlineData("<form><button id=\"b\"><label for=\"c\">LABEL</label></button></form>", "submit")]
+    [InlineData("<form><button id=\"b\"><details><summary>LABEL</summary></details></button></form>", "submit")]
+    public void WhatIsAroundALabelWithNothingToClickIsClicked(string around, string done)
+    {
+        using var page = new ComponentPage(around.Replace("LABEL", "<label id=\"l\">x</label>", StringComparison.Ordinal) + "<input type=\"checkbox\" id=\"c\">",
+            Boxes + " b 0,0,200,60", Acts);
+
+        Assert.Equal(done, page.Click(10, 10).Notes());
+        Assert.Equal(done, page.Do("$('l').click()").Notes());
+    }
+
+    /// <summary>A link around it is followed: by the host when the user clicks, and here when a script does.</summary>
+    [Fact]
+    public void ALinkAroundALabelWithNothingToClickIsFollowed()
+    {
+        using var page = new ComponentPage("<a id=\"b\" href=\"#there\"><label id=\"l\">x</label></a>", Boxes + " b 0,0,200,60");
+
+        Assert.Equal(new PointerInputResult(true, false), page.Click(10, 10).Result);
+        Assert.Equal("#there", page.Do("$('l').click()").Ask("location.hash"));
+    }
+
+    /// <summary>
+    /// What is around the label is that before any listener of the click runs, and what the label is for is that after them.
+    /// </summary>
+    [Theory]
+    [InlineData("", "$('l').addEventListener('click', function () { $('l').htmlFor = 'c'; });", "change")]
+    [InlineData("for=\"c\"", "$('l').addEventListener('click', function () { $('c').remove(); });", "submit")]
+    [InlineData("", "$('l').addEventListener('click', function () { $('l').remove(); });", "submit")]
+    [InlineData("", "$('l').addEventListener('click', function () { $('b').disabled = true; });", "")]
+    [InlineData("", "$('l').addEventListener('click', function (e) { e.preventDefault(); });", "")]
+    [InlineData("for=\"c\"", "$('c').addEventListener('click', function () { $('l').dispatchEvent(new MouseEvent('click', { bubbles: true })); });", "submit, change")]
+    public void ListenersDecideWhetherTheLabelHasSomethingToClick(string attributes, string script, string done)
+    {
+        const string body = "<form><button id=\"b\"><label id=\"l\" ATTRIBUTES>x</label></button></form><input type=\"checkbox\" id=\"c\">";
+        foreach (var byScript in new[] { false, true })
+        {
+            using var page = new ComponentPage(body.Replace("ATTRIBUTES", attributes, StringComparison.Ordinal), Boxes + " b 0,0,200,60", Acts + script);
+
+            Assert.Equal(done, (byScript ? page.Do("$('l').click()") : page.Click(10, 10)).Notes());
+        }
+    }
+
+    /// <summary>
+    /// The button can be around the component that the label is in, or in the component that the label is written in. A
+    /// script's click that does not leave the component, or the label, comes to no button around that.
+    /// </summary>
+    [Fact]
+    public void ALabelInAComponentIsAPartOfTheButtonAroundIt()
+    {
+        const string form = "<form onsubmit=\"note('submit'); return false\"><button id=\"b\">";
+        const string dispatch = "$('l').dispatchEvent(new MouseEvent('click', { bubbles: BUBBLES, composed: COMPOSED }))";
+
+        using (var page = new ComponentPage($"{form}<x-c id=\"h\">{Tree("<label id=\"l\">x</label>")}</x-c></button></form>", Boxes + " b 0,0,200,60 h 0,0,200,60"))
+        {
+            Assert.Equal("submit", page.Click(10, 10).Notes());
+            Assert.Equal("submit", page.Do(dispatch.Replace("BUBBLES", "true").Replace("COMPOSED", "true")).Notes());
+            Assert.Equal(string.Empty, page.Do(dispatch.Replace("BUBBLES", "true").Replace("COMPOSED", "false")).Notes());
+            Assert.Equal(string.Empty, page.Do(dispatch.Replace("BUBBLES", "false").Replace("COMPOSED", "true")).Notes());
+        }
+
+        using (var page = new ComponentPage($"<x-c id=\"h\">{Tree(form + "<slot></slot></button></form>")}<label id=\"l\">x</label></x-c>", Boxes + " b 0,0,200,60 h 0,0,200,60"))
+        {
+            Assert.Equal("submit", page.Click(10, 10).Notes());
+            Assert.Equal("submit", page.Do(dispatch.Replace("BUBBLES", "true").Replace("COMPOSED", "false")).Notes());
+            Assert.Equal(string.Empty, page.Do(dispatch.Replace("BUBBLES", "false").Replace("COMPOSED", "false")).Notes());
+        }
     }
 
     /// <summary>In a component the label finds its control there, and the page sees the component focused.</summary>
