@@ -191,8 +191,8 @@ internal sealed partial class SubDocumentBinding(ISubDocumentHost host)
         var subImpl = realm.NewObject();
         realm.DefineMethod(subImpl, "hasFeature", 2, (in _) => JsValue.True);
         realm.DefineMethod(subImpl, "createDocumentType", 3, (in call) => CreateDocumentType(docRoot, in call));
-        realm.DefineMethod(subImpl, "createDocument", 3, (in call) => CreateDocument(in call));
-        realm.DefineMethod(subImpl, "createHTMLDocument", 1, (in call) => CreateHTMLDocument(in call));
+        realm.DefineMethod(subImpl, "createDocument", 3, (in call) => CreateDocument(docRoot, in call));
+        realm.DefineMethod(subImpl, "createHTMLDocument", 1, (in call) => CreateHTMLDocument(docRoot, in call));
         realm.DefineValue(doc, "implementation", subImpl);
 
         // defaultView — return the main window object so getComputedStyle is accessible

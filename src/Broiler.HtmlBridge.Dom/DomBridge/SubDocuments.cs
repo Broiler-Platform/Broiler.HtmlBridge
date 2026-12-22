@@ -475,7 +475,7 @@ public sealed partial class DomBridge
 
     private string GetInheritedSubDocumentBaseUrl(DomElement containerElement)
     {
-        var parentFrame = GetFrameForContentDocument(GetOwningDocument(containerElement));
+        var parentFrame = FrameOf(containerElement);
         if (parentFrame != null &&
             _browsingContexts.TryGetBaseUrl(parentFrame, out var parentBaseUrl) &&
             !string.IsNullOrWhiteSpace(parentBaseUrl))

@@ -315,4 +315,52 @@ public class FrameNodeOwnershipTests
                 "path(own.createElement('p')); path(own.createRange().createContextualFragment('<p>x</p>').firstChild); path(new Image());" +
                 "path(own.implementation.createHTMLDocument('').body); path(box);",
                 pageScript: "document.addEventListener('ping', function (e) { note('the page heard ' + e.target.nodeName); });"));
+
+    // ---------------------------------------------------------------- documents without a window
+
+    /// <summary>
+    /// An iframe the frame puts anywhere but in its own document is a frame of the frame's: one in a sandboxed frame
+    /// has an opaque origin of its own and cannot read the page, whatever holds it. The page's origin went to an
+    /// iframe in a made document and in a fragment, and <c>parent.document</c> with it.
+    /// </summary>
+    [Theory]
+    [InlineData("own.body")]
+    [InlineData("own.implementation.createHTMLDocument('').body")]
+    [InlineData("own.implementation.createHTMLDocument('').implementation.createHTMLDocument('').body")]
+    [InlineData("new DocumentFragment()")]
+    [InlineData("own.createRange().createContextualFragment('<div></div>').firstChild")]
+    public void AnIframeASandboxedFrameMakesCannotReadThePage(string holder) =>
+        Assert.Equal(
+            "threw SecurityError threw SecurityError",
+            Run(Sandboxed,
+                "var inner = own.createElement('iframe'), attempts = ['parent', 'top'].map(function (name) {" +
+                " return \"(function () { try { return \" + name + \".document.getElementById('secret').textContent; } catch (e) { return 'threw ' + e.name; } })()\"; });" +
+                "inner.srcdoc = '<script>top.postMessage([' + attempts.join() + '].join(\" \"), \"*\")<\\/script>';" +
+                $"({holder}).appendChild(inner); inner.contentWindow;"));
+
+    /// <summary>
+    /// The parent of an iframe in a document the frame made is the frame, not the page: its script finds the frame's
+    /// document at <c>parent</c>, and the page's at <c>top</c>.
+    /// </summary>
+    [Fact]
+    public void AnIframeInAMadeDocumentHasTheFrameForItsParent() =>
+        Assert.Equal(
+            "own true",
+            Run(SameOrigin,
+                "window.marker = 'own'; var inner = own.createElement('iframe');" +
+                "inner.srcdoc = '<script>top.postMessage(parent.marker + \" \" + (parent !== top), \"*\")<\\/script>';" +
+                "own.implementation.createHTMLDocument('').body.appendChild(inner); inner.contentWindow;"));
+
+    /// <summary>
+    /// A script whose frame is given another document while it runs keeps the origin it had, where it had the page's
+    /// for the rest of its run: a sandboxed one is still refused the page's storage.
+    /// </summary>
+    [Fact]
+    public void AScriptThatOutlivesItsDocumentKeepsItsOrigin() =>
+        Assert.Equal(
+            "threw SecurityError|threw SecurityError",
+            Run(Sandboxed,
+                "var stored = function () { return attempt(function () { return localStorage.getItem('account'); }); }; say(stored()); replaceFrame(); say(stored());",
+                // The page's function is a global, which every document here shares.
+                pageScript: "var frameElement = document.getElementById('frame'); function replaceFrame() { frameElement.srcdoc = 'next'; } localStorage.setItem('account', 'balance 42');"));
 }

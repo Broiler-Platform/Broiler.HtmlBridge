@@ -849,7 +849,7 @@ internal sealed class SubWindowBinding(
     /// <summary>The parent of the frame <paramref name="container"/> holds, as the running script may have it.</summary>
     private JsValue ParentAsSeen(DomElement container)
     {
-        var parentFrame = _host.GetFrameForContentDocument(DomBridgeUtils.GetOwningDocument(container));
+        var parentFrame = _host.ParentFrameOf(container);
         return parentFrame is null ? TopWindowAsSeen() : WindowAsSeen(parentFrame);
     }
 
