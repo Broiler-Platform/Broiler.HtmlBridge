@@ -534,7 +534,12 @@ public sealed partial class DomBridge
 
             position++;
             var isScope = isHost || IsSlot(element);
-            var tabIndex = TabIndexOf(element) ?? (isScope ? 0 : -1);
+
+            // The tabindex of a hidden host does not count, unless it delegates its focus: what is visible in it
+            // comes where the host is on the page (measured).
+            var tabIndex = isHost && !DelegatesFocus(element) && !IsElementRenderedForHitTesting(element)
+                ? 0
+                : TabIndexOf(element) ?? (isScope ? 0 : -1);
             if (tabIndex > 0 && (isScope || IsTabStop(element)))
                 positive.Add((tabIndex, position, element));
             else if (tabIndex == 0 && (isScope || IsTabStop(element)))
