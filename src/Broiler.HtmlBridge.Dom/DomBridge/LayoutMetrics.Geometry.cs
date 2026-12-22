@@ -88,6 +88,35 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
+    /// The box that the layout gave <paramref name="element"/>, where a script asks for it: none when it is not displayed.
+    /// </summary>
+    /// <remarks>
+    /// The layout has one for that as well: as high as the page is before it, or, for a closed dialog and a closed popover,
+    /// the one they would have. So a script that asked how high something is, to see whether it is shown, was told that it is.
+    /// The hit test has looked for that before it comes to a box.
+    /// </remarks>
+    private bool TryGetDisplayedBox(DomElement element, out BoxGeometry geometry)
+    {
+        geometry = default;
+        return IsDisplayed(element) && TryGetSharedLayoutGeometry(element, out geometry);
+    }
+
+    /// <summary>Whether <paramref name="element"/> is displayed, with all that it is in, and has a box of its own.</summary>
+    private bool IsDisplayed(DomElement element)
+    {
+        if (!HasAssociatedLayoutBox(element))
+            return false;
+
+        for (var around = DrawnParentOf(element); around is not null; around = DrawnParentOf(around))
+        {
+            if (DisplayOf(GetComputedProps(around)) == "none")
+                return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// Everything a shared geometry snapshot is a function of, so that two queries carrying the same
     /// key are guaranteed to lay out to the same boxes.
     /// </summary>

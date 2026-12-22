@@ -140,7 +140,7 @@ public sealed partial class DomBridge
         // visual viewport can be somewhere else in the window.
         var scrollers = ScrollersOf(element);
         var inWindow = HasActiveVisualViewport() && element.IsConnected && !scrollers.Contains(DocumentElement);
-        if (scrollers.Count == 0 && !inWindow || !HasAssociatedLayoutBox(element))
+        if (scrollers.Count == 0 && !inWindow || !IsDisplayed(element))
             return;
 
         // Worked out in one geometry pass, in which no script may run, and done after it: a scroll of the page

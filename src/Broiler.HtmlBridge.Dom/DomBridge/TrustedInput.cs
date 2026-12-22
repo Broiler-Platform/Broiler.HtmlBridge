@@ -341,7 +341,7 @@ public sealed partial class DomBridge
     /// </summary>
     private (double Left, double Top) OffsetOriginOf(DomElement target, (double X, double Y) scroll)
     {
-        if (IsAreaElement(target) && !TryGetSharedLayoutGeometry(target, out _))
+        if (IsAreaElement(target) && !TryGetLaidOutBox(target, out _))
             return (-scroll.X, -scroll.Y);
 
         var (left, top, _, _) = GetBoundingClientRectForDomElement(target, isRoot: false);

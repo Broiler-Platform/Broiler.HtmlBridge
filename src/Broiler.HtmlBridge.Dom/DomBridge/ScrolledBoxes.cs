@@ -159,12 +159,13 @@ public sealed partial class DomBridge
     /// <summary>
     /// The offset that <paramref name="element"/> answers for its scroll position, for which Chromium lays the page out:
     /// a box can be out of range by a change that nothing was laid out for yet. Without one it is as it was, and a list
-    /// that asks with every scroll is answered at once.
+    /// that asks with every scroll is answered at once. One that is not displayed is at 0 until it is again (measured).
     /// </summary>
     private double GetScrollOffsetAfterLayout(DomElement element, bool vertical) =>
-        _scrollsInDoubt && _scrolledBoxes.ContainsKey(element)
-            ? WithLayoutGeometryCache(() => GetElementScrollOffset(element, vertical))
-            : GetElementScrollOffset(element, vertical);
+        !_scrolledBoxes.ContainsKey(element) ? GetElementScrollOffset(element, vertical)
+        : !IsDisplayed(element) ? 0
+        : _scrollsInDoubt ? WithLayoutGeometryCache(() => GetElementScrollOffset(element, vertical))
+        : GetElementScrollOffset(element, vertical);
 
     /// <summary>
     /// Scrolls every box back that is further than its content goes by the layout of the geometry pass that starts --
@@ -331,7 +332,7 @@ public sealed partial class DomBridge
         }
 
         var frame = IsDocumentElement(box) ? GetOuterFrameElement(box) : null;
-        return !TryGetSharedLayoutGeometry(frame ?? box, out var geometry) ? null
+        return !TryGetDisplayedBox(frame ?? box, out var geometry) ? null
             : frame is null ? geometry.PaddingBox
             : geometry.ContentBox;
     }

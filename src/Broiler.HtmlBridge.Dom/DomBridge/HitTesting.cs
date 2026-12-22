@@ -419,8 +419,7 @@ public sealed partial class DomBridge
             return svgTextChildrenRect;
         }
 
-        var rect = GetBoundingClientRectForDomElement(element, isRoot: false);
-        return rect;
+        return ComputeRenderedRect(element);
     }
 
     private bool TryGetListItemMarkerHitTestRect(DomElement element,
