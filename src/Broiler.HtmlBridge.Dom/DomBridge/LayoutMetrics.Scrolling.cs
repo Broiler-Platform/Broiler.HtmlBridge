@@ -228,7 +228,7 @@ public sealed partial class DomBridge
     /// <summary>
     /// Where the page's viewport is scrolled to, as its <c>window.scrollX</c> and <c>scrollY</c> say: what a
     /// host follows when the page scrolls itself -- <c>scrollTo</c>, <c>scrollIntoView</c>, a fragment
-    /// navigation.
+    /// navigation, a change of focus.
     /// </summary>
     internal (double X, double Y) ViewportScroll =>
         DocumentElement is { } root ? (GetElementScrollOffset(root, vertical: false), GetElementScrollOffset(root, vertical: true)) : (0, 0);

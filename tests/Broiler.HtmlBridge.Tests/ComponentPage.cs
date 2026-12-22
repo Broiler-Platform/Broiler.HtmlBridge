@@ -13,12 +13,15 @@ namespace Broiler.HtmlBridge.Tests;
 /// The components are written in the page, with a <c>&lt;template shadowrootmode&gt;</c>
 /// (<see cref="Tree"/>), or made by its script. Where an element is, in a shadow tree or not, is declared by its
 /// id: it is laid out there with a <c>position: fixed</c>, unless it has a <c>position</c> of its own, and the
-/// layout says so (<see cref="DeclaredFrameLayoutView"/>).
+/// layout says so (<see cref="DeclaredFrameLayoutView"/>). On a page that is given a size, and so scrolls in its
+/// window of 1024 by 768 pixels, it is an <c>absolute</c> one.
 /// </para>
 /// <para>
 /// The page's script finds an element in whichever open tree it is in with <c>$('id')</c>, notes something with
 /// <c>note(…)</c>, and has <c>listen('types', 'where')</c> note each event as <c>type where:target</c>, with
 /// <c>&lt;related</c> when it has a related target. A shadow root is called by the id of its host and <c>#</c>.
+/// <c>at()</c> is where the page is scrolled to, as <c>down</c> or <c>down,across</c>, and <c>at('b')</c> where the
+/// box or the frame b is as well, after a slash; <c>hear('types', 'where')</c> notes that with each event.
 /// </para>
 /// <para>
 /// What the tests with these pages expect was measured in Chromium, with a real mouse and real keys over the
@@ -39,8 +42,15 @@ internal sealed class ComponentPage : IDisposable
         "function note(text) { notes.push(String(text)); document.getElementById('out').textContent = notes.join('\\n'); }" +
         "function listen(types, where, capture) { types.split(' ').forEach(function (type) { where.split(' ').forEach(function (name) {" +
         " node(name).addEventListener(type, function (e) { note(type + ' ' + name + ':' + nameOf(e.target) + (e.relatedTarget ? '<' + nameOf(e.relatedTarget) : '')); }, capture === true); }); }); }" +
-        "function place(boxes) { boxes.forEach(function (box) { var e = $(box[0]); if (e) e.setAttribute('style'," +
-        " 'position: fixed; left: ' + box[1] + 'px; top: ' + box[2] + 'px; width: ' + box[3] + 'px; height: ' + box[4] + 'px; margin: 0; padding: 0; border: 0; box-sizing: border-box; ' + (e.getAttribute('style') || '')); }); }" +
+        "function at() { return [[scrollX, scrollY]].concat([].map.call(arguments, function (id) { var e = $(id), w = e.contentWindow;" +
+        " return w ? [w.scrollX, w.scrollY] : [e.scrollLeft, e.scrollTop]; })).map(function (p) { return p[1] + (p[0] ? ',' + p[0] : ''); }).join('/'); }" +
+        "function hear(types, where) { types.split(' ').forEach(function (type) { where.split(' ').forEach(function (name) {" +
+        " node(name).addEventListener(type, function () { note(type + ' ' + name + ' ' + at()); }); }); }); }" +
+        "function place(boxes, position) { function inside(id) { return boxes.filter(function (box) { return box[0] === id || box[0] === id + ':inside'; }).pop(); }" +
+        " boxes.forEach(function (box) { var e = $(box[0]); if (!e) return; e.setAttribute('style'," +
+        " 'position: ' + position + '; left: ' + box[1] + 'px; top: ' + box[2] + 'px; width: ' + box[3] + 'px; height: ' + box[4] + 'px; margin: 0; padding: 0; border: ' + (inside(box[0])[1] - box[1]) + 'px solid; box-sizing: border-box; ' + (e.getAttribute('style') || ''));" +
+        // An absolute box is declared from the page, and placed from the one it is in.
+        " var around = position === 'absolute' && e.offsetParent && inside(e.offsetParent.id); if (around) { e.style.left = box[1] - around[1] + 'px'; e.style.top = box[2] - around[2] + 'px'; } }); }" +
         "function focused() { var e = document.activeElement, path = nameOf(e); while (e && e.shadowRoot && e.shadowRoot.activeElement) { e = e.shadowRoot.activeElement; path += '>' + nameOf(e); } return path; }";
 
     private readonly InteractiveSession _session;
@@ -51,19 +61,20 @@ internal sealed class ComponentPage : IDisposable
     /// <param name="boxes">Where its elements are: <c>id left,top,width,height</c>, separated by spaces.</param>
     /// <param name="script">The page's script.</param>
     /// <param name="head">What is in its head.</param>
-    internal ComponentPage(string body, string boxes = "", string script = "", string head = "")
+    /// <param name="size">How big the page is, when it is bigger than its window: <c>width,height</c>.</param>
+    internal ComponentPage(string body, string boxes = "", string script = "", string head = "", string? size = null)
     {
-        var declared = Boxes(boxes);
+        var declared = Boxes(size is null ? boxes : $"{boxes} root 0,0,{size}");
         var engine = new ScriptEngine(new DomBridgeFactory(new DomBridgeSessionOptions
         {
-            LayoutViewFactory = () => new DeclaredFrameLayoutView(declared),
+            LayoutViewFactory = () => new DeclaredFrameLayoutView(declared) { LaidOut = () => Layouts++ },
         }));
 
-        var place = string.Join(",", declared.Select(static box =>
+        var place = string.Join(",", declared.Where(static box => box.Key != "root").Select(static box =>
             FormattableString.Invariant($"['{box.Key}',{box.Value.X},{box.Value.Y},{box.Value.Width},{box.Value.Height}]")));
         var session = engine.ExecuteInteractive(
-            [Helpers, script, $"place([{place}]);"], [],
-            $"<!DOCTYPE html><html><head>{head}</head><body style=\"margin:0\">{body}<div id=\"out\"></div></body></html>",
+            [Helpers, script, $"place([{place}], '{(size is null ? "fixed" : "absolute")}');"], [],
+            $"<!DOCTYPE html><html{(size is null ? "" : " id=\"root\"")}><head>{head}</head><body style=\"margin:0\">{body}<div id=\"out\"></div></body></html>",
             PageUrl);
         Assert.NotNull(session);
         _session = session!;
@@ -79,6 +90,19 @@ internal sealed class ComponentPage : IDisposable
 
     /// <summary>The page as the renderer is handed it.</summary>
     internal string Rendered => _session.CurrentHtml();
+
+    /// <summary>How often the page has been laid out.</summary>
+    internal int Layouts { get; private set; }
+
+    /// <summary>Where the host shows the page, as the page has scrolled itself.</summary>
+    internal (double X, double Y) Scrolled => _session.ViewportScroll;
+
+    /// <summary>Gives the page's window another size.</summary>
+    internal ComponentPage Resize(int width, int height)
+    {
+        _session.SetViewport(width, height);
+        return this;
+    }
 
     internal ComponentPage Move(double x, double y) =>
         Point(new PointerInput(PointerInputKind.Move, x, y) { Buttons = _buttons });
@@ -134,7 +158,7 @@ internal sealed class ComponentPage : IDisposable
 
     private ComponentPage Point(PointerInput input)
     {
-        _session.DispatchPointer(input);
+        _session.DispatchPointer(input with { ScrollX = Scrolled.X, ScrollY = Scrolled.Y });
         Settle();
         return this;
     }

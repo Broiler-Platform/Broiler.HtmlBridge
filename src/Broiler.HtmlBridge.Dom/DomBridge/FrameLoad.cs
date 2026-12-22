@@ -67,6 +67,9 @@ public sealed partial class DomBridge
         if (_realm is null || !_frameDocumentLoads.TryGetValue(document, out var load) || load.ReadyState != "loading")
             return;
 
+        // A frame that loads after the page has can still have the element that gets the focus (DomBridge/Autofocus.cs).
+        AddAutofocusCandidates(document);
+
         // A frame whose window nothing has built ran no script, so nothing listens to it.
         if (!_browsingContexts.TryGetSubWindow(container, out var window) || !window.IsObject ||
             !_browsingContexts.TryGetSubDocument(container, out var documentObject))

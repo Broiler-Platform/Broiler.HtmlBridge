@@ -7,9 +7,10 @@ namespace Broiler.HtmlBridge;
 /// taken out of its document or given another <c>popover</c> state, which closes it; a modal dialog taken
 /// out of its document, which stops being modal (DomBridge/Inertness.cs); any change that can leave the
 /// focused element unable to have focus, which the focus fixup checks at the next frame (DomBridge/Focus.cs);
-/// a details that comes, or whose <c>open</c> or <c>name</c> changes (DomBridge/Details.cs); and options
-/// added to or taken out of a select, or their <c>selected</c> attribute, or the select's <c>multiple</c>,
-/// which change which of them are selected (DomBridge/SelectState.cs).
+/// a details that comes, or whose <c>open</c> or <c>name</c> changes (DomBridge/Details.cs); an element with an
+/// <c>autofocus</c> attribute that comes into the page (DomBridge/Autofocus.cs); and options added to or taken
+/// out of a select, or their <c>selected</c> attribute, or the select's <c>multiple</c>, which change which of
+/// them are selected (DomBridge/SelectState.cs).
 /// </summary>
 public sealed partial class DomBridge
 {
@@ -28,7 +29,11 @@ public sealed partial class DomBridge
                 }
 
                 foreach (var added in record.AddedNodes ?? [])
+                {
                     OnDetailsAdded(added);
+                    AddAutofocusCandidates(added);
+                }
+
                 OnSelectChildListMutation(record);
                 break;
 
