@@ -365,7 +365,10 @@ public class ImageMapTests
         }
     }
 
-    /// <summary>In a label or a submit button an area that is a link is that alone, and one that is none is a part of it.</summary>
+    /// <summary>
+    /// In a label or a submit button an area that is a link is that alone, and one that is none is a part of it. The
+    /// rest of the image is a part of the button, and not of the label.
+    /// </summary>
     [Theory]
     [InlineData("href=\"#a\"", "#a", "#a")]
     [InlineData("", "change c", "submit b")]
@@ -376,10 +379,16 @@ public class ImageMapTests
             "document.addEventListener('change', function (e) { note('change ' + nameOf(e.target)); });";
 
         using (var page = new ComponentPage($"{Image}<label>{Map(Area("a", area))}<input type=\"checkbox\" id=\"c\"></label>", Box + " c 200,0,20,20", script))
+        {
             Assert.Equal(inLabel, page.Click(10, 10).Ask("location.hash"));
+            Assert.Equal(string.Empty, page.Click(70, 70).Notes());
+        }
 
         using (var page = new ComponentPage($"<form><button id=\"b\">{Image}{Map(Area("a", area))}</button></form>", "b 0,0,100,100 " + Box, script))
+        {
             Assert.Equal(inButton, page.Click(10, 10).Ask("location.hash"));
+            Assert.Equal("submit b", page.Click(70, 70).Notes());
+        }
     }
 
     /// <summary>

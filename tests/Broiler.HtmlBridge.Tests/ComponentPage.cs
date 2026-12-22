@@ -34,7 +34,7 @@ internal sealed class ComponentPage : IDisposable
         "function trees(root) { var found = [root]; root.querySelectorAll('*').forEach(function (e) { if (e.shadowRoot) found = found.concat(trees(e.shadowRoot)); }); return found; }" +
         "function $(id) { var all = closedRoots.reduce(function (list, root) { return list.concat(trees(root)); }, trees(document));" +
         " for (var i = 0; i < all.length; i++) { var e = all[i].querySelector('[id=\"' + id + '\"]'); if (e) return e; } return null; }" +
-        "function nameOf(n) { return n === window ? 'window' : n === document ? 'document' : !n ? 'nothing' : n.nodeType === 11 && n.host ? n.host.id + '#' : n.id || n.nodeName.toLowerCase(); }" +
+        "function nameOf(n) { return n === window ? 'window' : n === document ? 'document' : !n ? 'nothing' : n.nodeType === 11 ? n.host.id + '#' : n.id || n.nodeName.toLowerCase(); }" +
         "function node(name) { return name === 'window' ? window : name === 'document' ? document : name.slice(-1) === '#' ? $(name.slice(0, -1)).shadowRoot : $(name); }" +
         "function note(text) { notes.push(String(text)); document.getElementById('out').textContent = notes.join('\\n'); }" +
         "function listen(types, where, capture) { types.split(' ').forEach(function (type) { where.split(' ').forEach(function (name) {" +

@@ -68,7 +68,9 @@ public sealed partial class DomBridge
         if (BlockingModalDialog(GetOwningDocument(root)) is { } dialog)
         {
             hits = hits.FindAll(hit => ReferenceEquals(hit, root) || EscapesModalInertness(hit, dialog));
-            if (!hits.Contains(dialog))
+
+            // The backdrop inherits from the dialog, and lets a press through to the root as that does (measured).
+            if (!hits.Contains(dialog) && TakesPointerEvents(dialog))
                 hits.Add(dialog);
         }
 
