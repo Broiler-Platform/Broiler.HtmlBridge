@@ -109,6 +109,7 @@ public sealed partial class DomBridge : IDisposable
         ResetFieldSelections();
         _composition = null;
         ResetScriptActivation();
+        ResetFilePicks();
         ResetFormSubmissionState();
         ResetPointerCapture();
         ResetPopovers();

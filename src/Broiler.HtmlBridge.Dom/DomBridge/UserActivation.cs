@@ -18,7 +18,7 @@ namespace Broiler.HtmlBridge;
 /// Navigation of the top window asks (<c>SubWindowBinding.NavigateTop</c>), and so does
 /// <c>navigator.userActivation</c>, for the document whose script reads it: <c>isActive</c> is the
 /// transient activation, <c>hasBeenActive</c> the sticky one -- whether the user has ever activated the
-/// document. Nothing consumes an activation, as navigation does not.
+/// document. A file picker uses the activation up (<see cref="ConsumeUserActivation"/>). Navigation does not.
 /// </para>
 /// </remarks>
 public sealed partial class DomBridge
@@ -26,7 +26,8 @@ public sealed partial class DomBridge
     /// <summary>How long a document stays activated after the user's press: Chromium's activation lifespan.</summary>
     private const long TransientActivationMilliseconds = 5000;
 
-    private readonly Dictionary<DomDocument, long> _lastActivations = new(ReferenceEqualityComparer.Instance);
+    // When the user last activated each document, or null once that activation was used up.
+    private readonly Dictionary<DomDocument, long?> _lastActivations = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>Records that the user has just activated <paramref name="document"/>, and so every document around it.</summary>
     private void NotifyUserActivation(DomDocument document)
@@ -45,6 +46,21 @@ public sealed partial class DomBridge
     private bool HasTransientActivation(DomDocument document) =>
         _lastActivations.TryGetValue(document, out var at) &&
         Environment.TickCount64 - at <= TransientActivationMilliseconds;
+
+    /// <summary>
+    /// Uses up the user's activation of <paramref name="document"/> (HTML "consume user activation"): no document
+    /// of the page is active any longer, whichever the user activated, though each still has been (measured).
+    /// Answers whether <paramref name="document"/> was active, without which nothing is used up.
+    /// </summary>
+    private bool ConsumeUserActivation(DomDocument document)
+    {
+        if (!HasTransientActivation(document))
+            return false;
+
+        foreach (var activated in _lastActivations.Keys.ToList())
+            _lastActivations[activated] = null;
+        return true;
+    }
 
     /// <summary>
     /// Installs <c>navigator.userActivation</c> on <paramref name="navigator"/>. reCAPTCHA's script reads

@@ -220,12 +220,15 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// A form control's live value for the selector matcher: an <c>input</c>'s or a text area's effective
-    /// value, a select's selected option's value; null for anything else.
+    /// value, a select's selected option's value; null for anything else. A file input's names the file it has,
+    /// without which a <c>required</c> one was invalid for ever, and its form never submitted.
     /// </summary>
     internal string? LiveValueOf(DomElement element)
     {
         switch (element.LocalName.ToLowerInvariant())
         {
+            case "input" when IsFileInput(element):
+                return FileInputValue(element);
             case "input":
             case "textarea":
                 return _formState.GetEffectiveValue(element);

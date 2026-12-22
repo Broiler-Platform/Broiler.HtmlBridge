@@ -110,6 +110,20 @@ internal sealed class ComponentPage : IDisposable
         return this;
     }
 
+    /// <summary>Takes the file picker the page asked for, if it asked for one.</summary>
+    internal FilePickRequest? TakePicker() => _session.TakePendingFilePick();
+
+    /// <summary>Answers the picker of a file input: the user chose files with these names in it, or closed it.</summary>
+    internal ComponentPage AnswerPicker(int fileInputIndex, params string[] names)
+    {
+        if (names.Length == 0)
+            _session.CancelFilePickByUser(fileInputIndex);
+        else
+            _session.SetFilesByUser(fileInputIndex, [.. names.Select(static name => new ChosenFile(name, "text/plain", DateTimeOffset.UnixEpoch, [1]))]);
+        Settle();
+        return this;
+    }
+
     /// <summary>Runs a script in the page.</summary>
     internal ComponentPage Do(string script)
     {

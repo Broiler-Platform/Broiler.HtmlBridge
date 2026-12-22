@@ -431,8 +431,9 @@ public sealed partial class DomBridge
     /// <summary>
     /// Fires a <c>click</c> at <paramref name="hit"/>'s target with the activation behaviour of the
     /// element it activates: a checkbox or a radio button changes before the click is dispatched and
-    /// changes back if it is cancelled, and fires <c>input</c> and <c>change</c> when it is not; a
-    /// label clicks its control. Answers whether the click was not cancelled.
+    /// changes back if it is cancelled, and fires <c>input</c> and <c>change</c> when it is not; a file
+    /// input asks the host for its picker; a label clicks its control. Answers whether the click was not
+    /// cancelled.
     /// </summary>
     private bool FireClick(InputHit hit, PointerInput input, int detail, int labelDepth)
     {
@@ -456,6 +457,10 @@ public sealed partial class DomBridge
             FireInputNotification(hit with { Target = activation }, "input", composed: true);
             FireInputNotification(hit with { Target = activation }, "change", composed: false);
         }
+        else if (IsFileInput(activation))
+        {
+            ActivateFileInput(activation);
+        }
         else if (labelDepth == 0 &&
                  activation.TagName.Equals("label", StringComparison.OrdinalIgnoreCase) &&
                  LabeledControlOf(activation) is { } control &&
@@ -471,13 +476,13 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// The element <paramref name="target"/>'s click activates: the target, or the nearest ancestor
-    /// that does something when clicked -- here, a checkbox, a radio button or a label.
+    /// that does something when clicked -- here, a checkbox, a radio button, a file input or a label.
     /// </summary>
     private static DomElement? ActivationTargetOf(DomElement target)
     {
         for (var current = target; current != null; current = FlatParentOf(current))
         {
-            if (IsCheckable(current, out _))
+            if (IsCheckable(current, out _) || IsFileInput(current))
                 return current;
             if (current.TagName.Equals("label", StringComparison.OrdinalIgnoreCase))
                 return current;

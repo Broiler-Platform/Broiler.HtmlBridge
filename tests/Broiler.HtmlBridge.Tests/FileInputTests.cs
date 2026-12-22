@@ -101,6 +101,19 @@ public class FileInputTests
             PageProbe.OutOf(session.SettleLoadWindow(), decode: true));
     }
 
+    /// <summary>A <c>required</c> input is invalid until it has a file, and again once a script has taken it away.</summary>
+    [Fact]
+    public void ARequiredInputIsValidWithAFile()
+    {
+        using var session = Start(
+            "one.required = true; function valid() { note([one.matches(':valid'), one.checkValidity(), one.form.checkValidity()].join(' ')); }" +
+            "valid(); one.addEventListener('change', function () { valid(); one.value = ''; valid(); });");
+        session.SettleLoadWindow();
+        session.SetFilesByUser(0, [File("a.txt", "text/plain", "hello")]);
+
+        Assert.Equal("false false false|true true true|false false false", PageProbe.OutOf(session.SettleLoadWindow(), decode: true));
+    }
+
     /// <summary>A picker closed without a choice fires <c>cancel</c> at its input, bubbling.</summary>
     [Fact]
     public void AClosedPickerFiresCancel()

@@ -27,7 +27,8 @@ namespace Broiler.HtmlBridge;
 /// they cancel the click, and otherwise gets a trusted <c>input</c> and <c>change</c> when it is in a
 /// document; a label clicks its control the same way; a submit button submits its form as a user's
 /// click would -- validated, with its <c>submit</c> -- and a reset button resets it; a link is followed,
-/// a <c>javascript:</c> one by running its script.
+/// a <c>javascript:</c> one by running its script; a file input asks the host for its picker, if the user
+/// has just activated the page (DomBridge/FileInputs.cs).
 /// A dispatched click that is a <c>MouseEvent</c> does the same, and one that is a plain <c>Event</c>
 /// only runs its listeners.
 /// </para>
@@ -198,6 +199,10 @@ public sealed partial class DomBridge
         else if (IsHyperlink(activation))
         {
             FollowHyperlinkByScript(activation);
+        }
+        else if (IsFileInput(activation))
+        {
+            ActivateFileInput(activation);
         }
 
         // A button's popovertarget, after its form's part: a form's submit button has none (DomBridge/Popovers.cs).
