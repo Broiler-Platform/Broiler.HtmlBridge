@@ -57,7 +57,7 @@ public sealed partial class DomBridge
     private readonly ConcurrentDictionary<DomElement, WayDrawn> _waysDrawn = new(ReferenceEqualityComparer.Instance);
     private readonly ConcurrentDictionary<DomElement, (double X, double Y)> _contentShifts = new(ReferenceEqualityComparer.Instance);
 
-    // Whether places are worked out as the page is laid out, scrolled boxes and frames too (DomBridge/FocusScrolling.cs).
+    // Whether places are worked out as the page is laid out (AsLaidOut).
     private bool _measuresAsLaidOut;
 
     /// <summary>
@@ -214,6 +214,24 @@ public sealed partial class DomBridge
     }
 
     // ── Where that puts things ───────────────────────────────────────────────
+
+    /// <summary>
+    /// What <paramref name="measure"/> answers with everything where it is laid out, with no box and no frame scrolled:
+    /// what a box has to be scrolled to is worked out from there (DomBridge/FocusScrolling.cs).
+    /// </summary>
+    private T AsLaidOut<T>(Func<T> measure)
+    {
+        var before = _measuresAsLaidOut;
+        _measuresAsLaidOut = true;
+        try
+        {
+            return measure();
+        }
+        finally
+        {
+            _measuresAsLaidOut = before;
+        }
+    }
 
     /// <summary>
     /// Where <paramref name="box"/>, a box of <paramref name="element"/> by the coordinates of the layout, is drawn: in the
@@ -407,9 +425,8 @@ public sealed partial class DomBridge
 
         if (IsDocumentElement(box) || IsScrollContainer(box, props))
         {
-            var zoom = GetUsedZoomForElement(box);
-            var (left, top) = (GetElementScrollOffset(box, vertical: false), GetElementScrollOffset(box, vertical: true));
-            shift = (left == 0 ? 0 : left * zoom + LaidOutPastTheStartOf(box, props), top * zoom);
+            var zoom = ScrollZoomOf(box);
+            shift = (GetElementScrollOffset(box, vertical: false) * zoom, GetElementScrollOffset(box, vertical: true) * zoom);
         }
 
         if (_layoutGeometryPassActive)
@@ -418,60 +435,62 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// How far what is in <paramref name="box"/>, whose lines go from right to left, is laid out past its right edge.
+    /// How far <paramref name="element"/> itself is laid out from where Chromium has it, by what is around it, in a box
+    /// that is scrolled from right to left, or from the bottom up.
     /// </summary>
     /// <remarks>
-    /// That is where the content of such a box starts, so it goes over on the left, and <c>scrollLeft</c> counts from
-    /// there: 0 shows the right end of it, and what is less than 0 what is to the left. The layout engine has the
-    /// content start at the left edge and go over on the right, in a horizontal writing mode. Taking this off as well
-    /// puts it where Chromium has it. With an engine that lays it out to the left it is 0. What is positioned is laid
-    /// out by its insets, and says nothing.
+    /// The layout engine has what is too wide for such a box go over on the wrong side of it, each block by as much as
+    /// it is too wide (<see cref="LaidOutTooFar"/>). Before the box is scrolled that is what is drawn, and what is
+    /// measured and hit goes by it. In markup with a scrolled box each block is told where it belongs
+    /// (DomBridge/Serialization.Scrolling.cs), as the end of the box that it is scrolled to is empty without that.
     /// </remarks>
-    private double LaidOutPastTheStartOf(DomElement box, Dictionary<string, string> props)
+    private (double X, double Y) LaidOutAstray(DomElement element)
     {
-        // The host scrolls the page as the engine lays it out.
-        if (IsRootOfPage(box) || !AxisUsesReversedScrollDirection(box, vertical: false) ||
-            CssWritingMode.IsVertical(props.GetValueOrDefault("writing-mode")))
+        if (!AnyIsScrolledBackwards())
+            return default;
+
+        DomElement? around = null;
+        foreach (var (box, props) in BoxesAround(element))
         {
-            return 0;
+            around ??= box;
+            if (!IsDocumentElement(box) && !IsScrollContainer(box, props))
+                continue;
+
+            var shift = ContentShiftOf(box, props);
+            return (shift.X < 0 ? Own(box, vertical: false) : 0, shift.Y < 0 ? Own(box, vertical: true) : 0);
         }
 
-        var frame = IsDocumentElement(box) ? GetOuterFrameElement(box) : null;
-        if (!TryGetSharedLayoutGeometry(frame ?? box, out var geometry))
-            return 0;
+        return default;
 
-        var furthest = (double)geometry.ContentBox.Right;
-        LookIn(box);
-        return furthest - geometry.ContentBox.Right;
+        // What is around it is as far off itself.
+        double Own(DomElement scroller, bool vertical) =>
+            (ReferenceEquals(around, scroller) ? 0 : LaidOutTooFar(around!, scroller, vertical)) - LaidOutTooFar(element, scroller, vertical);
+    }
 
-        void LookIn(DomElement parent)
+    /// <summary>Whether a box is scrolled by less than nothing: what is in it starts at its right edge, or at the bottom.</summary>
+    private bool AnyIsScrolledBackwards()
+    {
+        foreach (var (box, _) in _scrolledBoxes)
         {
-            foreach (var child in EnumerateRenderedChildren(parent))
-            {
-                var childProps = GetComputedProps(child);
-                if (ClipEscapeOf(child, childProps) != ClipEscape.None)
-                    continue;
-
-                if (TryGetSharedLayoutGeometry(child, out var laidOut))
-                    furthest = Math.Max(furthest, laidOut.BorderBox.Right);
-                if (!CssOverflow.ClipsOverflow(childProps))
-                    LookIn(child);
-            }
+            if (GetElementScrollOffset(box, vertical: false) < 0 || GetElementScrollOffset(box, vertical: true) < 0)
+                return true;
         }
+
+        return false;
     }
 
     // ── What does not go along with a box ────────────────────────────────────
 
     /// <summary>
     /// How far <paramref name="element"/> itself is from where the boxes around it move it to: what sticks to the edge
-    /// of a box, or is placed by an anchor in another one.
+    /// of a box, what is placed by an anchor in another one, and what the layout has on the wrong side of one.
     /// </summary>
     private (double X, double Y) OwnMoveOf(DomElement element, Dictionary<string, string> props)
     {
         if (IsSticky(props))
             return StuckBy(element, props);
 
-        return ClipEscapeOf(element, props) == ClipEscape.None ? default : (
+        return ClipEscapeOf(element, props) == ClipEscape.None ? LaidOutAstray(element) : (
             AnchorOf(element, props, vertical: false) is { } across ? MovedWithAnchor(element, across).X : 0,
             AnchorOf(element, props, vertical: true) is { } down ? MovedWithAnchor(element, down).Y : 0);
     }
@@ -488,7 +507,7 @@ public sealed partial class DomBridge
         DomElement? block = null;
         foreach (var (box, boxProps) in BoxesAround(element))
         {
-            if (OverflowAppliesTo(boxProps))
+            if (OverflowAppliesTo(box, boxProps))
                 block ??= box;
             if (!IsDocumentElement(box) && !IsScrollContainer(box, boxProps))
                 continue;

@@ -56,6 +56,6 @@ internal interface IElementGeometryHost : INodeWrapperHost
     IReadOnlyList<(double Left, double Top, double Width, double Height)> GetClientRectsForDomElement(DomElement element, bool isRoot);
 
     (string Block, string Inline, string? Behavior) GetScrollIntoViewOptions(in JsCall call);
-    void ScrollElementIntoView(DomElement element, string? block = null, string? inline = null, string? behavior = null);
+    void ScrollElementIntoView(DomElement element, string block, string inline, string? behavior = null);
     (double? Left, double? Top, string? Behavior) GetScrollOptions(in JsCall call);
 }

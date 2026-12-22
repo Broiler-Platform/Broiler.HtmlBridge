@@ -206,20 +206,33 @@ public class ScrolledBoxTests
     }
 
     /// <summary>
-    /// The layout engine has the content of such a box go over on its right. Once it is scrolled it is where Chromium,
-    /// which has it go over on the left, has it by then.
+    /// The layout engine has what is too wide for such a box go over on its right. Once the box is scrolled, it is where
+    /// Chromium has it by then, which has it go over on the left. What fits beside it is where it belongs already.
     /// </summary>
     [Fact]
-    public void ARightToLeftBoxThatIsLaidOutToTheRight()
+    public void WhatIsLaidOutOnTheWrongSideOfARightToLeftBox()
     {
-        using var page = Page("<div id=\"b\" style=\"overflow: hidden; direction: rtl\"><div id=\"p\" style=\"position: static\"><button id=\"c\" style=\"position: static; display: block; margin-right: 600px\">x</button></div></div>",
-            "b 20,100,300,200 p 20,100,1000,150 c 320,100,100,40");
+        using var page = Page("<div id=\"b\" style=\"overflow: hidden; direction: rtl\"><div id=\"n\" style=\"position: static\"></div>" +
+            "<div id=\"p\" style=\"position: static\"><button id=\"c\" style=\"position: static; display: block; margin-right: 600px\">x</button></div></div>",
+            "b 20,100,300,200 n 120,100,200,50 p 20,150,1000,150 c 320,150,100,40");
 
         page.Do("$('b').scrollLeft = -500");
 
-        Assert.Equal("-180,100,1000,150 120,100,100,40 c", page.Ask("[rect('p'), rect('c'), hit(130, 130)].join(' ')"));
-        Assert.Contains("data-broiler-scroll-left=\"200\"", page.Rendered);
+        Assert.Equal("620,100,200,50 -180,150,1000,150 120,150,100,40 c", page.Ask("[rect('n'), rect('p'), rect('c'), hit(130, 160)].join(' ')"));
         Assert.Equal("-500", page.Do("$('b').scrollLeft = 0; $('c').focus()").Ask("$('b').scrollLeft"));
+    }
+
+    /// <summary>The items of a row the engine has from left to right as well, and each belongs as far from the right.</summary>
+    [Fact]
+    public void WhatIsLaidOutInTheWrongOrderInARightToLeftBox()
+    {
+        const string item = "position: static; flex: none";
+        using var page = Page($"<div id=\"b\" style=\"overflow: hidden; direction: rtl\"><div id=\"r\" style=\"position: static; display: flex\"><div id=\"i\" style=\"{item}\"></div><div id=\"j\" style=\"{item}\"></div><div id=\"k\" style=\"{item}\"></div></div></div>",
+            "b 20,100,300,200 r 20,100,300,50 i 20,100,200,50 j 220,100,200,50 k 420,100,200,50");
+
+        page.Do("$('b').scrollLeft = -250");
+
+        Assert.Equal("370,100,200,50 170,100,200,50 -30,100,200,50 k j", page.Ask("[rect('i'), rect('j'), rect('k'), hit(100, 110), hit(300, 110)].join(' ')"));
     }
 
     // ── What stays at an edge, or goes with something else ───────────────────

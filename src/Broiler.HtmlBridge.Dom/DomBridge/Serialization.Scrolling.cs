@@ -25,6 +25,11 @@ namespace Broiler.HtmlBridge;
 /// engine does it by containing blocks.
 /// </para>
 /// <para>
+/// <b>What a box has moved out of it is cut off</b>, but the engine knows <c>overflow</c> as one keyword alone. It cuts
+/// off nothing by an <c>overflow-y: auto</c>, and drew what a box had been scrolled past over what is above the box. So a
+/// scrolled box says it with that keyword as well. This goes when the engine knows the axes.
+/// </para>
+/// <para>
 /// <b>What sticks to the edge of a box is drawn over what comes by there</b>: a sticky element is a stacking context,
 /// whatever its <c>z-index</c>. The renderer does not take it for one, and drew the header of a list under its rows. So
 /// the markup says that it is one, with an <c>isolation: isolate</c>, which makes no other difference.
@@ -32,6 +37,11 @@ namespace Broiler.HtmlBridge;
 /// <para>
 /// The page's own viewport is not marked: the host scrolls that, and would scroll it twice. Neither is the markup a
 /// geometry snapshot is laid out from, which stays the one of a page that is not scrolled.
+/// </para>
+/// <para>
+/// <b>What is too wide for a box that runs from right to left</b> the engine has on the wrong side of it, and the cells
+/// of a table and the items of a flex box in the wrong order, so the end that such a box is scrolled to was empty. Each
+/// of them is moved to where it belongs (<see cref="LaidOutAstray"/>).
 /// </para>
 /// </remarks>
 public sealed partial class DomBridge
@@ -53,17 +63,14 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// What is scrolled on the page and in its frames, for markup that is drawn; null when nothing is. The page is laid
-    /// out for it only when a box can be out of range by now, or goes from right to left.
+    /// out for it only when a box can be out of range by now, or is scrolled from right to left.
     /// </summary>
     private DrawnScrolls? FindDrawnScrolls()
     {
         if (!TakesScrollsOff)
             return null;
 
-        return _scrollsInDoubt || _scrolledBoxes.Keys.Any(box =>
-            GetElementScrollOffset(box, vertical: false) != 0 && AxisUsesReversedScrollDirection(box, vertical: false))
-                ? WithLayoutGeometryCache(Find)
-                : Find();
+        return _scrollsInDoubt || AnyIsScrolledBackwards() ? WithLayoutGeometryCache(Find) : Find();
 
         DrawnScrolls? Find()
         {
@@ -119,6 +126,10 @@ public sealed partial class DomBridge
             {
                 moves[element] = default;
             }
+            else if (LaidOutAstray(element) is var astray && astray != default)
+            {
+                moves[element] = astray;
+            }
 
             FindMovesIn(element, shifts, moves, seen);
         }
@@ -134,6 +145,12 @@ public sealed partial class DomBridge
         !(IsAutoInset(props.GetValueOrDefault(vertical ? "top" : "left")) && IsAutoInset(props.GetValueOrDefault(vertical ? "bottom" : "right")));
 
     private static readonly string[] InsetSides = ["top", "right", "bottom", "left"];
+
+    /// <summary>Whether <paramref name="element"/>, which is in the flow, is a block with nothing beside it: no float, no table, and no item of a flex or grid box.</summary>
+    private bool IsPlainBlock(DomElement element, Dictionary<string, string> props) =>
+        DisplayOf(props) is "block" or "flow-root" or "list-item" or "flex" or "grid" &&
+        props.GetValueOrDefault("float")?.Trim().ToLowerInvariant() is null or "" or "none" &&
+        !(DrawnParentOf(element) is { } parent && LaysOutItems(GetComputedProps(parent)));
 
     /// <summary>How far from where the boxes around <paramref name="element"/> move it to the engine leaves it.</summary>
     private (double X, double Y) LeftOffBy(DomElement element, Dictionary<DomElement, (double X, double Y)> shifts)
@@ -164,24 +181,18 @@ public sealed partial class DomBridge
         if (_drawnScrolls is not { } scrolls)
             return;
 
-        foreach (var box in scrolls.Shifts.Keys)
+        foreach (var element in scrolls.Shifts.Keys.Concat(scrolls.Moves.Keys))
         {
-            if (projected.TryGetValue(box, out var target))
-            {
-                foreach (var (name, value) in ScrollMarksOf(box))
-                    SetAttr(target, name, value);
-            }
-        }
+            if (!projected.TryGetValue(element, out var target))
+                continue;
 
-        foreach (var element in scrolls.Moves.Keys)
-        {
+            foreach (var (name, value) in ScrollMarksOf(element))
+                SetAttr(target, name, value);
+
             // By the insets it has in the projection, which its zoom can have scaled.
-            if (projected.TryGetValue(element, out var target))
-            {
-                var style = BakedInlineStyle(target);
-                foreach (var (name, value) in DeclarationsToPlace(element, name => style.GetValueOrDefault(name)))
-                    style[name] = value;
-            }
+            var style = BakedInlineStyle(target);
+            foreach (var (name, value) in DrawnDeclarationsOf(element, name => style.GetValueOrDefault(name)).ToList())
+                style[name] = value;
         }
     }
 
@@ -198,10 +209,32 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
+    /// What <paramref name="element"/> is drawn with for the scrolled boxes, in markup that is drawn, over what its style
+    /// says: what cuts off what is in it when it is one, and what puts it where it belongs in one.
+    /// </summary>
+    /// <param name="inlineStyle">What its <c>style</c> has for a property, over what its style sheets have.</param>
+    private IEnumerable<KeyValuePair<string, string>> DrawnDeclarationsOf(DomElement element, Func<string, string?> inlineStyle)
+    {
+        if (_drawnScrolls?.Shifts.ContainsKey(element) == true && !IsDocumentElement(element) &&
+            CssPriority.Strip(inlineStyle("overflow") ?? GetComputedProps(element).GetValueOrDefault("overflow") ?? "") is not ("hidden" or "auto" or "scroll"))
+        {
+            yield return new("overflow", "hidden !important");
+        }
+
+        foreach (var declaration in DeclarationsToPlace(element, inlineStyle))
+            yield return declaration;
+    }
+
+    /// <summary>
     /// What puts <paramref name="element"/> where it belongs, in markup that is drawn, when the engine leaves it somewhere
     /// else: each inset that it has, by as much more or less, or its margins, where it is placed by the flow. What sticks
     /// to a box is placed, and only has to be over what comes by.
     /// </summary>
+    /// <remarks>
+    /// What is in the flow has margins too, when it is a block. Those next to each other in a row would move each other by
+    /// theirs, and the engine lets the cells of a table move the next ones by an offset as well: they get a transform,
+    /// before their own. A block does not, since that would be what an absolutely positioned element in it is placed in.
+    /// </remarks>
     /// <param name="inlineStyle">What its <c>style</c> has for a property, over what its style sheets have.</param>
     private IEnumerable<KeyValuePair<string, string>> DeclarationsToPlace(DomElement element, Func<string, string?> inlineStyle)
     {
@@ -209,9 +242,17 @@ public sealed partial class DomBridge
             return [];
 
         var props = GetComputedProps(element);
-        return IsSticky(props)
-            ? [new("isolation", "isolate !important")]
-            : [.. OnAxis("left", "right", move.X), .. OnAxis("top", "bottom", move.Y)];
+        if (IsSticky(props))
+            return [new("isolation", "isolate !important")];
+
+        var inFlow = ClipEscapeOf(element, props) == ClipEscape.None;
+        if (inFlow && !IsPlainBlock(element, props))
+        {
+            var own = Of("transform")?.Trim();
+            return [new("transform", FormattableString.Invariant($"translate({move.X}px, {move.Y}px){(own is null or "" or "none" ? "" : " " + own)} !important"))];
+        }
+
+        return [.. OnAxis("left", "right", move.X), .. OnAxis("top", "bottom", move.Y)];
 
         IEnumerable<KeyValuePair<string, string>> OnAxis(string start, string end, double distance)
         {
@@ -219,7 +260,7 @@ public sealed partial class DomBridge
                 yield break;
 
             var (fromStart, fromEnd) = (Of(start), Of(end));
-            if (IsAutoInset(fromStart) && IsAutoInset(fromEnd))
+            if (inFlow || IsAutoInset(fromStart) && IsAutoInset(fromEnd))
             {
                 (start, end) = ("margin-" + start, "margin-" + end);
                 (fromStart, fromEnd) = (Length(start), Length(end));
