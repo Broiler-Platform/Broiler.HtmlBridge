@@ -185,21 +185,20 @@ public sealed partial class DomBridge
         if (IsDisabledFormControl(clickTarget))
             return new PointerInputResult(true, false);
 
-        allowed = FireClick(clickHit, input, input.ClickCount, labelDepth: 0);
+        (allowed, var activated) = FireClick(clickHit, input, input.ClickCount);
 
         // A submit or reset button's activation is the page's: the form is validated, gets its submit
         // event and is submitted, or is reset (DomBridge/FormSubmission.cs). The host performs none of
         // its own for the click.
         // An image button submits where in it it was clicked.
-        var handled = allowed && FormButtonClickedAt(clickTarget) is { } button &&
-                      ActivateFormButton(button, ReferenceEquals(button, clickTarget)
-                          ? ((int)(input.X - clickHit.TargetLeft), (int)(input.Y - clickHit.TargetTop))
-                          : default);
+        var handled = activated is not null && ActivateFormButton(activated, ReferenceEquals(activated, clickTarget)
+            ? ((int)(input.X - clickHit.TargetLeft), (int)(input.Y - clickHit.TargetTop))
+            : default);
 
         // A button's popovertarget shows or hides its popover once the click is dispatched (measured:
         // beforetoggle after the click), unless it is a form's submit button (DomBridge/Popovers.cs).
-        if (allowed && ActivationElementOf(clickTarget) is { } invoker && invoker.TagName.ToLowerInvariant() is "button" or "input")
-            ActivatePopoverTarget(invoker, clickTarget);
+        if (activated?.TagName.ToLowerInvariant() is "button" or "input")
+            ActivatePopoverTarget(activated, IsInclusiveAncestor(activated, clickTarget) ? clickTarget : activated);
         if (input.ClickCount == 2)
             FireInputEvent(clickHit, input, "dblclick", 2);
 
@@ -432,23 +431,24 @@ public sealed partial class DomBridge
     /// Fires a <c>click</c> at <paramref name="hit"/>'s target with the activation behaviour of the
     /// element it activates: a checkbox or a radio button changes before the click is dispatched and
     /// changes back if it is cancelled, and fires <c>input</c> and <c>change</c> when it is not; a
-    /// file input asks the host for its picker (DomBridge/FileInputs.cs); a label clicks its control.
-    /// Answers whether the click was not cancelled.
+    /// label focuses its control and clicks it; a summary opens its details or closes it; a file input asks
+    /// the host for its picker (DomBridge/FileInputs.cs). Answers whether the click was not cancelled, and which
+    /// element is left for the caller to activate, if any: a button or a link, which can be the control of the
+    /// label that was clicked.
     /// </summary>
-    private bool FireClick(InputHit hit, PointerInput input, int detail, int labelDepth)
+    private (bool Allowed, DomElement? Activated) FireClick(InputHit hit, PointerInput input, int detail)
     {
-        var activation = ActivationTargetOf(hit.Target);
+        var activation = ActivationElementOf(hit.Target);
         var undo = PreActivate(activation, out var changed);
 
-        var allowed = FireInputEvent(hit, input, "click", detail);
-        if (!allowed)
+        if (!FireInputEvent(hit, input, "click", detail))
         {
             undo?.Invoke();
-            return false;
+            return (false, null);
         }
 
-        if (activation is null)
-            return true;
+        if (activation is null || IsDisabledFormControl(activation))
+            return (true, null);
 
         if (changed)
         {
@@ -456,49 +456,61 @@ public sealed partial class DomBridge
             MarkUserInteracted(activation);
             FireInputNotification(hit with { Target = activation }, "input", composed: true);
             FireInputNotification(hit with { Target = activation }, "change", composed: false);
+            return (true, null);
         }
-        else if (IsFileInput(activation))
+
+        if (IsLabel(activation))
+        {
+            // The control's click is the label's once more, at the same point and with the same count (measured).
+            DomElement? activated = null;
+            ActivateLabel(activation, hit.Target, FocusOrigin.Pointer, control => RunAsClickOf(control, () =>
+                activated = FireClick(hit with { Target = control }, input, detail).Activated));
+            return (true, activated);
+        }
+
+        if (DetailsOf(activation) is { } details)
+        {
+            ToggleDetails(details);
+            return (true, null);
+        }
+
+        if (IsFileInput(activation))
         {
             RequestFilePick(activation);
-        }
-        else if (labelDepth == 0 &&
-                 activation.TagName.Equals("label", StringComparison.OrdinalIgnoreCase) &&
-                 LabeledControlOf(activation) is { } control &&
-                 !IsInclusiveAncestor(control, hit.Target) &&
-                 !IsDisabledFormControl(control))
-        {
-            // A label's activation clicks the control it labels, which then does what its own click does.
-            FireClick(hit with { Target = control }, input, detail: 0, labelDepth + 1);
+            return (true, null);
         }
 
-        return true;
+        return (true, activation);
     }
 
+    private static bool IsLabel(DomElement element) => element.TagName.Equals("label", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
-    /// The element <paramref name="target"/>'s click activates: the target, or the nearest ancestor
-    /// that does something when clicked -- here, an input or a label. What an input does is for after its
-    /// click, whose listeners can change its type (measured).
+    /// The activation of <paramref name="label"/>, clicked at <paramref name="target"/>: the control it labels is
+    /// focused, if it can be -- one that is not shown is clicked all the same -- and then <paramref name="click"/>
+    /// clicks it, which does what its own click does. A disabled one is neither, nor is one that was clicked itself.
     /// </summary>
-    private static DomElement? ActivationTargetOf(DomElement target)
+    /// <remarks>
+    /// A label whose activation is running does nothing more when it is clicked again (measured): by a listener of
+    /// the control, or through the control, which can be in another label that is for something in this one.
+    /// </remarks>
+    private void ActivateLabel(DomElement label, DomElement target, FocusOrigin origin, Action<DomElement> click)
     {
-        for (var current = target; current != null; current = FlatParentOf(current))
+        if (LabeledControlOf(label) is not { } control || IsInclusiveAncestor(control, target) || !_labelsActivating.Add(label))
+            return;
+
+        try
         {
-            if (current.TagName.Equals("input", StringComparison.OrdinalIgnoreCase) ||
-                current.TagName.Equals("label", StringComparison.OrdinalIgnoreCase))
-            {
-                return current;
-            }
-
-            // An element that is activated itself stops the search: a click on a link inside a label
-            // follows the link, it does not click the label's control.
-            if (current.TagName.Equals("a", StringComparison.OrdinalIgnoreCase) && HasAttr(current, "href") ||
-                current.TagName.Equals("button", StringComparison.OrdinalIgnoreCase))
-            {
-                return null;
-            }
+            if (IsFocusable(control))
+                MoveFocus(GetOwningDocument(control), control, origin);
+            // Looked at only now, for a listener of the focus can disable it.
+            if (!IsDisabledFormControl(control))
+                click(control);
         }
-
-        return null;
+        finally
+        {
+            _labelsActivating.Remove(label);
+        }
     }
 
     private static bool IsCheckable(DomElement element, out bool isRadio)

@@ -122,6 +122,33 @@ public class FilePickRequestTests
     }
 
     /// <summary>
+    /// A label focuses its file input, if that is displayed, clicks it, and then the picker is asked for: once, for
+    /// a script's click on the label as for the user's. An input that a listener of the focus disables is not
+    /// clicked. A label in a summary keeps the click from the details.
+    /// </summary>
+    [Theory]
+    [InlineData("label", "", "", true, "focus true|click true 1|up false")]
+    [InlineData("label", Hidden, "", true, "click true 1|body false")]
+    [InlineData("label", "", "$('up').addEventListener('focus', function () { $('up').disabled = true; });", false, "focus true|body false")]
+    [InlineData("button", "", "$('button').addEventListener('click', function () { $('label').click(); });", true, "focus true|click false 0|up false")]
+    public void ALabelFocusesItsInputBeforeItAsks(string pressed, string attributes, string script, bool asks, string heard)
+    {
+        using var session = Start(
+            "<details id=\"details\"><summary><label id=\"label\" for=\"up\">Upload</label></summary>more</details>" +
+            $"<button id=\"button\">Upload</button><input type=\"file\" id=\"up\" {attributes}>",
+            "$('up').addEventListener('focus', function (e) { note('focus ' + e.isTrusted); });" +
+            "$('up').addEventListener('click', function (e) { note('click ' + e.isTrusted + ' ' + e.detail); });" + script);
+
+        Click(session, pressed);
+
+        Assert.Equal(asks ? 0 : null, session.TakePendingFilePick()?.FileInputIndex);
+        Assert.Null(session.TakePendingFilePick());
+        session.SettleLoadWindow();
+        Run(session, "note((document.activeElement.id || 'body') + ' ' + $('details').open);");
+        Assert.Equal(heard, Notes(session));
+    }
+
+    /// <summary>
     /// A script's click -- on the input or its label, there and then, from a timer or after a promise -- asks for
     /// the picker in answer to the user's click. With no press of the user's it does nothing: not as the page
     /// loads, nor afterwards.
