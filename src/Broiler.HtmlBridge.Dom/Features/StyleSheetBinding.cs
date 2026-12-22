@@ -1,4 +1,5 @@
-﻿using Broiler.CSS;
+﻿using System.Runtime.CompilerServices;
+using Broiler.CSS;
 using Broiler.CSS.Cssom;
 using Broiler.Dom;
 using Broiler.JSeal;
@@ -64,6 +65,18 @@ internal static partial class StyleSheetBinding
     };
 
     /// <summary>
+    /// The rules nested in a rule a page inserted. The consumed parser flattens them out of it
+    /// (<see cref="ParseSingleRule"/>), and they stand behind it in the sheet's rule list, where the cascade
+    /// and the renderer read them. To the page the insert added one rule, so these are not in the CSSOM
+    /// (<see cref="IsCssomVisible"/>), and they leave the list with that one (<see cref="RemoveRuleAt"/>).
+    /// </summary>
+    /// <remarks>
+    /// Keyed on the rule for all sheets, not per sheet: a <c>cloneNode</c> copy of a <c>&lt;style&gt;</c> has
+    /// a list of its own with the same rule objects in it.
+    /// </remarks>
+    private static readonly ConditionalWeakTable<CssRule, object> NestedInInsertedRule = [];
+
+    /// <summary>
     /// <see cref="CssomRuleMetadata.GetRuleType"/>, with <c>@-webkit-keyframes</c> answered as
     /// <see cref="CssomRuleType.Keyframes"/>: Chromium parses it as an alias of <c>@keyframes</c>, and the
     /// consumed metadata matches names exactly.
@@ -81,7 +94,8 @@ internal static partial class StyleSheetBinding
     /// Whether <paramref name="rule"/> is in the CSSOM: every kind the metadata names except
     /// <c>@charset</c>, plus the grouping and opaque at-rules above, each in the form its grammar takes —
     /// <c>@import</c> and <c>@namespace</c> without a block, <c>@layer</c> with or without one, and every
-    /// other at-rule with one. Every other at-rule is not.
+    /// other at-rule with one. Every other at-rule is not, and nor is a rule nested in an inserted one
+    /// (<see cref="NestedInInsertedRule"/>).
     /// </summary>
     /// <remarks>
     /// CSSOM "parse a CSS rule" yields no rule for an at-rule the UA does not support, or for one whose
@@ -99,6 +113,9 @@ internal static partial class StyleSheetBinding
     /// </remarks>
     private static bool IsCssomVisible(CssRule rule)
     {
+        if (NestedInInsertedRule.TryGetValue(rule, out _))
+            return false;
+
         if (rule is not CssAtRule atRule)
             return rule is CssStyleRule;
 
@@ -132,7 +149,8 @@ internal static partial class StyleSheetBinding
     /// <summary>
     /// The model position of the visible rule at <paramref name="cssomIndex"/>, or the model's length when
     /// the index is one past the last visible rule. An insert there lands just before that visible rule, so
-    /// a hidden rule ahead of it — a leading <c>@charset</c> — keeps its place.
+    /// a hidden rule ahead of it — a leading <c>@charset</c>, or a rule nested in the one before — keeps its
+    /// place.
     /// </summary>
     private static int ModelIndexOf(IReadOnlyList<CssRule> rules, int cssomIndex)
     {
@@ -147,6 +165,21 @@ internal static partial class StyleSheetBinding
         }
 
         return rules.Count;
+    }
+
+    /// <summary>
+    /// Removes the visible rule at <paramref name="cssomIndex"/>, with the rules nested in it when it was
+    /// inserted. Those stand right behind it: every insert lands before a visible rule or at the end
+    /// (<see cref="ModelIndexOf"/>), so never between them.
+    /// </summary>
+    private static void RemoveRuleAt(List<CssRule> rules, int cssomIndex)
+    {
+        var start = ModelIndexOf(rules, cssomIndex);
+        var end = start + 1;
+        while (end < rules.Count && NestedInInsertedRule.TryGetValue(rules[end], out _))
+            end++;
+
+        rules.RemoveRange(start, end - start);
     }
 
     /// <summary>
