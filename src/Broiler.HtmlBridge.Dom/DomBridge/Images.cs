@@ -95,13 +95,10 @@ public sealed partial class DomBridge
         if (source is null) return;
 
         var document = GetOwningDocument(element);
-        var frame = FrameOf(element);
         var client = DocumentContextFor(element);
         var request = RequestContext.Subresource(client, RequestDestination.Image,
             CorsSettings.Parse(GetAttr(element, "crossorigin")));
-        var baseUrl = frame is null ? DocumentBaseUrl() : GetSubDocumentBaseUrl(frame);
-        var url = Uri.TryCreate(baseUrl, UriKind.Absolute, out var baseUri) && Uri.TryCreate(baseUri, source, out var resolved)
-            ? resolved.AbsoluteUri : source;
+        var url = ResolveInDocumentOf(element, source);
         var timing = new ResourceTimingRequest("img", client, ResourceTimingSink);
 
         // Like inserted scripts, loading is a due-now host task. The load window sees the work,

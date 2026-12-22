@@ -191,8 +191,7 @@ public sealed partial class DomBridge
     /// The base URL of the same document as <see cref="CurrentScriptDocumentContext"/>: what a relative
     /// URL a script hands to <c>fetch()</c> or <c>sendBeacon</c> resolves against.
     /// </summary>
-    private string CurrentScriptBaseUrl() =>
-        CurrentScriptFrame() is { } container ? GetSubDocumentBaseUrl(container) : DocumentBaseUrl();
+    private string CurrentScriptBaseUrl() => BaseUrlOf(CurrentScriptDomDocument());
 
     /// <summary>
     /// The frame container whose window context is current, or <see langword="null"/> for the top
@@ -224,11 +223,11 @@ public sealed partial class DomBridge
     /// </remarks>
     private Scripting.ModuleClient FrameModuleClient(DomElement container)
     {
-        var policies = GetContentDocument(container) is { } frameDocument &&
-                       _frameScriptPolicies.TryGetValue(frameDocument, out var recorded)
+        var frameDocument = GetContentDocument(container);
+        var policies = frameDocument is not null && _frameScriptPolicies.TryGetValue(frameDocument, out var recorded)
             ? recorded
             : new Scripting.ContentSecurityPolicySet(Csp);
-        return new Scripting.ModuleClient(FrameDocumentContext(container), policies, GetSubDocumentBaseUrl(container));
+        return new Scripting.ModuleClient(FrameDocumentContext(container), policies, BaseUrlOf((DomNode?)frameDocument ?? container));
     }
 
     /// <summary>

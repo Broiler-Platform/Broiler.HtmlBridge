@@ -242,7 +242,7 @@ internal sealed class SubWindowBinding(
         // FrameNavigation). And `location` itself is [PutForwards=href]: `frames[0].location = url`, the
         // commonest way a page drives a frame, assigns the frame's href rather than overwriting the
         // window's property.
-        var locationUrl = new DocumentUrl(GetSubWindowLocationHref(containerElement));
+        var locationUrl = _browsingContexts.UrlOf(containerElement);
         var iframeLocation = LocationBinding.Build(realm, locationUrl, _host.FrameLocationHost(containerElement));
         DefineForwardedLocation(realm, window, iframeLocation);
 
@@ -1128,22 +1128,6 @@ internal sealed class SubWindowBinding(
         }
 
         return null;
-    }
-
-    private string GetSubWindowLocationHref(DomElement containerElement)
-    {
-        if (_browsingContexts.TryGetLocation(containerElement, out var cachedLocation) &&
-            !string.IsNullOrWhiteSpace(cachedLocation))
-        {
-            return cachedLocation;
-        }
-
-        if (string.Equals(containerElement.TagName, "iframe", StringComparison.OrdinalIgnoreCase) &&
-            DomBridgeUtils.HasAttr(containerElement, "srcdoc"))
-            return "about:srcdoc";
-
-        var resolvedUrl = _host.ResolveSubResourceUrl(DomBridgeUtils.GetSubResourceUrl(containerElement), _host.GetInheritedSubDocumentBaseUrl(containerElement));
-        return !string.IsNullOrWhiteSpace(resolvedUrl) ? resolvedUrl : "about:blank";
     }
 
     private double GetSubWindowScrollOffset(DomElement containerElement, bool vertical)
