@@ -757,10 +757,10 @@ public sealed partial class DomBridge
             ? TryGetAttribute(element, "type", out var type) && type.Trim().Equals("reset", StringComparison.OrdinalIgnoreCase)
             : element.TagName.Equals("input", StringComparison.OrdinalIgnoreCase) && InputTypeOf(element) == "reset";
 
-    /// <summary>A control Enter clicks: a button, or an input that is one.</summary>
+    /// <summary>A control Enter clicks: a button, or an input that is one, a file input's among them.</summary>
     private static bool IsButtonLike(DomElement element) =>
         element.TagName.Equals("button", StringComparison.OrdinalIgnoreCase) ||
-        element.TagName.Equals("input", StringComparison.OrdinalIgnoreCase) && InputTypeOf(element) is "submit" or "reset" or "button" or "image";
+        element.TagName.Equals("input", StringComparison.OrdinalIgnoreCase) && InputTypeOf(element) is "submit" or "reset" or "button" or "image" or "file";
 
     /// <summary>A control Space clicks when it comes up: a button, an input that is one, a checkbox, a radio button or the summary of a details.</summary>
     private static bool ActivatedBySpace(DomElement element) =>

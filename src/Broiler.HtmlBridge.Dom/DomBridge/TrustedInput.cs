@@ -453,9 +453,10 @@ public sealed partial class DomBridge
     /// Fires a <c>click</c> at <paramref name="hit"/>'s target with the activation behaviour of the
     /// element it activates: a checkbox or a radio button changes before the click is dispatched and
     /// changes back if it is cancelled, and fires <c>input</c> and <c>change</c> when it is not; a
-    /// label focuses its control and clicks it; a summary opens its details or closes it. Answers whether the
-    /// click was not cancelled, and which element is left for the caller to activate, if any: a button or a
-    /// link, which can be the control of the label that was clicked.
+    /// label focuses its control and clicks it; a summary opens its details or closes it; a file input asks
+    /// the host for its picker (DomBridge/FileInputs.cs). Answers whether the click was not cancelled, and which
+    /// element is left for the caller to activate, if any: a button or a link, which can be the control of the
+    /// label that was clicked.
     /// </summary>
     private (bool Allowed, DomElement? Activated) FireClick(InputHit hit, PointerInput input, int detail)
     {
@@ -492,6 +493,12 @@ public sealed partial class DomBridge
         if (DetailsOf(activation) is { } details)
         {
             ToggleDetails(details);
+            return (true, null);
+        }
+
+        if (IsFileInput(activation))
+        {
+            RequestFilePick(activation);
             return (true, null);
         }
 
