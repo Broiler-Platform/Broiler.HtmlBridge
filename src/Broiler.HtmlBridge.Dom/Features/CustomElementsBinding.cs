@@ -65,6 +65,14 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// <c>&lt;button is="fancy-b"&gt;</c>. Measured against Chromium, both halves.
 /// </para>
 /// <para>
+/// <b>Each document has definitions of its own</b>, as each window has its <c>customElements</c>. The one object
+/// the realm has answers for the document whose script is running, as <c>localStorage</c> does. There was one set
+/// for all of them: a name a frame's script defined upgraded the page's elements of that name, handing them to
+/// the class -- of a frame of another origin too -- and none of the frame's own. And whoever's script touched the
+/// element, its reactions ran as that document's: they are the script of the document that defined them, and
+/// run as it.
+/// </para>
+/// <para>
 /// The JavaScript vocabulary is JSEAL's (<see cref="IJsRealm"/>), and no member here is engine-typed.
 /// <c>DomBridge/Hosts.Documents.cs</c> calls <see cref="CreateDefinedElement"/> directly
 /// for an <c>IDocumentFactoryHost</c> that answers a <see cref="JsValue"/> too.
@@ -74,10 +82,29 @@ internal sealed partial class CustomElementsBinding(ICustomElementsHost host)
 {
     private readonly ICustomElementsHost _host = host;
 
-    /// <summary>The definitions, by tag name.</summary>
-    private readonly Dictionary<string, CustomElementDefinition> _byName = new(StringComparer.Ordinal);
+    /// <summary>One document's definitions.</summary>
+    private sealed class Registry
+    {
+        /// <summary>The definitions, by tag name.</summary>
+        public Dictionary<string, CustomElementDefinition> ByName { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>The same definitions by constructor, so <c>getName</c> and the base's callback can
+        /// <summary>
+        /// <c>whenDefined</c> resolvers waiting on a name that is not defined yet — the realm's own
+        /// settle functions, held directly rather than wrapped in a function object no page can reach.
+        /// </summary>
+        public Dictionary<string, List<Action<JsValue>>> WhenDefined { get; } = new(StringComparer.Ordinal);
+    }
+
+    private readonly Dictionary<DomDocument, Registry> _registries = new(ReferenceEqualityComparer.Instance);
+
+    private Registry RegistryOf(DomDocument document)
+    {
+        if (!_registries.TryGetValue(document, out var registry))
+            _registries[document] = registry = new Registry();
+        return registry;
+    }
+
+    /// <summary>The definitions of every document by constructor, so <c>getName</c> and the base's callback can
     /// go the other way. One constructor may define only one element (HTML §4.13.4).</summary>
     /// <remarks>
     /// Keyed on the handle rather than on the engine object behind it, which is the same question:
@@ -92,12 +119,6 @@ internal sealed partial class CustomElementsBinding(ICustomElementsHost host)
     /// element that already exists.
     /// </summary>
     private readonly List<DomElement> _constructionStack = [];
-
-    /// <summary>
-    /// <c>whenDefined</c> resolvers waiting on a name that is not defined yet — the realm's own
-    /// settle functions, held directly rather than wrapped in a function object no page can reach.
-    /// </summary>
-    private readonly Dictionary<string, List<Action<JsValue>>> _whenDefined = new(StringComparer.Ordinal);
 
     /// <summary>
     /// The <em>is value</em> of an element that has one without carrying an <c>is</c> content
@@ -116,8 +137,10 @@ internal sealed partial class CustomElementsBinding(ICustomElementsHost host)
     /// One definition. <paramref name="Name"/> is the custom element name the registry is keyed by;
     /// <paramref name="LocalName"/> is the tag an element of it actually has — the same string for an
     /// autonomous element, and the <c>extends</c> option's value for a customized built-in.
+    /// <paramref name="Document"/> is the one whose script defined it.
     /// </summary>
     private sealed record CustomElementDefinition(
+        DomDocument Document,
         string Name,
         string LocalName,
         JsValue Constructor,
@@ -134,12 +157,12 @@ internal sealed partial class CustomElementsBinding(ICustomElementsHost host)
 
     /// <summary>Whether the element is a custom element — the gate <c>attachInternals</c> applies,
     /// which a browser refuses for an ordinary one.</summary>
-    internal bool IsCustom(DomElement element) => _upgraded.Contains(element);
+    internal bool IsCustom(DomElement element) => _upgraded.ContainsKey(element);
 
     /// <summary>Whether the element is an upgraded custom element whose definition declared
     /// <c>static formAssociated = true</c>.</summary>
     internal bool IsFormAssociated(DomElement element) =>
-        _upgraded.Contains(element) && DefinitionFor(element) is { FormAssociated: true };
+        _upgraded.TryGetValue(element, out var definition) && definition.FormAssociated;
 
     /// <summary>
     /// The element's <em>is value</em>: the name of the definition it claims to belong to, or
@@ -169,7 +192,8 @@ internal sealed partial class CustomElementsBinding(ICustomElementsHost host)
         _isValues.TryGetValue(element, out var recorded) ? recorded : null;
 
     /// <summary>
-    /// The definition <paramref name="element"/> belongs to, or <see langword="null"/>.
+    /// The definition <paramref name="element"/> is to be upgraded with, or <see langword="null"/>: one of its
+    /// document's.
     /// </summary>
     /// <remarks>
     /// An is value is authoritative when there is one: it selects the definition, and the definition
@@ -182,16 +206,19 @@ internal sealed partial class CustomElementsBinding(ICustomElementsHost host)
     /// </remarks>
     private CustomElementDefinition? DefinitionFor(DomElement element)
     {
+        if (!_registries.TryGetValue(_host.DefiningDocumentOf(element), out var registry))
+            return null;
+
         var tag = DomBridgeUtils.AsciiToLower(element.TagName);
         if (IsValueOf(element) is { } isValue)
         {
-            return _byName.TryGetValue(isValue, out var customized) &&
+            return registry.ByName.TryGetValue(isValue, out var customized) &&
                    string.Equals(customized.LocalName, tag, StringComparison.Ordinal)
                 ? customized
                 : null;
         }
 
-        return _byName.TryGetValue(tag, out var autonomous) && !autonomous.IsCustomizedBuiltIn
+        return registry.ByName.TryGetValue(tag, out var autonomous) && !autonomous.IsCustomizedBuiltIn
             ? autonomous
             : null;
     }
@@ -212,6 +239,8 @@ internal sealed partial class CustomElementsBinding(ICustomElementsHost host)
         }
 
         var constructor = call[1];
+        var document = _host.ScriptDocument;
+        var registry = RegistryOf(document);
 
         if (!IsValidCustomElementName(name))
         {
@@ -229,7 +258,7 @@ internal sealed partial class CustomElementsBinding(ICustomElementsHost host)
             localName = ResolveExtends(realm, realm.ToJsString(extends));
         }
 
-        if (_byName.ContainsKey(name))
+        if (registry.ByName.ContainsKey(name))
         {
             throw realm.DomError(
                 "NotSupportedError",
@@ -256,6 +285,7 @@ internal sealed partial class CustomElementsBinding(ICustomElementsHost host)
         var formAssociated = realm.GetProperty(constructor, "formAssociated").AsBoolean;
 
         var definition = new CustomElementDefinition(
+            document,
             name,
             localName,
             constructor,
@@ -263,11 +293,11 @@ internal sealed partial class CustomElementsBinding(ICustomElementsHost host)
             hasAttributeChangedCallback,
             formAssociated);
 
-        _byName[name] = definition;
+        registry.ByName[name] = definition;
         _byConstructor[constructor] = definition;
 
         UpgradeDefined(definition);
-        ResolveWhenDefined(name, constructor);
+        ResolveWhenDefined(registry, name, constructor);
         return JsValue.Undefined;
     }
 
@@ -334,11 +364,12 @@ internal sealed partial class CustomElementsBinding(ICustomElementsHost host)
     internal JsValue Get(in JsCall call)
     {
         var name = call.Length > 0 ? call.Realm.ToJsString(call[0]) : string.Empty;
-        return _byName.TryGetValue(name, out var definition) ? definition.Constructor : JsValue.Undefined;
+        return RegistryOf(_host.ScriptDocument).ByName.TryGetValue(name, out var definition) ? definition.Constructor : JsValue.Undefined;
     }
 
     internal JsValue GetName(in JsCall call) =>
-        call.Length > 0 && call[0].IsObject && _byConstructor.TryGetValue(call[0], out var definition)
+        call.Length > 0 && call[0].IsObject && _byConstructor.TryGetValue(call[0], out var definition) &&
+        ReferenceEquals(definition.Document, _host.ScriptDocument)
             ? JsValue.String(definition.Name)
             : JsValue.Null;
 
@@ -363,7 +394,8 @@ internal sealed partial class CustomElementsBinding(ICustomElementsHost host)
             return rejected;
         }
 
-        if (_byName.TryGetValue(name, out var defined))
+        var registry = RegistryOf(_host.ScriptDocument);
+        if (registry.ByName.TryGetValue(name, out var defined))
         {
             var already = realm.NewPromise(out var settle, out _);
             settle(defined.Constructor);
@@ -371,15 +403,15 @@ internal sealed partial class CustomElementsBinding(ICustomElementsHost host)
         }
 
         var promise = realm.NewPromise(out var resolve, out _);
-        if (!_whenDefined.TryGetValue(name, out var waiting))
-            _whenDefined[name] = waiting = [];
+        if (!registry.WhenDefined.TryGetValue(name, out var waiting))
+            registry.WhenDefined[name] = waiting = [];
         waiting.Add(resolve);
         return promise;
     }
 
-    private void ResolveWhenDefined(string name, JsValue constructor)
+    private static void ResolveWhenDefined(Registry registry, string name, JsValue constructor)
     {
-        if (!_whenDefined.Remove(name, out var waiting))
+        if (!registry.WhenDefined.Remove(name, out var waiting))
             return;
 
         foreach (var resolve in waiting)
@@ -400,5 +432,33 @@ internal sealed partial class CustomElementsBinding(ICustomElementsHost host)
         }
 
         return JsValue.Undefined;
+    }
+
+    /// <summary>
+    /// Forgets what <paramref name="document"/>'s scripts defined and the elements it made custom: its frame shows
+    /// another document now, and no script runs for it any more.
+    /// </summary>
+    internal void Forget(DomDocument document)
+    {
+        if (!_registries.Remove(document))
+            return;
+
+        foreach (var (constructor, definition) in _byConstructor.ToList())
+        {
+            if (ReferenceEquals(definition.Document, document))
+                _byConstructor.Remove(constructor);
+        }
+
+        foreach (var (element, definition) in _upgraded.ToList())
+        {
+            if (!ReferenceEquals(definition.Document, document))
+                continue;
+
+            _upgraded.Remove(element);
+            _isValues.Remove(element);
+            _formAssociated.Remove(element);
+            _formOwners.Remove(element);
+            _disabled.Remove(element);
+        }
     }
 }

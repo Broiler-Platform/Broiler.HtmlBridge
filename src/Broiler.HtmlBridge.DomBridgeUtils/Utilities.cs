@@ -87,15 +87,21 @@ public static partial class DomBridgeUtils
     /// The canonical <see cref="DomDocument"/> that owns <paramref name="node"/>. For a connected node
     /// this is the absolute tree root: a (sub-)document root is a canonical <see cref="DomDocument"/>,
     /// so ownership is derived from tree position — no parallel <c>OwnerDocRoot</c> field. A detached
-    /// node falls back to the canonical owner-document set at construction/adoption (a sub-document's
-    /// <c>createElement</c> node was adopted into its content document; every other node was minted
-    /// from the main <c>_document</c>).
+    /// node falls back to the canonical owner-document its tree's root was given at construction or
+    /// adoption: a sub-document's <c>createElement</c> node was adopted into its content document, and a
+    /// constructor, a range or an <c>implementation</c> makes its node in the document it goes by
+    /// (<c>DomBridge/DocumentOwnership.cs</c>). What the bridge mints for itself is the main
+    /// <c>_document</c>'s until it is inserted.
     /// </summary>
-    internal static DomDocument GetOwningDocument(DomNode node) =>
+    internal static DomDocument GetOwningDocument(DomNode node)
+    {
         // The absolute-root walk is canonical DomNode.GetRootNode() (the identical `while ParentNode`
         // climb, and on from a shadow root to its host); a connected node roots to its DomDocument, a
-        // detached one falls back to the canonical owner-document set at construction/adoption.
-        node.GetRootNode(composed: true) as DomDocument ?? node.OwnerDocument;
+        // detached one falls back to the canonical owner-document set at construction/adoption. The root's,
+        // not the node's: adoption does not reach a host's shadow tree, which keeps the document it had.
+        var root = node.GetRootNode(composed: true);
+        return root as DomDocument ?? root.OwnerDocument;
+    }
 }
 
 public static partial class DomBridgeUtils

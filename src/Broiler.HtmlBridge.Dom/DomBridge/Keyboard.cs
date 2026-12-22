@@ -90,7 +90,7 @@ public sealed partial class DomBridge
             if (FocusedElementIn(FocusedDocument) is not null && !_focusVisible)
             {
                 _focusVisible = true;
-                NoteUserActionStateChange();
+                NoteFocusStateChange();
             }
 
             if (input.Key != "Escape")
@@ -177,7 +177,7 @@ public sealed partial class DomBridge
         if (!FireKeyEvent(focused, "keypress", input, 13, charCode: 13, "Enter"))
             return new KeyboardInputResult(true, true);
 
-        if (IsButtonLike(focused))
+        if (IsButtonLike(focused) || DetailsOf(focused) is not null)
         {
             ClickByKeyboard(focused, input);
             return new KeyboardInputResult(true, false) { Handled = true };
@@ -347,7 +347,7 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// A click a key made -- Enter, or Space released -- at <paramref name="element"/>, with the click's
-    /// activation: a checkbox or a radio button changes, a label clicks its control, and, which a
+    /// activation: a checkbox or a radio button changes, a summary opens its details, and, which a
     /// pointer's click leaves to the host, a submit or reset button acts on its form and a link is
     /// followed.
     /// </summary>
@@ -365,7 +365,7 @@ public sealed partial class DomBridge
             MetaKey = key.MetaKey,
         };
 
-        if (!FireClick(hit, input, detail: 0, labelDepth: 0) || !element.IsConnected)
+        if (FireClick(hit, input, detail: 0).Activated is null || !element.IsConnected)
             return;
 
         if (IsHyperlink(element))
@@ -381,7 +381,7 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Follows a link the user activated from the keyboard: its document's location -- or for
+    /// Follows a link the user activated from the keyboard, or in an image map: its document's location -- or for
     /// <c>target="_top"</c> and <c>"_parent"</c> those windows' -- is assigned its URL, as that
     /// document's script, so a frame's link navigates the frame.
     /// </summary>
@@ -646,22 +646,16 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Dispatches <paramref name="evt"/> at <paramref name="target"/> as its window's script, as the end of
+    /// Dispatches <paramref name="evt"/> at <paramref name="target"/> as its document's script, as the end of
     /// a task: the microtask checkpoint follows, unless a script's call fired it (DomBridge/ScriptActivation.cs).
     /// Answers whether it was not cancelled.
     /// </summary>
     private bool DispatchKeyboardEvent(DomElement target, JsValue evt)
     {
         var allowed = true;
-        void Dispatch() => allowed = _eventDispatch.DispatchEventOnElement(target, evt).AsBoolean;
-
-        var window = WindowOfDocument(GetOwningDocument(target));
         try
         {
-            if (window.IsObject && _browsingContexts.IsSubWindow(window))
-                RunWithWindowContext(window, Dispatch);
-            else
-                Dispatch();
+            allowed = DispatchAsScriptOfTarget(target, evt);
         }
         catch (Exception ex)
         {
@@ -757,15 +751,14 @@ public sealed partial class DomBridge
             ? TryGetAttribute(element, "type", out var type) && type.Trim().Equals("reset", StringComparison.OrdinalIgnoreCase)
             : element.TagName.Equals("input", StringComparison.OrdinalIgnoreCase) && InputTypeOf(element) == "reset";
 
-    /// <summary>A control Enter clicks: a button, or an input that is one.</summary>
+    /// <summary>A control Enter clicks: a button, or an input that is one, a file input's among them.</summary>
     private static bool IsButtonLike(DomElement element) =>
         element.TagName.Equals("button", StringComparison.OrdinalIgnoreCase) ||
-        element.TagName.Equals("input", StringComparison.OrdinalIgnoreCase) && InputTypeOf(element) is "submit" or "reset" or "button" or "image";
+        element.TagName.Equals("input", StringComparison.OrdinalIgnoreCase) && InputTypeOf(element) is "submit" or "reset" or "button" or "image" or "file";
 
-    /// <summary>A control Space clicks when it comes up: a button, an input that is one, a checkbox or a radio button.</summary>
+    /// <summary>A control Space clicks when it comes up: a button, an input that is one, a checkbox, a radio button or the summary of a details.</summary>
     private static bool ActivatedBySpace(DomElement element) =>
-        IsButtonLike(element) || IsCheckable(element, out _) ||
-        element.TagName.Equals("summary", StringComparison.OrdinalIgnoreCase);
+        IsButtonLike(element) || IsCheckable(element, out _) || DetailsOf(element) is not null;
 
     private static bool IsModifierKey(string key) =>
         key is "Shift" or "Control" or "Alt" or "AltGraph" or "Meta" or "CapsLock" or "NumLock" or "ScrollLock" or "Fn" or "OS";

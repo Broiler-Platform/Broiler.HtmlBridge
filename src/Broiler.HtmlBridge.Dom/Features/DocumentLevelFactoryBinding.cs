@@ -7,7 +7,7 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// <c>createDocumentType</c>, <c>createDocument</c>, <c>createHTMLDocument</c> — co-located as an
 /// HtmlBridge feature module, completing the factory surface begun in
 /// <see cref="DocumentFactoryBinding"/>. Each constructs a canonical DOM node/tree through the
-/// <see cref="IDocumentLevelFactoryHost"/> funnels (a browsing-context <c>DomDocument</c> root for the
+/// <see cref="IDocumentLevelFactoryHost"/> funnels (a <c>DomDocument</c> root of its own for the
 /// two document factories) and returns its JS wrapper. Name validation is asked of the host (it raises
 /// the <c>DOMException</c> against the realm's own <c>DOMException</c> constructor) and the neutral
 /// tree helper <c>SetParent</c> is the bridge's <c>internal static</c> helper, called directly.
@@ -54,7 +54,7 @@ internal static class DocumentLevelFactoryBinding
             host.ValidateQualifiedName(qName, ns);
 
         // A createDocument root is a canonical DomDocument.
-        var docRoot = host.CreateBrowsingContextDocument();
+        var docRoot = host.CreateScriptMadeDocument();
 
         // Append the doctype if provided — a DocumentType is a legitimate canonical child of a
         // DomDocument. (Reverse-lookup of the argument's wrapper to its canonical node.)
@@ -79,7 +79,7 @@ internal static class DocumentLevelFactoryBinding
 
         // A createHTMLDocument root is a canonical DomDocument; doctype
         // + <html> are appended as canonical document children, so the owner derives from tree position.
-        var docRoot = host.CreateBrowsingContextDocument();
+        var docRoot = host.CreateScriptMadeDocument();
         var doctype = host.CreateBridgeDocumentType("html", string.Empty, string.Empty);
         docRoot.AppendChild(doctype);
 

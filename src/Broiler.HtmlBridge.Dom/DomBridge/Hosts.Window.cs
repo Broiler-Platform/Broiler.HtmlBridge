@@ -33,6 +33,8 @@ public sealed partial class DomBridge : Dom.Features.ILocationHost
         return pending;
     }
 
+    string Dom.Features.ILocationHost.BaseUrl => CurrentScriptBaseUrl();
+
     void Dom.Features.ILocationHost.RequestNavigation(NavigationRequest request)
         => RequestNavigation(request);
 
@@ -174,7 +176,7 @@ public sealed partial class DomBridge : Dom.Features.IVisualViewportEventTargetH
     void Dom.Features.IVisualViewportEventTargetHost.AddVisualViewportScrollListener(JsValue listener)
     {
         if (listener.IsFunction)
-            _eventTargets.AddVisualViewportScrollListener(listener);
+            _eventTargets.AddVisualViewportScrollListener(listener, CurrentScriptDomDocument());
     }
 
     void Dom.Features.IVisualViewportEventTargetHost.RemoveVisualViewportScrollListener(JsValue listener)
@@ -498,8 +500,7 @@ public sealed partial class DomBridge : IWorkerHost
     WorkerScriptSource IWorkerHost.ResolveWorkerSource(string specifier)
     {
         var client = CurrentScriptDocumentContext();
-        var baseUrl = CurrentScriptBaseUrl();
-        var url = Internal.Scripting.UrlResolver.Resolve(specifier, baseUrl);
+        var url = Internal.Scripting.UrlResolver.Resolve(specifier, CurrentScriptBaseUrl());
         if (url is null)
             return new WorkerScriptSource.LocalFile();
 
@@ -511,7 +512,7 @@ public sealed partial class DomBridge : IWorkerHost
                     $"Script at '{url.AbsoluteUri}' cannot be accessed from origin '{client.Origin}'.");
             }
 
-            return AllowsWorker(url.AbsoluteUri, baseUrl)
+            return AllowsWorker(url.AbsoluteUri)
                 ? new WorkerScriptSource.Network(url, client)
                 : new WorkerScriptSource.Refused(
                     $"Creating a worker from '{url.AbsoluteUri}' violates the document's Content Security Policy.");
@@ -519,7 +520,7 @@ public sealed partial class DomBridge : IWorkerHost
 
         if (string.Equals(url.Scheme, "data", StringComparison.OrdinalIgnoreCase))
         {
-            if (!AllowsWorker(url.AbsoluteUri, baseUrl))
+            if (!AllowsWorker(url.AbsoluteUri))
                 return new WorkerScriptSource.Refused("Creating a worker from a data: URL violates the document's Content Security Policy.");
 
             // A data: worker has an opaque origin of its own, so what it imports is never its
@@ -531,7 +532,7 @@ public sealed partial class DomBridge : IWorkerHost
 
         if (string.Equals(url.Scheme, "blob", StringComparison.OrdinalIgnoreCase))
         {
-            if (!AllowsWorker(url.AbsoluteUri, baseUrl))
+            if (!AllowsWorker(url.AbsoluteUri))
                 return new WorkerScriptSource.Refused("Creating a worker from a blob: URL violates the document's Content Security Policy.");
 
             // A blob: URL is the page's own object URL; its origin is its creator's.
@@ -541,16 +542,17 @@ public sealed partial class DomBridge : IWorkerHost
         }
 
         // A file, read by ResolveWorkerScript -- and only for a document that may read local files.
-        return AllowsWorker(url.AbsoluteUri, baseUrl)
+        return AllowsWorker(url.AbsoluteUri)
             ? new WorkerScriptSource.LocalFile()
             : new WorkerScriptSource.Refused(
                 $"Creating a worker from '{url.AbsoluteUri}' violates the document's Content Security Policy.");
 
-        // The running document's policies: a frame's own, or the page's.
-        bool AllowsWorker(string workerUrl, string documentUrl) =>
+        // The running document's policies: a frame's own, or the page's. 'self' is the document's URL, and
+        // not its base, which a <base> may have moved.
+        bool AllowsWorker(string workerUrl) =>
             CurrentScriptModuleClient() is { } frame
-                ? frame.Policies.AllowsWorker(workerUrl, frame.BaseUrl)
-                : Csp is null || Csp.AllowsWorker(workerUrl, documentUrl);
+                ? frame.Policies.AllowsWorker(workerUrl, frame.SelfUrl)
+                : Csp is null || Csp.AllowsWorker(workerUrl, client.DocumentUrl.AbsoluteUri);
     }
 
     /// <summary>
@@ -905,7 +907,7 @@ public sealed partial class DomBridge : Dom.Features.IEventTargetHost
 
     JsValue Dom.Features.IEventTargetHost.WindowWrapper => WindowHandle;
 
-    void Dom.Features.IEventTargetHost.FocusElement(DomElement element) => FocusElement(element);
+    void Dom.Features.IEventTargetHost.FocusElement(DomElement element, bool preventScroll) => FocusElement(element, preventScroll);
 
     void Dom.Features.IEventTargetHost.BlurElement(DomElement element) => BlurElement(element);
 }

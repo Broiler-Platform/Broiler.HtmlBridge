@@ -68,7 +68,7 @@ public sealed partial class DomBridge : Dom.Features.IDocumentFactoryHost
     // IsObject filter is kept rather than delegating outright, so a non-object answer still reads as
     // "nothing matched" instead of reaching a caller that expects a wrapper.
     JsValue Dom.Features.IDocumentFactoryHost.CreateDefinedCustomElement(string tagName, string? isValue) =>
-        CustomElements.CreateDefinedElement(tagName, isValue) is { IsObject: true } upgraded
+        CustomElements.CreateDefinedElement(_document, tagName, isValue) is { IsObject: true } upgraded
             ? upgraded
             : JsValue.Missing;
 
@@ -116,7 +116,7 @@ public sealed partial class DomBridge : Dom.Features.IDocumentFactoryHost
 
 // Explicit IDocumentLevelFactoryHost implementation for the DocumentLevelFactoryBinding feature
 // module: the bridge exposes the JS-wrapper factory and reverse lookup, the
-// node-construction funnels, the browsing-context document-root factory, the sub-document builder and
+// node-construction funnels, the factory for a document a script makes, the sub-document builder and
 // the two name validations via explicit interface members, so the module never reaches an arbitrary
 // bridge private field and the public surface is unchanged.
 //
@@ -141,8 +141,8 @@ public sealed partial class DomBridge : Dom.Features.IDocumentLevelFactoryHost
     DomElement Dom.Features.IDocumentLevelFactoryHost.CreateBridgeElementNS(string? namespaceUri, string tagName)
         => CreateBridgeElementNS(namespaceUri, tagName);
 
-    DomDocument Dom.Features.IDocumentLevelFactoryHost.CreateBrowsingContextDocument()
-        => CreateBrowsingContextDocument();
+    DomDocument Dom.Features.IDocumentLevelFactoryHost.CreateScriptMadeDocument()
+        => CreateScriptMadeDocument(_document);
 
     // Build answers the handle.
     JsValue Dom.Features.IDocumentLevelFactoryHost.BuildDocument(DomNode docRoot)
@@ -281,7 +281,7 @@ public sealed partial class DomBridge : ISubDocumentHost
     DomComment ISubDocumentHost.CreateComment(string data) => CreateBridgeCommentNode(data);
     DomDocumentType ISubDocumentHost.CreateDocumentType(string name, string publicId, string systemId) =>
         CreateBridgeDocumentType(name, publicId, systemId);
-    DomDocument ISubDocumentHost.CreateBrowsingContextDocument() => CreateBrowsingContextDocument();
+    DomDocument ISubDocumentHost.CreateScriptMadeDocument(DomNode creator) => CreateScriptMadeDocument(creator);
 
     // The three collection seams are straight forwards: both builders mint in a realm and speak in
     // handles, so the wrapper list the module produces is the list the collection holds and the named
@@ -306,6 +306,9 @@ public sealed partial class DomBridge : ISubDocumentHost
 
     IReadOnlyList<DomElement> ISubDocumentHost.HitTestDocumentPoint(DomNode docRoot, double x, double y) =>
         ElementsAt(docRoot, x, y);
+
+    DomElement? ISubDocumentHost.ElementFromPoint(DomNode docRoot, double x, double y) =>
+        ElementAt(docRoot, x, y);
 
     JsValue ISubDocumentHost.BuildStyleSheetObject(DomElement styleElement) =>
         BuildStyleSheet(styleElement);
@@ -431,14 +434,7 @@ public sealed partial class DomBridge : ISubWindowHost
 
     DomDocument? ISubWindowHost.GetContentDocument(DomElement container) => GetContentDocument(container);
 
-    DomElement? ISubWindowHost.GetFrameForContentDocument(DomNode? owningDocument) =>
-        GetFrameForContentDocument(owningDocument);
-
-    string ISubWindowHost.ResolveSubResourceUrl(string resourceUrl, string? baseUrl) =>
-        ResolveSubResourceUrl(resourceUrl, baseUrl);
-
-    string ISubWindowHost.GetInheritedSubDocumentBaseUrl(DomElement container) =>
-        GetInheritedSubDocumentBaseUrl(container);
+    DomElement? ISubWindowHost.ParentFrameOf(DomElement container) => FrameOf(container);
 
     double ISubWindowHost.GetElementScrollOffset(DomElement element, bool vertical) =>
         GetElementScrollOffset(element, vertical);

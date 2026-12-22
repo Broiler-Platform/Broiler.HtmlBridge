@@ -7,11 +7,11 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// <see cref="SubDocumentBinding"/> — the <c>document.implementation</c> factories
 /// (<c>createDocumentType</c>/<c>createDocument</c>/<c>createHTMLDocument</c>) and the sub-document's
 /// <c>createTreeWalker</c>/<c>createNodeIterator</c>. The created documents are canonical
-/// <see cref="DomDocument"/> browsing-context roots wrapped by <see cref="Build"/>.
+/// <see cref="DomDocument"/> roots, wrapped by <see cref="Build"/>, that go by this one.
 /// </summary>
 internal sealed partial class SubDocumentBinding
 {
-    private JsValue CreateDocumentType(in JsCall call)
+    private JsValue CreateDocumentType(DomNode docRoot, in JsCall call)
     {
         if (call.Length < 3)
         {
@@ -27,10 +27,12 @@ internal sealed partial class SubDocumentBinding
         var systemId = call.Realm.ToJsString(call[2]);
         _host.ValidateElementName(qualifiedName);
         var dt = _host.CreateDocumentType(qualifiedName, publicId, systemId);
+        // Its node document is the one this implementation belongs to (DOM §4.5.1).
+        _host.AdoptDetachedNode(dt, docRoot);
         return _host.ToJsObject(dt);
     }
 
-    private JsValue CreateDocument(in JsCall call)
+    private JsValue CreateDocument(DomNode docRoot, in JsCall call)
     {
         var ns = call.Length > 0 && !call[0].IsNullish ? call.Realm.ToJsString(call[0]) : null;
         var qName = call.Length > 1 && !call[1].IsNullish ? call.Realm.ToJsString(call[1]) : null;
@@ -42,7 +44,7 @@ internal sealed partial class SubDocumentBinding
             _host.ValidateQualifiedName(qName, ns);
         // A createDocument root is a canonical DomDocument, and structural nodes are appended under
         // it, so GetOwningDocument derives their owner from tree position — no OwnerDocRoot.
-        var subDocRoot = _host.CreateBrowsingContextDocument();
+        var subDocRoot = _host.CreateScriptMadeDocument(docRoot);
         if (doctypeArg.IsObject && _host.FindNode(doctypeArg) is { } dtNode)
             subDocRoot.AppendChild(dtNode);
 
@@ -57,13 +59,13 @@ internal sealed partial class SubDocumentBinding
         return Build(subDocRoot);
     }
 
-    private JsValue CreateHTMLDocument(in JsCall call)
+    private JsValue CreateHTMLDocument(DomNode docRoot, in JsCall call)
     {
         var subTitle = call.Length > 0 && !call[0].IsNullish ? call.Realm.ToJsString(call[0]) : null;
         // A createHTMLDocument root is a canonical DomDocument; doctype + <html> are appended as
         // canonical document children, so GetOwningDocument derives their owner from tree position
         // — no OwnerDocRoot.
-        var subDocRoot = _host.CreateBrowsingContextDocument();
+        var subDocRoot = _host.CreateScriptMadeDocument(docRoot);
         var dt = _host.CreateDocumentType("html", string.Empty, string.Empty);
         subDocRoot.AppendChild(dt);
         // "http://www.w3.org/1999/xhtml" is the default HTML namespace the funnel applies.

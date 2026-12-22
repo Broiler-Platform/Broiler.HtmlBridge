@@ -57,8 +57,9 @@ internal sealed class BrowsingContextManager
     // A navigated frame's window, emptied, until its next document is built into it.
     private readonly Dictionary<DomElement, JsValue> _retiredSubWindows = [];
 
-    // Per-container location / base-URL caches.
-    private readonly Dictionary<DomElement, string> _subDocumentLocations = [];
+    // The URL of the document each container shows, which the frame's Location and History share and
+    // move; and, for a document that is at no address of its own, the base URL it inherited.
+    private readonly Dictionary<DomElement, Features.DocumentUrl> _subDocumentUrls = [];
     private readonly Dictionary<DomElement, string> _subDocumentBaseUrls = [];
 
     // Load-state marks.
@@ -93,6 +94,14 @@ internal sealed class BrowsingContextManager
     /// <see cref="WindowContextManager.RunWithWindowContext"/> saves and restores it as it stands.
     /// </remarks>
     public JsValue CurrentWindowOverride { get; set; }
+
+    /// <summary>The document whose script is running in that window's context, or <see langword="null"/>
+    /// for the top document's. Set with it by <see cref="WindowContextManager.RunWithWindowContext"/>.</summary>
+    /// <remarks>
+    /// Kept rather than looked up by the window's container: a frame's script goes on running after another
+    /// document's has given the frame a new <c>srcdoc</c>, and it is still the old document's script.
+    /// </remarks>
+    public DomDocument? CurrentScriptDocument { get; set; }
 
     // ── Sub-document JS-object identity ──────────────────────────────────────
     public bool TryGetSubDocument(DomElement container, out JsValue subDocument) =>
@@ -147,14 +156,41 @@ internal sealed class BrowsingContextManager
         _retiredSubWindows.Remove(container, out subWindow);
 
     // ── Location / base-URL caches ───────────────────────────────────────────
-    public bool TryGetLocation(DomElement container, out string location) =>
-        _subDocumentLocations.TryGetValue(container, out location!);
-    public void SetLocation(DomElement container, string location) =>
-        _subDocumentLocations[container] = location;
-    public bool TryGetBaseUrl(DomElement container, out string baseUrl) =>
+    /// <summary>The URL of the document <paramref name="container"/> shows, as it is now.</summary>
+    public bool TryGetLocation(DomElement container, out string location)
+    {
+        var known = _subDocumentUrls.TryGetValue(container, out var url);
+        location = known ? url!.Href : string.Empty;
+        return known;
+    }
+
+    /// <summary>Puts <paramref name="container"/>'s next document at <paramref name="location"/>.</summary>
+    /// <param name="container">The frame.</param>
+    /// <param name="location">The document's URL.</param>
+    /// <param name="inheritedBaseUrl">What its relative URLs resolve against when that is not its URL.</param>
+    public void SetLocation(DomElement container, string location, string? inheritedBaseUrl = null)
+    {
+        _subDocumentUrls[container] = new Features.DocumentUrl(location);
+        if (inheritedBaseUrl is null)
+            _subDocumentBaseUrls.Remove(container);
+        else
+            _subDocumentBaseUrls[container] = inheritedBaseUrl;
+    }
+
+    /// <summary>
+    /// The URL that the Location and the History of the document <paramref name="container"/> shows share:
+    /// <c>about:blank</c> for one that was put nowhere.
+    /// </summary>
+    public Features.DocumentUrl UrlOf(DomElement container)
+    {
+        if (!_subDocumentUrls.TryGetValue(container, out var url))
+            _subDocumentUrls[container] = url = new Features.DocumentUrl("about:blank");
+        return url;
+    }
+
+    /// <summary>The base URL the document <paramref name="container"/> shows inherited, when it is at no address of its own.</summary>
+    public bool TryGetInheritedBaseUrl(DomElement container, out string baseUrl) =>
         _subDocumentBaseUrls.TryGetValue(container, out baseUrl!);
-    public void SetBaseUrl(DomElement container, string baseUrl) =>
-        _subDocumentBaseUrls[container] = baseUrl;
 
     // ── Browsing-context names ───────────────────────────────────────────────
     /// <summary>
@@ -233,7 +269,7 @@ internal sealed class BrowsingContextManager
         _subDocuments.Remove(container);
         if (_subWindows.Remove(container, out var window))
             _retiredSubWindows[container] = window;
-        _subDocumentLocations.Remove(container);
+        _subDocumentUrls.Remove(container);
         _subDocumentBaseUrls.Remove(container);
         _objectContents.Remove(container);
     }
@@ -248,6 +284,7 @@ internal sealed class BrowsingContextManager
         _retiredSubWindows.Clear();
         _names.Clear();
         CurrentWindowOverride = JsValue.Missing;
+        CurrentScriptDocument = null;
     }
 }
 

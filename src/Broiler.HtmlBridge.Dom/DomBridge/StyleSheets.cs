@@ -83,7 +83,7 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// The CSSOM <c>StyleSheet.href</c> value for a style element: the linked sheet's location,
-    /// resolved the same way the sheet itself is read (<see cref="ResolveStyleSheetLinkUrl"/>), so
+    /// resolved the same way the sheet itself is read (<see cref="LinkedStyleSheetUrl"/>), so
     /// the URL a script reads is the URL the rules came from — including under a
     /// <c>&lt;base href&gt;</c>. An inline <c>&lt;style&gt;</c>, and a <c>&lt;link&gt;</c> with a
     /// blank href, have no location and answer <c>null</c>.
@@ -92,7 +92,7 @@ public sealed partial class DomBridge
         IsExternalStylesheet(element) &&
         TryGetAttribute(element, "href", out var href) &&
         !string.IsNullOrWhiteSpace(href)
-            ? JsValue.String(ResolveStyleSheetLinkUrl(href))
+            ? JsValue.String(LinkedStyleSheetUrl(element, href))
             : JsValue.Null;
 
     /// <summary>
@@ -332,64 +332,21 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// The URL a <c>&lt;link rel="stylesheet"&gt;</c>'s sheet is read from: a <c>data:</c> href
-    /// verbatim, anything else resolved against the <em>document base URL</em>. The verbatim case
-    /// matters — round tripping a data: URL through <see cref="Uri"/> normalizes the percent-escapes
-    /// its payload is made of, and the payload is the stylesheet.
+    /// verbatim, anything else resolved against the <em>base URL of the link's document</em>. The
+    /// verbatim case matters — round tripping a data: URL through <see cref="Uri"/> normalizes the
+    /// percent-escapes its payload is made of, and the payload is the stylesheet.
     /// <para>
-    /// The base is the document's, not the page's: a <c>&lt;base href&gt;</c> relocates a linked
+    /// The base is the document's, not the page's URL: a <c>&lt;base href&gt;</c> relocates a linked
     /// sheet (HTML §4.2.3), which is what the render-bound
     /// <see cref="RewriteLinkStyleSheetHrefs"/> pass already honours on the serialization
     /// projection. Resolving against the page URL here instead would read a *different* sheet than
     /// the one that paints whenever the document declares a base.
     /// </para>
     /// </summary>
-    private string ResolveStyleSheetLinkUrl(string href) =>
+    private string LinkedStyleSheetUrl(DomElement link, string href) =>
         href.StartsWith("data:", StringComparison.OrdinalIgnoreCase)
             ? href
-            : ResolveAgainstDocumentBaseUrl(href);
-
-    /// <summary>
-    /// Resolves a content-attribute URL against the document base URL — the document's first
-    /// <c>&lt;base href&gt;</c> resolved against the page URL when it declares one, the page URL
-    /// otherwise. Leaves the value untouched when neither is usable as a base.
-    /// </summary>
-    private string ResolveAgainstDocumentBaseUrl(string url) =>
-        Uri.TryCreate(DocumentBaseUrl(), UriKind.Absolute, out var baseUri) &&
-        Uri.TryCreate(baseUri, url, out var resolved)
-            ? resolved.AbsoluteUri
-            : url;
-
-    private ulong _documentBaseUrlVersion;
-    private string? _documentBaseUrlCache;
-    private string? _documentBaseUrlFor;
-
-    /// <summary>
-    /// The document base URL, cached against <see cref="DomDocument.Version"/>.
-    /// </summary>
-    /// <remarks>
-    /// Finding the <c>&lt;base href&gt;</c> means walking every descendant, and the overwhelming
-    /// majority of documents declare none — the same reason
-    /// <see cref="InlineStyleSheetImports(DomElement)"/> resolves its base lazily and at most once.
-    /// Here the callers are per-<c>&lt;link&gt;</c> rather than per-document, so without a cache a
-    /// page with many sheets pays that walk once for each of them. The version counter is bumped by
-    /// every tree edit and attribute write, so adding, removing or re-pointing a <c>&lt;base&gt;</c>
-    /// invalidates this on the next call.
-    /// </remarks>
-    private string DocumentBaseUrl()
-    {
-        // The document's URL as it is now: pushState moves it, and with it what a relative URL means.
-        var version = _document.Version;
-        var documentUrl = CurrentPageUrl;
-        if (_documentBaseUrlCache is null || _documentBaseUrlVersion != version || !string.Equals(_documentBaseUrlFor, documentUrl, StringComparison.Ordinal))
-        {
-            _documentBaseUrlCache = HtmlBaseHref.ResolveDocumentBaseUrl(
-                documentUrl, TryFindDocumentBaseHref(DocumentElement, out var baseHref) ? baseHref : null);
-            _documentBaseUrlVersion = version;
-            _documentBaseUrlFor = documentUrl;
-        }
-
-        return _documentBaseUrlCache;
-    }
+            : ResolveInDocumentOf(link, href);
 }
 
 /// <summary>
@@ -400,15 +357,17 @@ public sealed partial class DomBridge
 public sealed partial class DomBridge
 {
     /// <summary>
-    /// Whether the document's Content Security Policy permits fetching and applying an external stylesheet
-    /// from <paramref name="href"/> (a <c>&lt;link rel="stylesheet"&gt;</c>, whose own <c>nonce</c> attribute is
-    /// the request's nonce). When no policy is configured every stylesheet is allowed. Mirrors the script-side
+    /// Whether the document's Content Security Policy permits fetching and applying the external stylesheet
+    /// that <paramref name="href"/> names (a <c>&lt;link rel="stylesheet"&gt;</c>, whose own <c>nonce</c> attribute is
+    /// the request's nonce): the URL it is read from, which a <c>&lt;base&gt;</c> may have put on another site.
+    /// When no policy is configured every stylesheet is allowed. Mirrors the script-side
     /// <see cref="ContentSecurityPolicy.AllowsExternalScript"/> gate so DOM/CSS never fetch or apply a
     /// <c>style-src</c>-blocked external stylesheet (CSP stays in the host layer; DOM and CSS
     /// receive already-authorised content).
     /// </summary>
     private bool IsExternalStyleAllowedByCsp(DomElement linkEl, string href) =>
-        IsStyleFetchAllowedByCsp(href, TryGetAttribute(linkEl, "nonce", out var nonce) ? nonce : null);
+        Csp is null ||
+        IsStyleFetchAllowedByCsp(LinkedStyleSheetUrl(linkEl, href), TryGetAttribute(linkEl, "nonce", out var nonce) ? nonce : null);
 
     /// <summary>
     /// The check behind <see cref="IsExternalStyleAllowedByCsp"/>, for a stylesheet request that has no element
@@ -461,7 +420,7 @@ public sealed partial class DomBridge
         // sheet in it, so it is read through the same seam the cascade uses rather than rebased and
         // handed to the loader, which knows no data: scheme and reported the sheet as failed.
         var loaded = IsExternalStyleAllowedByCsp(element, href) &&
-                     !string.IsNullOrEmpty(FetchStyleSheetText(ResolveStyleSheetLinkUrl(href), LinkStyleSheetRequest(element)));
+                     !string.IsNullOrEmpty(FetchStyleSheetText(LinkedStyleSheetUrl(element, href), LinkStyleSheetRequest(element)));
 
         try
         {
@@ -503,7 +462,7 @@ public sealed partial class DomBridge
     /// <para>
     /// The URL handed over is the same string <see cref="GetStyleElementSourceText"/> will pass to
     /// <see cref="FetchExternalStylesheet"/> — the href resolved through
-    /// <see cref="ResolveStyleSheetLinkUrl"/> — because a prefetch keyed on a differently-normalized
+    /// <see cref="LinkedStyleSheetUrl"/> — because a prefetch keyed on a differently-normalized
     /// URL would simply never be consumed, silently doubling the requests instead of overlapping
     /// them. The two must be changed together; they were the raw <c>href</c> on both sides until the
     /// consuming path started resolving it.
@@ -539,7 +498,7 @@ public sealed partial class DomBridge
                 continue;
 
             // The request is the one the consuming path will make for this link, captured now.
-            (requests ??= []).Add((ResolveStyleSheetLinkUrl(href), LinkStyleSheetRequest(styleEl)));
+            (requests ??= []).Add((LinkedStyleSheetUrl(styleEl, href), LinkStyleSheetRequest(styleEl)));
         }
 
         if (requests is not null)

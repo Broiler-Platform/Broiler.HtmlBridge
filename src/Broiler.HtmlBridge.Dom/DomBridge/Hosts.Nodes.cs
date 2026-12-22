@@ -215,14 +215,14 @@ public sealed partial class DomBridge : Dom.Features.IElementContentHost
 }
 
 // Explicit IElementReflectionHost implementation for the ElementReflectionBinding feature module:
-// the bridge exposes only the current page URL (read at call time) so the URL-typed IDL
-// getters resolve relative content attributes against the live document base; everything else the
-// module needs is a neutral internal static bridge helper it calls directly.
+// the bridge exposes only the base URL of an element's document (read at call time) so the URL-typed
+// IDL getters resolve relative content attributes against it; everything else the module needs is a
+// neutral internal static bridge helper it calls directly.
 public sealed partial class DomBridge : Dom.Features.IElementReflectionHost
 {
-    string Dom.Features.IElementReflectionHost.DocumentBaseUrl => DocumentBaseUrl();
+    string Dom.Features.IElementReflectionHost.BaseUrlOf(DomElement element) => BaseUrlOf(element);
 
-    string Dom.Features.IElementReflectionHost.DocumentUrl => CurrentPageUrl;
+    string Dom.Features.IElementReflectionHost.FallbackBaseUrlOf(DomElement element) => FallbackBaseUrlOf(BaseDocumentOf(element));
 }
 
 // Explicit IElementTraversalHost implementation for the ElementTraversalBinding feature module:
@@ -279,24 +279,14 @@ public sealed partial class DomBridge : ITraversalHost
         return WrapNode(comment);
     }
 
-    DomNode ITraversalHost.CreateRangeResultFragment() => CreateBridgeDocumentFragment();
-
     DomNode ITraversalHost.CloneRangeNode(DomNode node, bool deep)
     {
         var clone = CloneDomElement(node, deep);
         return clone;
     }
 
-    DomText ITraversalHost.CreateRangeTextNode(string data)
-    {
-        var text = CreateBridgeTextNode(data);
-        return text;
-    }
-
     List<DomNode> ITraversalHost.ParseHtmlFragment(DomElement contextElement, string html) =>
         BuildAdjacentHtmlNodes(contextElement, html);
-
-    DomElement ITraversalHost.CreateBridgeElement(string tagName) => CreateBridgeElement(tagName);
 
     bool ITraversalHost.HasBrowsingContext(DomNode documentRoot) =>
         documentRoot is DomDocument document &&
@@ -401,7 +391,8 @@ public sealed partial class DomBridge : ICustomElementsHost
     DomNode? ICustomElementsHost.FindNode(JsValue wrapper) =>
         FindDomNodeByJSObject(wrapper);
 
-    DomElement ICustomElementsHost.CreateBridgeElement(string tagName) => CreateBridgeElement(tagName);
+    DomDocument ICustomElementsHost.DefiningDocumentOf(DomElement element) =>
+        ResponsibleDocumentOf(GetOwningDocument(element));
 
     /// <summary>
     /// Whether the element is in a document tree. The connected test walks to the root and asks

@@ -81,9 +81,7 @@ public static partial class DomBridgeUtils
             return fallback;
 
         var normalized = value.Trim().ToLowerInvariant();
-        return normalized is "start" or "center" or "end" or "nearest" or "start-if-needed" or "end-if-needed"
-            ? normalized
-            : fallback;
+        return normalized is "start" or "center" or "end" or "nearest" ? normalized : fallback;
     }
 
     internal static string ResolvePhysicalAxisAlignment(string? alignment, bool startMapsToPhysicalStart)
@@ -96,8 +94,6 @@ public static partial class DomBridgeUtils
         {
             "start" => "end",
             "end" => "start",
-            "start-if-needed" => "end-if-needed",
-            "end-if-needed" => "start-if-needed",
             _ => normalized
         };
     }
@@ -113,33 +109,18 @@ public static partial class DomBridgeUtils
 
     internal static bool AreClose(double left, double right) => Math.Abs(left - right) < 0.0001;
 
+    /// <summary>
+    /// The <c>overflow</c> declared for one axis: its longhand, or what the shorthand has for it, which is one
+    /// value for both or one for each; null when neither is declared.
+    /// </summary>
     internal static string? GetOverflowAxisValue(Dictionary<string, string> props, bool vertical)
     {
         var axisValue = props.GetValueOrDefault(vertical ? "overflow-y" : "overflow-x");
-        if (string.IsNullOrWhiteSpace(axisValue))
-            axisValue = props.GetValueOrDefault("overflow");
-        return axisValue;
-    }
+        if (!string.IsNullOrWhiteSpace(axisValue))
+            return axisValue;
 
-    /// <summary>
-    /// Whether a root-propagated <c>overflow</c> value makes the viewport non-scrollable.
-    /// Only <c>clip</c> does: it suppresses the scroll container entirely (CSS Overflow 3
-    /// §3.3), so the scrollport has no scroll offset to set.
-    /// <para><c>overflow: hidden</c> does <em>not</em> belong here. It still establishes a
-    /// scroll container — it only removes the <em>user-interaction</em> affordance, while
-    /// programmatic scrolling (<c>scrollTop</c>/<c>scrollLeft</c>, <c>scrollTo</c>,
-    /// <c>scrollIntoView</c>) keeps working. Treating it as non-scrollable pinned every such
-    /// document at offset 0, which silently broke the very common WPT reftest idiom
-    /// <c>:root { overflow: hidden; /* hide scrollbars for reftest analysis */ }</c> on any
-    /// test that also scrolls (issue #1439: css-scroll-snap/scroll-snap-root-001 and -002
-    /// both rendered their unscrolled red FAIL block).</para>
-    /// </summary>
-    internal static bool DisablesRootScrolling(string? overflowValue)
-    {
-        if (string.IsNullOrWhiteSpace(overflowValue))
-            return false;
-
-        return overflowValue.Trim().ToLowerInvariant().Contains("clip");
+        var values = props.GetValueOrDefault("overflow")?.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        return values is not { Length: > 0 } ? null : vertical ? values[^1] : values[0];
     }
 
     internal static int CountSelectOptions(DomElement element)
@@ -423,69 +404,70 @@ public static partial class DomBridgeUtils
                string.Equals(tag, "col", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// The numbers of an area's <c>coords</c>, by HTML's rules for parsing a list of floating-point numbers:
+    /// spaces, commas and semicolons separate them, what stands before a number is passed over, as is what follows
+    /// it (<c>20px</c>), and what has none is 0.
+    /// </summary>
     internal static List<double> ParseAreaCoords(string? rawCoords)
     {
-        if (string.IsNullOrWhiteSpace(rawCoords))
-            return [];
+        var coords = new List<double>();
+        foreach (var item in (rawCoords ?? string.Empty).Split([' ', '\t', '\n', '\f', '\r', ',', ';'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var number = AreaCoordRegex().Match(item).Groups["number"].Value;
+            coords.Add(double.TryParse(number, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && double.IsFinite(value) ? value : 0);
+        }
 
-        return [.. rawCoords
-            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-            .Select(ParsePositiveOrNegativeDouble)];
+        return coords;
     }
 
-    internal static bool IsPointInsideRectArea(IReadOnlyList<double> coords, double x, double y)
-    {
-        var left = Math.Min(coords[0], coords[2]);
-        var right = Math.Max(coords[0], coords[2]);
-        var top = Math.Min(coords[1], coords[3]);
-        var bottom = Math.Max(coords[1], coords[3]);
-        return x >= left && x <= right && y >= top && y <= bottom;
-    }
+    [GeneratedRegex(@"^[^0-9.\-]*(?<number>-?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+\-]?[0-9]+)?)")]
+    private static partial Regex AreaCoordRegex();
 
-    internal static bool IsPointInsideCircleArea(IReadOnlyList<double> coords, double x, double y)
-    {
-        var dx = x - coords[0];
-        var dy = y - coords[1];
-        return dx * dx + dy * dy <= coords[2] * coords[2];
-    }
+    /// <summary>
+    /// Whether (<paramref name="x"/>, <paramref name="y"/>) is in the shape that <paramref name="coords"/> give an
+    /// area: a circle, a polygon, or by any other name a rectangle between two corners. The outline is in it. A shape
+    /// with too few numbers is nowhere. (All measured in Chromium.)
+    /// </summary>
+    internal static bool IsPointInsideArea(string? shape, IReadOnlyList<double> coords, double x, double y) =>
+        shape?.ToLowerInvariant() switch
+        {
+            "circle" or "circ" => coords is [var centerX, var centerY, > 0 and var radius, ..] &&
+                                  (x - centerX) * (x - centerX) + (y - centerY) * (y - centerY) <= radius * radius,
+            "poly" or "polygon" => coords.Count >= 6 && IsPointInsidePolygon(coords, x, y),
+            _ => coords is [var left, var top, var right, var bottom, ..] &&
+                 IsPointInsidePolygon([left, top, right, top, right, bottom, left, bottom], x, y),
+        };
 
-    internal static bool IsPointInsidePolygonArea(IReadOnlyList<double> coords, double x, double y)
+    /// <summary>
+    /// Whether a point is in the polygon of <paramref name="corners"/>, their numbers in turn, by the even-odd rule.
+    /// One number too many is passed over.
+    /// </summary>
+    /// <remarks>
+    /// A point on the outline is in it, too, but where the outline goes back over itself, as in Chromium (Skia,
+    /// <c>SkPath::contains</c>). To count how often it goes through a point, each line has the corner that it starts
+    /// from, and not the one that it ends at, which is the next line's.
+    /// </remarks>
+    private static bool IsPointInsidePolygon(IReadOnlyList<double> corners, double x, double y)
     {
         var inside = false;
-        var pointCount = coords.Count / 2;
-        for (int i = 0, j = pointCount - 1; i < pointCount; j = i++)
+        var onOutline = false;
+        var count = corners.Count / 2;
+        for (int i = 0, j = count - 1; i < count; j = i++)
         {
-            var xi = coords[i * 2];
-            var yi = coords[i * 2 + 1];
-            var xj = coords[j * 2];
-            var yj = coords[j * 2 + 1];
+            var (fromX, fromY) = (corners[j * 2], corners[j * 2 + 1]);
+            var (toX, toY) = (corners[i * 2], corners[i * 2 + 1]);
+            if (y < Math.Min(fromY, toY) || y > Math.Max(fromY, toY))
+                continue;
 
-            var intersects = ((yi > y) != (yj > y)) &&
-                             (x < (xj - xi) * (y - yi) / ((yj - yi) == 0 ? double.Epsilon : (yj - yi)) + xi);
-            if (intersects)
+            // 0 for a point on the line, and otherwise by its sign the side that the point is on.
+            var side = (toX - fromX) * (y - fromY) - (toY - fromY) * (x - fromX);
+            if (side == 0 && x >= Math.Min(fromX, toX) && x <= Math.Max(fromX, toX))
+                onOutline ^= x != toX || y != toY;
+            else if ((fromY > y) != (toY > y) && (side > 0) != (toY > fromY))
                 inside = !inside;
         }
 
-        return inside;
-    }
-
-    internal static double ParsePositiveDouble(string? rawValue)
-    {
-        var parsed = ParsePositiveOrNegativeDouble(rawValue);
-        return parsed > 0 ? parsed : 0;
-    }
-
-    private static double ParsePositiveOrNegativeDouble(string? rawValue)
-    {
-        if (string.IsNullOrWhiteSpace(rawValue))
-            return 0;
-
-        return double.TryParse(
-            rawValue.Trim(),
-            System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture,
-            out var parsed)
-            ? parsed
-            : 0;
+        return inside || onOutline;
     }
 }

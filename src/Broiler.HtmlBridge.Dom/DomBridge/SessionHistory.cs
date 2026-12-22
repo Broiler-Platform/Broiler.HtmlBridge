@@ -276,8 +276,8 @@ public sealed partial class DomBridge
         if (call.Length > 2 && !call[2].IsNullish)
         {
             var text = realm.ToJsString(call[2]);
-            var baseUrl = history.Frame is { } frame ? GetSubDocumentBaseUrl(frame) : DocumentBaseUrl();
-            if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var baseUri) || !Uri.TryCreate(baseUri, text, out var resolved) ||
+            var document = history.Frame is { } frame ? GetContentDocument(frame) : _document;
+            if (document is null || Internal.Scripting.UrlResolver.Resolve(text, BaseUrlOf(document)) is not { } resolved ||
                 !Uri.TryCreate(history.Url.Href, UriKind.Absolute, out var current) || !CanRewriteUrl(current, resolved))
             {
                 throw realm.DomError("SecurityError",

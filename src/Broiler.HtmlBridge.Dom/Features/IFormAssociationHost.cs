@@ -6,9 +6,8 @@ namespace Broiler.HtmlBridge.Dom.Features;
 
 /// <summary>
 /// The narrow host surface <see cref="FormAssociationBinding"/> needs: the realm, the JS-wrapper
-/// factory, the document-order element list (to find a control's labels), the by-id lookup that both
-/// the <c>form</c> content attribute and a label's <c>for</c> resolve through, and the live
-/// <c>NodeList</c> a control's <c>labels</c> is.
+/// factory, and the live <c>NodeList</c> a control's <c>labels</c> is. A label and its control find each
+/// other in the tree they are in, for which the binding needs no host.
 /// </summary>
 /// <remarks>
 /// The JavaScript vocabulary is JSEAL's (<see cref="IJsRealm"/>), so nothing here names an engine
@@ -18,11 +17,8 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// own label walk and wraps each element on every read, and gets a handle back — the same shape
 /// <c>ISelectorsHost.ElementsByTagName</c> takes.
 /// </remarks>
-internal interface IFormAssociationHost : IElementsHost, INodeWrapperHost, IRealmHost
+internal interface IFormAssociationHost : INodeWrapperHost, IRealmHost
 {
-    /// <summary>The element carrying <paramref name="id"/>, or <see langword="null"/>.</summary>
-    DomElement? GetElementById(string id);
-
     /// <summary>
     /// A <b>live</b> <c>NodeList</c> over the elements <paramref name="contents"/> answers with,
     /// each wrapped through the bridge's wrapper cache. Live means the function is re-run on every

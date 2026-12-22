@@ -172,7 +172,7 @@ public sealed partial class DomBridge
     /// </summary>
     private void CompileInlineEventAttributes(DomElement element)
     {
-        foreach (var eventName in InlineEventNames)
+        foreach (var eventName in InlineEventAttributeNames)
         {
             // The window's handler, which the attach compiles once (InstallWindowReflectingBodyHandlers):
             // the element's map is not where it is kept, so compiling it here would replace whatever the

@@ -58,12 +58,20 @@ public sealed partial class DomBridge
     /// <summary>
     /// Returns the shared <see cref="CssStyleEngine"/> for
     /// <paramref name="element"/>'s document root, creating it on first use and
-    /// re-syncing its scoped stylesheet set (the same <c>&lt;style&gt;</c>/<c>&lt;link&gt;</c>/
+    /// re-syncing its stylesheet set (the same <c>&lt;style&gt;</c>/<c>&lt;link&gt;</c>/
     /// inserted-CSSOM text the legacy cascade saw) whenever that text changes.
     /// </summary>
+    /// <remarks>
+    /// One engine styles a document with all of its shadow trees. It is told which tree each sheet is in, so
+    /// the page's rules reach into a component only through <c>::part()</c>, and the component's out of it
+    /// only through <c>:host</c> and <c>::slotted()</c>; and what is in a component inherits from its host,
+    /// and what is in a slot from the slot. Each shadow tree used to be a scope of its own -- and since a
+    /// shadow root is a node and no element, each topmost <em>element</em> of one was, beside its
+    /// <c>&lt;style&gt;</c>, which was in no scope but its own.
+    /// </remarks>
     private CssStyleEngine GetSyncedScopedEngine(DomElement element)
     {
-        var docRoot = GetDocumentRootFor(element);
+        var docRoot = GetStyleRootFor(element);
         var scope = _styleContext.GetOrCreateEngineScope(docRoot, () =>
         {
             // Non-static so the `:checked` state provider can read this bridge's per-instance
@@ -94,15 +102,21 @@ public sealed partial class DomBridge
         // the cascade sees the same sheets in the same order.
         PrefetchExternalStylesheets(styleElements);
 
+        // Without a shadow tree in the document its sheets apply to all of it, which needs no telling and is
+        // the quicker way.
+        var hasShadowTrees = scope.StyleSheetCandidates?.HasShadowTrees ?? true;
         var sources = new List<CssStyleScopeBuilder.StyleSource>(styleElements.Count);
         foreach (var styleEl in styleElements)
             sources.Add(new CssStyleScopeBuilder.StyleSource(
                 GetStyleElementCssText(styleEl),
                 CSS.Dom.CssOrigin.Author,
                 GetAttr(styleEl, "media"),
-                GetStyleElementBaseUrl(styleEl)));
-
-        AppendOuterPartRules(docRoot, sources);
+                GetStyleElementBaseUrl(styleEl))
+            {
+                Tree = hasShadowTrees ? styleEl.GetRootNode() : null,
+                // An @scope that does not say where it starts starts at the parent of its <style>.
+                Owner = styleEl,
+            });
 
         var engine = scope.ScopeBuilder.Sync(sources, new CssEnvironment(vpWidth, vpHeight));
 
@@ -114,9 +128,8 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// What the sheets of the scope rooted at <paramref name="docRoot"/> are read from (see
-    /// <see cref="StyleSourcesStamp"/>), or <c>null</c> when it cannot be told without reading them: a
-    /// shadow tree's scope, which also takes the enclosing tree's <c>::part()</c> rules, or a tree that is
-    /// not a document's.
+    /// <see cref="StyleSourcesStamp"/>), or <c>null</c> when it cannot be told without reading them: a tree
+    /// that is not a document's.
     /// </summary>
     private StyleSourcesStamp? StyleSourcesStampFor(DomElement docRoot, int viewportWidth, int viewportHeight) =>
         docRoot.ParentNode is DomDocument document
@@ -129,8 +142,9 @@ public sealed partial class DomBridge
             : null;
 
     /// <summary>
-    /// The scope's contributing <c>&lt;style&gt;</c>/<c>&lt;link&gt;</c> elements, in document
-    /// order, reusing the cached tree walk when the document has not been mutated since.
+    /// The scope's contributing <c>&lt;style&gt;</c>/<c>&lt;link&gt;</c> elements, those of its shadow trees
+    /// included, each tree's in document order, reusing the cached tree walk when the document has not been
+    /// mutated since.
     /// </summary>
     /// <remarks>
     /// <see cref="GetSyncedScopedEngine"/> runs once per element resolved, and the walk behind it
@@ -155,14 +169,12 @@ public sealed partial class DomBridge
     /// </remarks>
     private List<DomElement> GetScopedStyleElements(DomElement docRoot, ComputedStyleEngineScope scope)
     {
-        if (docRoot.OwnerDocument is not { } document)
-            return FilterEnabled(CollectStyleSheetCandidatesInTree(docRoot));
-
-        var version = document.Version;
+        var version = docRoot.OwnerDocument?.Version;
         var snapshot = scope.StyleSheetCandidates;
-        if (snapshot is null || snapshot.Version != version)
+        if (snapshot is null || version is null || snapshot.Version != version)
         {
-            snapshot = new StyleSheetCandidateSnapshot(version, CollectStyleSheetCandidatesInTree(docRoot));
+            var candidates = CollectStyleSheetCandidatesUnder(docRoot, out var hasShadowTrees);
+            snapshot = new StyleSheetCandidateSnapshot(version ?? 0, candidates, hasShadowTrees);
             scope.StyleSheetCandidates = snapshot;
         }
 
@@ -182,49 +194,6 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Adds the enclosing tree's <c>::part()</c> rules to a shadow tree's style scope.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// A shadow tree gets its own scope holding only the sheets inside it, which is exactly the
-    /// encapsulation the spec asks for — with one sanctioned exception. <c>::part()</c> (CSS Shadow
-    /// Parts) is how the outer tree styles elements the shadow tree deliberately exposes, so those
-    /// rules, and only those, have to cross the boundary. Without this a document-level
-    /// <c>::part(name)</c> rule painted correctly (the renderer sees the tree already flattened) yet
-    /// was invisible to <c>getComputedStyle</c> and to everything reading computed values — which is
-    /// how WPT auto-name-from-id-shadow lost the <c>view-transition-name</c> its part rule sets, and
-    /// with it the element's whole view-transition capture.
-    /// </para>
-    /// <para>
-    /// Appended after the shadow tree's own sheets: per CSS Scoping, declarations from the outer
-    /// tree win over the inner tree's at equal specificity.
-    /// </para>
-    /// </remarks>
-    private void AppendOuterPartRules(DomElement docRoot, List<CssStyleScopeBuilder.StyleSource> sources)
-    {
-        if (!docRoot.TagName.StartsWith('#') || ParentEl(docRoot) is not { } shadowHost)
-            return;
-
-        var outerStyles = new List<DomElement>();
-        CollectStyleElementsInTree(GetDocumentRootFor(shadowHost), outerStyles);
-
-        foreach (var styleEl in outerStyles)
-        {
-            // Lifting the rule into this scope is only half of it: the selector matcher does not
-            // model ::part, so a rule whose subject is still `::part(name)` matches nothing once it
-            // gets here. Re-emit it against the shadow element's own `part` attribute — inside this
-            // scope every candidate is already a member of this tree, so the attribute alone says
-            // what the pseudo said. Without this the part's declarations stayed invisible to
-            // getComputedStyle, and a `view-transition-name` set from ::part never reached the
-            // capture (WPT auto-name-from-id-shadow).
-            var partRules = ExtractPartRulesForShadowScope(GetStyleElementCssText(styleEl));
-            if (partRules.Length > 0)
-                sources.Add(new CssStyleScopeBuilder.StyleSource(
-                    partRules, CSS.Dom.CssOrigin.Author, GetAttr(styleEl, "media"), GetStyleElementBaseUrl(styleEl)));
-        }
-    }
-
-    /// <summary>
     /// Gets the base URL for a stylesheet element (<c>&lt;style&gt;</c> or <c>&lt;link&gt;</c>)
     /// for resolving relative <c>@import</c> URLs.
     /// </summary>
@@ -234,10 +203,10 @@ public sealed partial class DomBridge
             TryGetAttribute(styleEl, "href", out var href) &&
             !string.IsNullOrEmpty(href))
         {
-            return ResolveStyleSheetLinkUrl(href);
+            return LinkedStyleSheetUrl(styleEl, href);
         }
 
-        return DocumentBaseUrl();
+        return BaseUrlOf(styleEl);
     }
 
     /// <summary>
@@ -450,7 +419,7 @@ public sealed partial class DomBridge
         void ReplaceFromText(string text)
         {
             rules.Clear();
-            foreach (var rule in new CssParser().ParseStyleSheet(text).Rules)
+            foreach (var rule in Dom.Features.StyleSheetBinding.ParseSheet(text).Rules)
             {
                 if (rule is CssAtRule at && at.Name.Equals("import", StringComparison.OrdinalIgnoreCase))
                     continue;
@@ -524,40 +493,40 @@ public sealed partial class DomBridge
     /// document's own stylesheets, so the renderer applies the adopted rules in cascade order.
     /// A no-op when nothing is adopted. Runs from <see cref="ApplySerializationTransforms"/>.
     /// </summary>
+    private void ApplyAdoptedStyleSheets(DomElement root)
+    {
+        DomElement? container = null;
+        foreach (var rules in AdoptedStyleSheetRules())
+        {
+            container ??= FindFirstElementByTagName(root, "head") ?? root;
+            var styleElement = CreateBridgeElement("style");
+            styleElement.TextContent = string.Join("\n", rules.Select(CssSerializer.Serialize));
+            container.AppendChild(styleElement);
+        }
+    }
+
+    /// <summary>The rules of each sheet in <c>document.adoptedStyleSheets</c> that has some and is not disabled, in their order.</summary>
     /// <remarks>
     /// The walk is by index rather than by the engine's hole-skipping enumerator, which reaches the same
     /// sheets: a hole reads as <c>undefined</c>, and the very next test — is this an object the
     /// constructed-sheet table knows — rejects it exactly as the enumerator's skip did.
     /// </remarks>
-    private void ApplyAdoptedStyleSheets(DomElement root)
+    private IEnumerable<List<CssRule>> AdoptedStyleSheetRules()
     {
         if (!_adoptedStyleSheets.IsObject)
-            return;
+            yield break;
 
         var realm = Realm;
         // Array length is a number by construction, so the handle carries it and no coercion is needed.
         var length = realm.GetProperty(_adoptedStyleSheets, "length").AsNumber;
-        if (!(length > 0))
-            return;
-
-        var head = FindFirstElementByTagName(root, "head");
-        var container = head ?? root;
-
         for (var i = 0u; i < length; i++)
         {
             var item = realm.GetIndex(_adoptedStyleSheets, i);
-            if (!item.IsObject ||
-                !_constructedSheetRules.TryGetValue(item, out var rules) ||
-                rules.Count == 0)
-                continue;
-
-            if (realm.GetProperty(item, "disabled").AsBoolean)
-                continue;
-
-            var css = string.Join("\n", rules.Select(CssSerializer.Serialize));
-            var styleElement = CreateBridgeElement("style");
-            styleElement.TextContent = css;
-            container.AppendChild(styleElement);
+            if (item.IsObject && _constructedSheetRules.TryGetValue(item, out var rules) && rules.Count > 0 &&
+                !realm.GetProperty(item, "disabled").AsBoolean)
+            {
+                yield return rules;
+            }
         }
     }
 

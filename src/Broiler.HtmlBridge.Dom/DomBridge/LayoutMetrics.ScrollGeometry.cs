@@ -9,10 +9,9 @@ using static Broiler.HtmlBridge.DomBridgeUtils;
 namespace Broiler.HtmlBridge;
 
 /// <summary>
-/// Sibling partial peeled out of <c>LayoutMetrics.cs</c> to keep it
-/// under the 750-line guideline: scroll-container and fixed-position ancestor resolution, rendered-descendant
-/// enumeration, and the <c>scrollIntoView</c> physical-offset / scroll-coordinate / scroll-inset geometry
-/// conversions. Pure partial-class relocation — no signature, accessibility, or logic change.
+/// What a box or the viewport has to scroll over: the rendered descendants that count for its scrolling area, the
+/// insets a page leaves around what is scrolled to, and which elements stand for a viewport. Where a scroll goes
+/// is <c>FocusScrolling.cs</c>'s.
 /// </summary>
 public sealed partial class DomBridge
 {
@@ -29,8 +28,10 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// The descendants that contribute to <paramref name="element"/>'s <em>scrollable overflow
-    /// region</em>: every rendered descendant, except that a descendant which clips its own
-    /// overflow contributes its border box and nothing beneath it.
+    /// region</em> on one axis: every rendered descendant, except that a descendant which clips its own
+    /// overflow there contributes its border box and nothing beneath it, and one that is fixed in the
+    /// viewport nothing at all. Each comes with whether it is in the flow, and so where the layout took
+    /// it, or was placed where it is.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -48,21 +49,47 @@ public sealed partial class DomBridge
     /// a 271px scroll range that does not exist, and <c>scrollIntoView</c> on content inside one of
     /// those containers scrolled the whole document to reach it.
     /// </para>
+    /// <para>
+    /// The axes are separate: <c>overflow-x: clip</c> on the body cuts off what is too wide for it and
+    /// leaves the page as high as its content. A body whose <c>overflow</c> went to the viewport cuts off
+    /// nothing: with <c>html, body { height: 100% }</c> it was the end of the page, which then did not
+    /// scroll (measured).
+    /// </para>
     /// </remarks>
-    private IEnumerable<DomElement> EnumerateScrollableOverflowDescendants(DomElement element)
+    private IEnumerable<(DomElement Element, bool InFlow)> EnumerateScrollableOverflowDescendants(
+        DomElement element, bool vertical, bool inFlow = true)
     {
         foreach (var child in EnumerateRenderedChildren(element))
         {
-            yield return child;
-
-            // The border box is the contribution; the subtree under it is not.
-            if (CssOverflow.ClipsOverflow(GetComputedProps(child)))
+            var props = GetComputedProps(child);
+            if (IsFixedInViewport(child, props))
                 continue;
 
-            foreach (var descendant in EnumerateScrollableOverflowDescendants(child))
+            var childInFlow = inFlow && IsInFlow(child, props);
+            yield return (child, childInFlow);
+
+            // The border box is the contribution; the subtree under it is not.
+            var (clipsX, clipsY) = OverflowClipAxes(child, props);
+            if ((vertical ? clipsY : clipsX) && OverflowAppliesTo(child, props) && !IsOverflowOfViewport(child))
+                continue;
+
+            foreach (var descendant in EnumerateScrollableOverflowDescendants(child, vertical, childInFlow))
                 yield return descendant;
         }
     }
+
+    /// <summary>Whether <paramref name="element"/> stays where it is in the viewport, whatever scrolls: it is fixed, and no transform around it holds it.</summary>
+    private bool IsFixedInViewport(DomElement element, Dictionary<string, string> props) =>
+        ClipEscapeOf(element, props) == ClipEscape.ToTransformedAncestor &&
+        (IsInTopLayer(element) || FindFixedPositionContainingBlock(element, GetOwningDocumentElement(element)) is null);
+
+    /// <summary>
+    /// Whether the flow decides where <paramref name="element"/> is: it is not placed out of it, nor floated to the
+    /// left, where a float stays when it is too wide for its box, whatever the direction of that (measured).
+    /// </summary>
+    private bool IsInFlow(DomElement element, Dictionary<string, string> props) =>
+        ClipEscapeOf(element, props) == ClipEscape.None &&
+        !string.Equals(props.GetValueOrDefault("float")?.Trim(), "left", StringComparison.OrdinalIgnoreCase);
 
     private IEnumerable<DomElement> EnumerateRenderedChildren(DomElement element)
     {
@@ -88,68 +115,26 @@ public sealed partial class DomBridge
         }
     }
 
-    private DomElement? FindScrollContainer(DomElement element)
-    {
-        var documentElement = GetOwningDocumentElement(element);
-        for (var current = GetScrollTraversalParent(element); current != null; current = GetScrollTraversalParent(current))
-        {
-            if (ReferenceEquals(current, documentElement))
-                return documentElement;
+    /// <summary>Whether <paramref name="element"/> stands for the viewport where its sizes are asked for: the root does, and the body, unless that is a box that scrolls itself.</summary>
+    private bool IsViewportElementForMetrics(DomElement element) =>
+        IsDocumentElement(element) ||
+        IsViewportBodyElement(element, GetOwningDocumentElement(element)) && !IsScrollContainer(element, GetComputedProps(element));
 
-            if (IsViewportBodyElement(current, documentElement))
-                continue;
-
-            var props = GetComputedProps(current);
-            if (CssOverflow.ClipsOverflow(props))
-                return current;
-        }
-
-        return documentElement;
-    }
-
-    private bool HasFixedPositionAncestorBefore(DomElement element, DomElement ancestor)
-    {
-        for (var current = GetScrollTraversalParent(element);
-             current != null && !ReferenceEquals(current, ancestor);
-             current = GetScrollTraversalParent(current))
-        {
-            var props = GetComputedProps(current);
-            if (string.Equals(props.GetValueOrDefault("position"), "fixed", StringComparison.OrdinalIgnoreCase))
-                return true;
-        }
-
-        return false;
-    }
-
-    private bool IsViewportElementForMetrics(DomElement element)
-    {
-        var documentElement = GetOwningDocumentElement(element);
-        return IsDocumentElement(element) || IsViewportBodyElement(element, documentElement);
-    }
-
+    /// <summary>
+    /// The <c>html</c> element <paramref name="element"/> is in; for one in none, the root element of the document
+    /// it belongs to, or its topmost ancestor when that document has no root.
+    /// </summary>
     private DomElement GetOwningDocumentElement(DomElement element)
     {
+        var top = element;
         for (var current = element; current != null; current = ParentEl(current)!)
         {
             if (string.Equals(current.TagName, "html", StringComparison.OrdinalIgnoreCase))
                 return current;
+            top = current;
         }
 
-        return DocumentElement;
-    }
-
-    private bool HasFixedPositionInDocument(DomElement element, DomElement documentElement)
-    {
-        if (IsFixedPositionElement(element))
-            return true;
-
-        return HasFixedPositionAncestorBefore(element, documentElement);
-    }
-
-    private bool IsFixedPositionElement(DomElement element)
-    {
-        var props = GetComputedProps(element);
-        return string.Equals(props.GetValueOrDefault("position"), "fixed", StringComparison.OrdinalIgnoreCase);
+        return GetDocumentElement(GetOwningDocument(element)) ?? top;
     }
 
     private DomElement? GetOuterFrameElement(DomElement documentElement)
@@ -158,264 +143,6 @@ public sealed partial class DomBridge
         // (the severed content document); recover the owning frame via the reverse map
         // (was ParentEl(ParentEl(<html>)) through the #subdoc-root element).
         return GetFrameForContentDocument(documentElement?.ParentNode);
-    }
-
-    private DomElement? GetOuterScrollContinuationElement(DomElement scrollContainer)
-    {
-        if (IsDocumentElement(scrollContainer))
-            return GetOuterFrameElement(scrollContainer);
-
-        return scrollContainer;
-    }
-
-    /// <summary>
-    /// The scroll-aware offset of <paramref name="element"/> within
-    /// <paramref name="ancestor"/> from the shared snapshot. The snapshot is a *natural*
-    /// (unscrolled) layout, so the element-border-to-ancestor-padding delta it yields is
-    /// the pre-scroll offset; the JS-set scroll offset of each intermediate scroll
-    /// container strictly between <paramref name="element"/> and <paramref name="ancestor"/>
-    /// is then subtracted (the ancestor's own scroll is left to the caller). Returns
-    /// <c>false</c> — so the caller reports zero — when either box is missing, or zoom is in
-    /// play (a zoomed cross-ancestor delta is not reconciled against the baked snapshot).
-    /// </summary>
-    private bool TrySharedOffsetWithinAncestor(DomElement element, DomElement ancestor, bool vertical, out double offset,
-        bool viewportAnchored = false)
-    {
-        offset = 0;
-        if (!UseSharedLayoutGeometry)
-            return false;
-        // The former cross-frame gate is gone: the shared
-        // snapshot now composes each subframe's geometry into the main coordinate frame
-        // (CssBox.LayoutNestedBrowsingContexts) *and* a position:fixed / root-anchored
-        // abspos element inside a subframe resolves against the frame's own sub-viewport
-        // (CssBox.IsNestedViewportRoot / FixedPositioningViewport), so a cross-frame
-        // element's composed box is correct. When the subframe box is absent from the
-        // snapshot (e.g. a cross-origin or non-materialised frame), the
-        // TryGetSharedLayoutGeometry lookups below return false and the caller still
-        // falls back to the estimator's frame-aware walk.
-        // The former abspos-in-inline-CB bypass is gone: the
-        // layout engine now places an absolutely/fixed-positioned element whose
-        // containing block is an inline box at its inset position, so its shared box is
-        // correct and the estimator fallback is no longer needed here.
-        if (!TryGetSharedLayoutGeometry(element, out var elementBox) ||
-            !TryGetSharedLayoutGeometry(ancestor, out var ancestorBox))
-            return false;
-
-        // Both edges are in the snapshot's zoom-baked document space; the offset is expressed
-        // in the ANCESTOR's coordinate frame, so divide the delta by the ancestor's cumulative
-        // used zoom to recover unzoomed CSS pixels. (Dividing by the *element's* own zoom would
-        // be wrong when only the element is zoomed: its own zoom scales its size/content, not
-        // its flow position within the ancestor.) A no-op when the ancestor is unzoomed. The
-        // former zoom gate that deferred zoomed elements to the estimator is gone, so the
-        // estimator can be deleted. Intermediate scroll offsets are already in unzoomed CSS
-        // pixels (JS scrollTo), so they subtract cleanly after this division.
-        var offsetZoom = GetUsedZoomForElement(ancestor);
-        var inverseOffsetZoom = offsetZoom > 0.0001 ? 1.0 / offsetZoom : 1.0;
-        double natural = (vertical
-            ? elementBox.BorderBox.Top - ancestorBox.PaddingBox.Top
-            : elementBox.BorderBox.Left - ancestorBox.PaddingBox.Left) * inverseOffsetZoom;
-
-        // For a viewport-anchored target — one being scrolled
-        // into the *visual* viewport whose containing chain includes a position:fixed
-        // ancestor F — only the scroll containers at or below F move the target: the
-        // target rides F's own overflow scroll (and any scroller nested inside F), but
-        // F itself is pinned to the viewport, so scroll containers *above* F do not
-        // shift it. Stop subtracting once the walk climbs past F. (A normal, non-anchored
-        // target subtracts every intermediate scroll container up to the ancestor.)
-        var fixedAnchor = viewportAnchored ? FindNearestFixedAncestorOrSelf(element) : null;
-
-        for (var current = element; ;)
-        {
-            var parent = GetScrollTraversalParent(current);
-            if (parent == null || ReferenceEquals(parent, ancestor))
-                break;
-            if (fixedAnchor != null && !ReferenceEquals(parent, fixedAnchor) && !parent.IsDescendantOf(fixedAnchor))
-                break;
-            natural -= GetElementScrollOffset(parent, vertical);
-            current = parent;
-        }
-
-        offset = natural;
-        return true;
-    }
-
-    /// <summary>
-    /// Walks the DOM ancestry from <paramref name="element"/> (inclusive) and returns the
-    /// nearest <c>position:fixed</c> box, or null if none. Used to bound the scroll
-    /// subtraction for a viewport-anchored scrollIntoView target
-    /// (<see cref="TrySharedOffsetWithinAncestor"/>).
-    /// </summary>
-    private DomElement? FindNearestFixedAncestorOrSelf(DomElement element)
-    {
-        for (var current = element; current != null; current = ParentEl(current))
-        {
-            if (IsFixedPositionElement(current))
-                return current;
-        }
-        return null;
-    }
-
-    /// <summary>
-    /// Offset of a viewport-anchored (fixed-subtree) target
-    /// within <paramref name="ancestor"/> from the shared snapshot, subtracting only the
-    /// scroll of containers at or below the target's nearest fixed ancestor
-    /// (<see cref="TrySharedOffsetWithinAncestor"/> with <c>viewportAnchored</c>), else
-    /// the estimator. Used by the visual-viewport fixed-element scrollIntoView sites so
-    /// they no longer call the estimator directly.
-    /// </summary>
-    private double OffsetWithinAncestorForFixedPreferShared(DomElement element, DomElement ancestor, bool vertical) =>
-        TrySharedOffsetWithinAncestor(element, ancestor, vertical, out var shared, viewportAnchored: true)
-            ? shared
-            : 0;
-
-    /// <summary>
-    /// Offset of <paramref name="element"/> within
-    /// <paramref name="ancestor"/> from the scroll-aware shared snapshot
-    /// (<see cref="TrySharedOffsetWithinAncestor"/>). With the coarse estimators deleted, a
-    /// shared-unavailable element (cross-origin / non-materialised frame) reports 0 — real
-    /// in-flow scrollIntoView targets are always present in the snapshot.
-    /// </summary>
-    private double OffsetWithinAncestorPreferShared(DomElement element, DomElement ancestor, bool vertical) =>
-        TrySharedOffsetWithinAncestor(element, ancestor, vertical, out var shared)
-            ? shared
-            : 0;
-
-    private double ResolveScrollIntoViewOffset(DomElement element, DomElement scrollContainer,
-        bool vertical, string? alignment,
-        double? viewportSizeOverride = null,
-        double? currentScrollOverride = null,
-        double? offsetOverride = null,
-        bool coordinateSpaceIsPhysical = false)
-    {
-        var normalizedAlignment = NormalizeScrollIntoViewAlignment(alignment, "start");
-        var offset = offsetOverride ?? OffsetWithinAncestorPreferShared(element, scrollContainer, vertical);
-        var targetSize = GetScrollIntoViewTargetSize(element, vertical);
-        var viewportSize = viewportSizeOverride ?? (vertical
-            ? GetClientHeightForDomElement(scrollContainer, IsDocumentElement(scrollContainer))
-            : GetClientWidthForDomElement(scrollContainer, IsDocumentElement(scrollContainer)));
-        // scroll-margin is <length> only (no percentages); scroll-padding is
-        // <length-percentage> resolved against the scrollport size on the same axis
-        // (CSS Scroll Snap 1 §5.1/§5.2).
-        var (marginStart, marginStartOwner) = ResolveScrollIntoViewInset(element, vertical ? "scroll-margin-top" : "scroll-margin-left");
-        var (marginEnd, marginEndOwner) = ResolveScrollIntoViewInset(element, vertical ? "scroll-margin-bottom" : "scroll-margin-right");
-        var (paddingStart, paddingStartOwner) = ResolveScrollIntoViewInset(scrollContainer, vertical ? "scroll-padding-top" : "scroll-padding-left", viewportSize);
-        var (paddingEnd, paddingEndOwner) = ResolveScrollIntoViewInset(scrollContainer, vertical ? "scroll-padding-bottom" : "scroll-padding-right", viewportSize);
-        marginStart = ConvertInsetToScrollContainerCoordinates(marginStart, marginStartOwner, scrollContainer);
-        marginEnd = ConvertInsetToScrollContainerCoordinates(marginEnd, marginEndOwner, scrollContainer);
-        paddingStart = ConvertInsetToScrollContainerCoordinates(paddingStart, paddingStartOwner, scrollContainer);
-        paddingEnd = ConvertInsetToScrollContainerCoordinates(paddingEnd, paddingEndOwner, scrollContainer);
-        var currentScroll = currentScrollOverride ?? GetElementScrollOffset(scrollContainer, vertical);
-        var physicalCurrentScroll = coordinateSpaceIsPhysical
-            ? currentScroll
-            : ConvertScrollCoordinateToPhysicalPosition(scrollContainer, vertical, currentScroll);
-
-        var startTarget = offset - marginStart - paddingStart;
-        var endTarget = offset + targetSize + marginEnd + paddingEnd - viewportSize;
-        if (normalizedAlignment == "start")
-            return ConvertPhysicalScrollPosition(scrollContainer, vertical, startTarget, coordinateSpaceIsPhysical);
-        if (normalizedAlignment == "end")
-            return ConvertPhysicalScrollPosition(scrollContainer, vertical, endTarget, coordinateSpaceIsPhysical);
-
-        var alignmentViewportSize = Math.Max(0, viewportSize - paddingStart - paddingEnd);
-        if (normalizedAlignment == "center")
-        {
-            var targetCenter = offset + ((targetSize + marginEnd - marginStart) / 2.0);
-            return ConvertPhysicalScrollPosition(
-                scrollContainer,
-                vertical,
-                targetCenter - paddingStart - (alignmentViewportSize / 2.0),
-                coordinateSpaceIsPhysical);
-        }
-
-        var visibleStart = physicalCurrentScroll + paddingStart;
-        var visibleEnd = physicalCurrentScroll + viewportSize - paddingEnd;
-        var targetStart = offset - marginStart;
-        var targetEnd = offset + targetSize + marginEnd;
-
-        if (targetStart >= visibleStart && targetEnd <= visibleEnd)
-            return currentScroll;
-
-        if (normalizedAlignment == "start-if-needed")
-            return ConvertPhysicalScrollPosition(scrollContainer, vertical, startTarget, coordinateSpaceIsPhysical);
-        if (normalizedAlignment == "end-if-needed")
-            return ConvertPhysicalScrollPosition(scrollContainer, vertical, endTarget, coordinateSpaceIsPhysical);
-
-        if (targetSize + marginStart + marginEnd > alignmentViewportSize)
-        {
-            var chosenTarget = Math.Abs(startTarget - physicalCurrentScroll) <= Math.Abs(endTarget - physicalCurrentScroll)
-                ? startTarget
-                : endTarget;
-            return ConvertPhysicalScrollPosition(scrollContainer, vertical, chosenTarget, coordinateSpaceIsPhysical);
-        }
-
-        if (targetStart < visibleStart)
-            return ConvertPhysicalScrollPosition(scrollContainer, vertical, startTarget, coordinateSpaceIsPhysical);
-        if (targetEnd > visibleEnd)
-            return ConvertPhysicalScrollPosition(scrollContainer, vertical, endTarget, coordinateSpaceIsPhysical);
-
-        return currentScroll;
-    }
-
-    /// <summary>
-    /// The border-box extent of a <c>scrollIntoView</c> / scroll-snap target along the axis,
-    /// preferring the real laid-out box from the shared geometry snapshot and falling back to
-    /// the computed-style reconstruction only when the element has no box.
-    ///
-    /// <para>The style reconstruction sums <c>height</c> + padding + border-width as declared,
-    /// so it silently drops anything it cannot parse as a length — notably the
-    /// <c>thin</c>/<c>medium</c>/<c>thick</c> border-width keywords. That under-measured the
-    /// target by exactly the border width and shifted every end/center alignment by the same
-    /// amount (issue #1439: css-scroll-snap/scroll-snap-root-002's
-    /// <c>border-bottom: solid orange thick</c> pushed its 5px stripe off the bottom edge).
-    /// The snapshot already carries the used border box, which needs no reconstruction.</para>
-    ///
-    /// <para>Both paths report the element's own unzoomed CSS pixels, so this preserves the
-    /// existing zoom convention at the call site (the size is used unconverted, unlike the
-    /// insets, which pass through <see cref="ConvertInsetToScrollContainerCoordinates"/>).</para>
-    /// </summary>
-    private double GetScrollIntoViewTargetSize(DomElement element, bool vertical)
-    {
-        if (TrySharedBorderBoxExtent(element, vertical, out var sharedExtent) && double.IsFinite(sharedExtent))
-            return sharedExtent;
-
-        var props = GetComputedProps(element);
-        return vertical ? GetBorderBoxHeight(props, element) : GetBorderBoxWidth(props, element);
-    }
-
-    private double ConvertPhysicalScrollPosition(DomElement scrollContainer,
-        bool vertical, double physicalPosition, bool coordinateSpaceIsPhysical)
-        => coordinateSpaceIsPhysical
-            ? physicalPosition
-            : ConvertPhysicalPositionToScrollCoordinate(scrollContainer, vertical, physicalPosition);
-
-    private double ConvertScrollCoordinateToPhysicalPosition(DomElement scrollContainer, bool vertical, double coordinate)
-    {
-        if (!UsesNegativeScrollCoordinates(scrollContainer, vertical))
-            return coordinate;
-
-        return coordinate + GetPositiveScrollExtent(scrollContainer, vertical);
-    }
-
-    private double ConvertPhysicalPositionToScrollCoordinate(DomElement scrollContainer, bool vertical, double physicalPosition)
-    {
-        if (!UsesNegativeScrollCoordinates(scrollContainer, vertical))
-            return physicalPosition;
-
-        return physicalPosition - GetPositiveScrollExtent(scrollContainer, vertical);
-    }
-
-    private bool UsesNegativeScrollCoordinates(DomElement scrollContainer, bool vertical)
-    {
-        var (minLeft, _, minTop, _) = GetScrollBounds(scrollContainer);
-        return vertical ? minTop < 0 : minLeft < 0;
-    }
-
-    private double GetPositiveScrollExtent(DomElement scrollContainer, bool vertical)
-    {
-        var (minLeft, maxLeft, minTop, maxTop) = GetScrollBounds(scrollContainer);
-        return vertical
-            ? (minTop < 0 ? maxTop - minTop : maxTop)
-            : (minLeft < 0 ? maxLeft - minLeft : maxLeft);
     }
 
     /// <summary>
@@ -445,21 +172,5 @@ public sealed partial class DomBridge
             value = ResolveScrollInsetFromShorthand(props, propertyName);
 
         return (ParseCssLengthToPixelsWithViewport(value, element, percentageBasis: percentageBasis), element);
-    }
-
-    private double ConvertInsetToScrollContainerCoordinates(double inset, DomElement insetOwner, DomElement scrollContainer)
-    {
-        if (!double.IsFinite(inset) || AreClose(inset, 0))
-            return 0;
-
-        var ownerZoom = GetUsedZoomForElement(insetOwner);
-        var containerZoom = GetUsedZoomForElement(scrollContainer);
-        if (!double.IsFinite(ownerZoom) || ownerZoom <= 0 ||
-            !double.IsFinite(containerZoom) || containerZoom <= 0)
-        {
-            return inset;
-        }
-
-        return inset * (ownerZoom / containerZoom);
     }
 }

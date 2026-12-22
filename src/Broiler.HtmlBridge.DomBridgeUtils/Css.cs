@@ -29,6 +29,19 @@ public static partial class DomBridgeUtils
     }
 
     /// <summary>
+    /// The element <paramref name="el"/> is styled under: the topmost one of its document, out of every
+    /// shadow tree it is in, whose hosts it inherits from. For an element in no document it is the topmost
+    /// one of what it is in.
+    /// </summary>
+    internal static DomElement GetStyleRootFor(DomElement el)
+    {
+        var root = GetDocumentRootFor(el);
+        while (root.ParentNode is DomShadowRoot { Host: { } host })
+            root = GetDocumentRootFor(host);
+        return root;
+    }
+
+    /// <summary>
     /// Snapshots an element's children in a way that tolerates concurrent DOM
     /// mutation (parallel WPT rendering, JS-driven tree edits, or a lazy
     /// sub-document root materialising during the walk).
@@ -88,7 +101,9 @@ public static partial class DomBridgeUtils
         return snapshot;
     }
 
-    internal static bool IsSelectListBox(DomElement element) => GetSelectVisibleRowCount(element) > 1;
+    // A size is an input's and a <font>'s too, and multiple a file input's: neither is a list box.
+    internal static bool IsSelectListBox(DomElement element) =>
+        element.TagName.Equals("select", StringComparison.OrdinalIgnoreCase) && GetSelectVisibleRowCount(element) > 1;
 
     private static int GetSelectVisibleRowCount(DomElement element)
     {

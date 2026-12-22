@@ -43,7 +43,8 @@ public sealed partial class DomBridge
     // Contexts whose document is sandboxed without allow-same-origin: their frames inherit the
     // sandboxed-origin flag (HTML: a nested browsing context's sandboxing flags include its
     // container document's), which an opaque origin alone cannot say — a data: document is opaque
-    // without being sandboxed, and its frames keep their own origins.
+    // without being sandboxed, and its frames keep their own origins. The context of a document its
+    // frame has replaced stays: a frame put in that document now is sandboxed as well.
     private readonly HashSet<DocumentRequestContext> _sandboxedDocumentContexts = new(ReferenceEqualityComparer.Instance);
 
     // Frame document → the Content-Security-Policies its scripts were checked against when it loaded,
@@ -161,11 +162,21 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// The request context of the document that owns <paramref name="node"/>, falling back to the
-    /// top document's for a node in a document with no browsing context of its own.
+    /// The request context of the document that owns <paramref name="node"/>. A document that a script made has
+    /// that of the document it goes by (<see cref="ResponsibleDocumentOf"/>), and one its frame has replaced the
+    /// context it had.
     /// </summary>
-    internal DocumentRequestContext DocumentContextFor(DomNode node) =>
-        TryGetDocumentContext(GetOwningDocument(node), out var context) ? context : TopDocumentContext;
+    /// <remarks>
+    /// Both had the top document's, like anything with no browsing context of its own. An iframe that a frame's
+    /// script put in such a document was a document of the page's origin with that, and could read the page.
+    /// </remarks>
+    internal DocumentRequestContext DocumentContextFor(DomNode node)
+    {
+        var document = ResponsibleDocumentOf(GetOwningDocument(node));
+        return TryGetDocumentContext(document, out var context) || _replacedDocumentContexts.TryGetValue(document, out context!)
+            ? context
+            : TopDocumentContext;
+    }
 
     /// <summary>
     /// The request context of the document whose script is running: a frame's document while that
@@ -174,15 +185,13 @@ public sealed partial class DomBridge
     /// under its window context, the top document otherwise. The client of every <c>fetch()</c>,
     /// <c>XMLHttpRequest</c> and <c>sendBeacon</c>, and the initiator of a script navigation.
     /// </summary>
-    internal DocumentRequestContext CurrentScriptDocumentContext() =>
-        CurrentScriptFrame() is { } container ? FrameDocumentContext(container) : TopDocumentContext;
+    internal DocumentRequestContext CurrentScriptDocumentContext() => DocumentContextFor(CurrentScriptDomDocument());
 
     /// <summary>
     /// The base URL of the same document as <see cref="CurrentScriptDocumentContext"/>: what a relative
     /// URL a script hands to <c>fetch()</c> or <c>sendBeacon</c> resolves against.
     /// </summary>
-    private string CurrentScriptBaseUrl() =>
-        CurrentScriptFrame() is { } container ? GetSubDocumentBaseUrl(container) : DocumentBaseUrl();
+    private string CurrentScriptBaseUrl() => BaseUrlOf(CurrentScriptDomDocument());
 
     /// <summary>
     /// The frame container whose window context is current, or <see langword="null"/> for the top
@@ -214,11 +223,11 @@ public sealed partial class DomBridge
     /// </remarks>
     private Scripting.ModuleClient FrameModuleClient(DomElement container)
     {
-        var policies = GetContentDocument(container) is { } frameDocument &&
-                       _frameScriptPolicies.TryGetValue(frameDocument, out var recorded)
+        var frameDocument = GetContentDocument(container);
+        var policies = frameDocument is not null && _frameScriptPolicies.TryGetValue(frameDocument, out var recorded)
             ? recorded
             : new Scripting.ContentSecurityPolicySet(Csp);
-        return new Scripting.ModuleClient(FrameDocumentContext(container), policies, GetSubDocumentBaseUrl(container));
+        return new Scripting.ModuleClient(FrameDocumentContext(container), policies, BaseUrlOf((DomNode?)frameDocument ?? container));
     }
 
     /// <summary>
@@ -367,11 +376,14 @@ public sealed partial class DomBridge
     private void SetFrameDocumentContext(DomDocument frameDocument, DocumentRequestContext context) =>
         _frameDocumentContexts[frameDocument] = context;
 
-    /// <summary>Forgets a frame document's context when the frame's document is replaced or dropped.</summary>
+    /// <summary>
+    /// Takes a frame document's context from it when the frame's document is replaced or dropped; what a script kept
+    /// of the document still goes by it (<see cref="DocumentContextFor"/>).
+    /// </summary>
     private void RemoveFrameDocumentContext(DomDocument frameDocument)
     {
         if (_frameDocumentContexts.Remove(frameDocument, out var context))
-            _sandboxedDocumentContexts.Remove(context);
+            _replacedDocumentContexts.AddOrUpdate(frameDocument, context);
         _frameScriptPolicies.Remove(frameDocument);
     }
 
@@ -471,7 +483,7 @@ public sealed partial class DomBridge
     /// </summary>
     /// <param name="importer">
     /// A node of the importing document: a frame's, for an import in a frame's sheet. A node of a
-    /// document with no browsing context of its own imports as the top document.
+    /// document that a script made imports as the document that one goes by.
     /// </param>
     /// <param name="exemptFromCsp">Whether the policy exempted this import.</param>
     /// <remarks>
@@ -493,8 +505,8 @@ public sealed partial class DomBridge
     /// <summary>
     /// Whether the document that owns <paramref name="node"/> is in quirks mode — what decides whether a
     /// stylesheet it requests may arrive as another type than <c>text/css</c>
-    /// (<see cref="BridgeTransport.IsAcceptableStyleSheet"/>). A node of a document with no browsing
-    /// context of its own answers for the top document, as <see cref="DocumentContextFor"/> does.
+    /// (<see cref="BridgeTransport.IsAcceptableStyleSheet"/>). A node of a document that a script made
+    /// answers for the document that one goes by, as <see cref="DocumentContextFor"/> does.
     /// </summary>
     /// <remarks>
     /// The mode is read from the document's doctype, with the predicate the parse applied to the page's
@@ -504,7 +516,7 @@ public sealed partial class DomBridge
     /// </remarks>
     private bool IsQuirksModeFor(DomNode node)
     {
-        var document = GetOwningDocument(node);
+        var document = ResponsibleDocumentOf(GetOwningDocument(node));
         if (!ReferenceEquals(document, _document) && !_frameDocumentContexts.ContainsKey(document))
             document = _document;
 

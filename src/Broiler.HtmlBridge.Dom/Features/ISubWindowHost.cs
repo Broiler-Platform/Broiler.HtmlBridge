@@ -106,14 +106,8 @@ internal interface ISubWindowHost : IRealmHost, ISubDocumentFactoryHost
     /// <summary>The severed content document of a nested-browsing-context container, or <c>null</c>.</summary>
     DomDocument? GetContentDocument(DomElement container);
 
-    /// <summary>The frame element a severed sub-document belongs to (for parent-window resolution).</summary>
-    DomElement? GetFrameForContentDocument(DomNode? owningDocument);
-
-    /// <summary>Resolves a sub-resource URL against a base URL (for the sub-window <c>location</c>).</summary>
-    string ResolveSubResourceUrl(string resourceUrl, string? baseUrl);
-
-    /// <summary>The base URL a sub-document inherits from its ancestor browsing contexts.</summary>
-    string GetInheritedSubDocumentBaseUrl(DomElement container);
+    /// <summary>The frame whose window is the parent of <paramref name="container"/>'s, or <c>null</c> when that is the top window.</summary>
+    DomElement? ParentFrameOf(DomElement container);
 
     /// <summary>The current scroll offset of an element along one axis (px).</summary>
     double GetElementScrollOffset(DomElement element, bool vertical);

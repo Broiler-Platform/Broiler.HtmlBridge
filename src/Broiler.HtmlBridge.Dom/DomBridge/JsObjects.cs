@@ -424,11 +424,13 @@ public sealed partial class DomBridge
     private bool IsCurrentIframeCrossOrigin(DomElement element)
     {
         // A frame its location navigated is not where its attributes say: the fast path would judge
-        // the document it left.
+        // the document it left. One that has loaded is judged by what it shows: a <base> added since moves
+        // what its src names, and not the frame.
         if (!_frameNavigations.ContainsKey(element) &&
+            GetContentDocument(element) is null &&
             !HasAttr(element, "srcdoc") &&
             TryGetAttribute(element, "src", out var src) &&
-            Internal.Scripting.UrlResolver.Resolve(src, GetInheritedSubDocumentBaseUrl(element)) is { } target &&
+            Internal.Scripting.UrlResolver.Resolve(src, BaseUrlOf(element)) is { } target &&
             (target.Scheme == Uri.UriSchemeHttp || target.Scheme == Uri.UriSchemeHttps) &&
             CurrentScriptDocumentContext().Origin is { IsOpaque: false } caller &&
             !Broiler.Net.Sites.Origin.FromUrl(target).IsSameOrigin(caller))
