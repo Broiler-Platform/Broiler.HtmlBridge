@@ -79,7 +79,8 @@ public readonly record struct PointerInputResult(bool Delivered, bool DefaultPre
 {
     /// <summary>
     /// Whether the page acted on the click itself -- a submit button's form was validated and submitted
-    /// or held back, a reset button's form reset -- so the host performs no activation of its own for it.
+    /// or held back, a reset button's form reset, a click on an area of an image map followed the link that it is
+    /// or is in, if any -- so the host performs no activation of its own for it.
     /// </summary>
     public bool Handled { get; init; }
 

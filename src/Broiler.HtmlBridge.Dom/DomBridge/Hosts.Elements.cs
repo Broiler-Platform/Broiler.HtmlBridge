@@ -681,4 +681,7 @@ public sealed partial class DomBridge : Dom.Features.IHitTestHost
 {
     IReadOnlyList<DomElement> Dom.Features.IHitTestHost.HitTestDocumentPoint(DomNode docRoot, double x, double y)
         => ElementsAt(docRoot, x, y);
+
+    DomElement? Dom.Features.IHitTestHost.ElementFromPoint(DomNode docRoot, double x, double y)
+        => ElementAt(docRoot, x, y);
 }

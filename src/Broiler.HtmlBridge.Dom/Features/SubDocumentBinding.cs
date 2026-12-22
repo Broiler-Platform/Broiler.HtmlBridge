@@ -516,7 +516,7 @@ internal sealed partial class SubDocumentBinding(ISubDocumentHost host)
 
     private JsValue ElementFromPoint(DomNode docRoot, in JsCall call)
     {
-        var hit = _host.HitTestDocumentPoint(docRoot, Coordinate(in call, 0), Coordinate(in call, 1)).FirstOrDefault();
+        var hit = _host.ElementFromPoint(docRoot, Coordinate(in call, 0), Coordinate(in call, 1));
         return hit != null ? _host.ToJsObject(hit) : JsValue.Null;
     }
 

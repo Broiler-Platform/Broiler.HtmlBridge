@@ -55,17 +55,15 @@ public partial class CssRuleObjectTests
         // A rule inserted into an @media or @supports list is parsed as sheet text is: leading whitespace
         // and comments skipped, a selector list written ', '-separated, and the declarations after a
         // nested rule read the same. This used to answer
-        //   ia print|.b,.c|/* note */ .d|.s,.t|5 same=false
+        //   ia print|.b,.c|/* note */ .d|.s,.t|5 same=false:green
         // — the text builder cut the media text at a fixed offset into the untrimmed string, kept the raw
         // selector text comments and all, and dropped every declaration in the segment holding the nested
         // rule, so the same text gave a different style inserted into a list than into a sheet. The
         // three entry points (sheet text, sheet insertRule, list insertRule) now agree, and so does Chromium
-        // (inserting through m.insertRule). What the rule's own style answers for the trailing declaration
-        // is not asserted, because that is up to the consumed parser: 'green' with Broiler.CSS
-        // 0.1.0-preview.18, which moves it in front of the nested rule, and '' in later versions and in
-        // Chromium, which keep it behind. That it applies is asserted by the tests below.
+        // (inserting through m.insertRule). The rule's own style has no background, because a declaration
+        // after a nested rule is in a rule of its own there. That it applies is asserted by the tests below.
         Assert.Equal(
-            "print|.b, .c|.d|.s, .t|5 same=true",
+            "print|.b, .c|.d|.s, .t|5 same=true:none",
             Run("""
                 (function () {
                   var rules = sheet('@media screen { .a { color: red; } } @supports (display: grid) { .g { color: red; } }').cssRules;
@@ -80,7 +78,8 @@ public partial class CssRuleObjectTests
                   top.insertRule(n, 0);
                   return m.cssRules[1].media + '|' + m.cssRules[2].selectorText + '|' + m.cssRules[3].selectorText + '|' +
                          sup.cssRules[1].selectorText + '|' + m.cssRules.length +
-                         ' same=' + (m.cssRules[4].style.backgroundColor === top.cssRules[0].style.backgroundColor);
+                         ' same=' + (m.cssRules[4].style.backgroundColor === top.cssRules[0].style.backgroundColor) +
+                         ':' + (top.cssRules[0].style.backgroundColor || 'none');
                 })()
                 """));
     }
@@ -117,8 +116,8 @@ public partial class CssRuleObjectTests
         // This used to answer
         //   at=0 added=1 rgb(1, 2, 3)|rgb(7, 8, 9)|rgb(1, 2, 3) .n #mapped-probe #mapped-probe
         // — the consumed parser flattens CSS Nesting into a list of rules, and only the first was inserted.
-        // The background was in that one, but is in one of its own in versions after 0.1.0-preview.18, so
-        // that it would have been lost with them.
+        // The background was in that one up to Broiler.CSS 0.1.0-preview.18. Since then it is in one of its
+        // own, and would have been lost as well.
         Assert.Equal(
             "at=0 added=1 rgb(1, 2, 3)|rgb(7, 8, 9)|rgb(4, 5, 6) .n #mapped-probe #mapped-probe",
             RunNested("""
@@ -129,30 +128,32 @@ public partial class CssRuleObjectTests
                 """));
     }
 
-    // Compared with the bridge's own answer for the text in a <style>, which is up to the consumed parser:
-    // the first is rgb(1, 2, 3) with Broiler.CSS 0.1.0-preview.18, and rgb(4, 5, 6) in later versions and in
-    // Chromium.
+    // The answers are Chromium's, for the rule in the text of a <style> and for the inserted one.
     [Theory]
-    [InlineData(".n { & { color: rgb(1, 2, 3); } color: rgb(4, 5, 6); }")]
-    [InlineData(".n { color: rgb(1, 2, 3); & { color: rgb(4, 5, 6); } }")]
-    [InlineData(".n { .inner { color: rgb(1, 2, 3); & { color: rgb(4, 5, 6); } } & { .inner { background-color: red; } } }")]
-    [InlineData(".n { @media all { & { color: rgb(1, 2, 3); } .inner { color: rgb(4, 5, 6); } } background-color: rgb(7, 8, 9); }")]
-    [InlineData(".n { @media print { & { color: rgb(1, 2, 3); } } @supports (color: red) { .inner { color: rgb(4, 5, 6); } } }")]
-    public void AnInsertedRuleStylesWhatItsTextInASheetDoes(string css) =>
+    [InlineData(".n { & { color: rgb(1, 2, 3); } color: rgb(4, 5, 6); }", "rgb(4, 5, 6)|rgba(0, 0, 0, 0)|rgb(4, 5, 6)")]
+    [InlineData(".n { color: rgb(1, 2, 3); & { color: rgb(4, 5, 6); } }", "rgb(4, 5, 6)|rgba(0, 0, 0, 0)|rgb(4, 5, 6)")]
+    [InlineData(".n { .inner { color: rgb(1, 2, 3); & { color: rgb(4, 5, 6); } } }", "rgb(0, 0, 0)|rgba(0, 0, 0, 0)|rgb(4, 5, 6)")]
+    [InlineData(
+        ".n { @media all { & { color: rgb(1, 2, 3); } .inner { color: rgb(4, 5, 6); } } background-color: rgb(7, 8, 9); }",
+        "rgb(1, 2, 3)|rgb(7, 8, 9)|rgb(4, 5, 6)")]
+    [InlineData(
+        ".n { @media print { & { color: rgb(1, 2, 3); } } @supports (color: red) { .inner { color: rgb(4, 5, 6); } } }",
+        "rgb(0, 0, 0)|rgba(0, 0, 0, 0)|rgb(4, 5, 6)")]
+    [InlineData(
+        ".n { @media all { color: rgb(1, 2, 3); } background-color: rgb(4, 5, 6); @media all { background-color: rgb(7, 8, 9); } }",
+        "rgb(1, 2, 3)|rgb(7, 8, 9)|rgb(1, 2, 3)")]
+    public void AnInsertedRuleStylesWhatItsTextInASheetDoes(string css, string expected) =>
         Assert.Equal(
-            "same",
+            $"text {expected} insertRule {expected}",
             RunNested($$"""
-                var css = '{{css}}', unstyled = read();
+                var css = '{{css}}';
                 var style = document.createElement('style');
                 style.textContent = css;
                 document.head.appendChild(style);
                 var asText = read();
                 document.head.removeChild(style);
-                var removed = read();
                 sheetOf('mapped').insertRule(css, 0);
-                var inserted = read();
-                return asText !== unstyled && removed === unstyled && inserted === asText
-                  ? 'same' : 'unstyled ' + unstyled + ', as text ' + asText + ', removed ' + removed + ', inserted ' + inserted;
+                return 'text ' + asText + ' insertRule ' + read();
                 """));
 
     [Fact]
