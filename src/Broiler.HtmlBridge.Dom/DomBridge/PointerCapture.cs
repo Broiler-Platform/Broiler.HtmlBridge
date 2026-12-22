@@ -127,7 +127,7 @@ public sealed partial class DomBridge
         Define(realm, evt, "pointerId", JsValue.Number(MousePointerId));
         Define(realm, evt, "pointerType", JsValue.String("mouse"));
         Define(realm, evt, "isPrimary", JsValue.True);
-        _eventDispatch.DispatchEventOnElement(document, evt);
+        DispatchAsScriptOfTarget(document, evt);
     }
 
     /// <summary>

@@ -174,7 +174,7 @@ public sealed partial class DomBridge : Dom.Features.IVisualViewportEventTargetH
     void Dom.Features.IVisualViewportEventTargetHost.AddVisualViewportScrollListener(JsValue listener)
     {
         if (listener.IsFunction)
-            _eventTargets.AddVisualViewportScrollListener(listener);
+            _eventTargets.AddVisualViewportScrollListener(listener, CurrentScriptDomDocument());
     }
 
     void Dom.Features.IVisualViewportEventTargetHost.RemoveVisualViewportScrollListener(JsValue listener)

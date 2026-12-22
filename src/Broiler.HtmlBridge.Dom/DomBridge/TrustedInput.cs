@@ -258,9 +258,6 @@ public sealed partial class DomBridge
         /// <summary>The window the element's document is shown in; resolved after the hit test.</summary>
         public JsValue Window { get; init; }
 
-        /// <summary>Whether the element is in a frame.</summary>
-        public bool InFrame => Frame is not null;
-
         /// <summary>Where <paramref name="input"/> is in the viewport of the element's document.</summary>
         public (double X, double Y) PointOf(PointerInput input) => IntoDocument.Map(input.X - input.ScrollX, input.Y - input.ScrollY);
     }
@@ -861,15 +858,10 @@ public sealed partial class DomBridge
     private bool DispatchTrusted(InputHit hit, JsValue evt)
     {
         var allowed = true;
-        void Dispatch() => allowed = _eventDispatch.DispatchEventOnElement(hit.Target, evt).AsBoolean;
-
         try
         {
-            // As the target's window's script, so a frame's listeners see the frame's globals.
-            if (hit.InFrame && hit.Window.IsObject)
-                RunWithWindowContext(hit.Window, Dispatch);
-            else
-                Dispatch();
+            // As the target's document's script, so a frame's listeners see the frame's globals.
+            allowed = DispatchAsScriptOfTarget(hit.Target, evt);
         }
         catch (Exception ex)
         {

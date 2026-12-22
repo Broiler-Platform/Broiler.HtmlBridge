@@ -19,8 +19,7 @@ namespace Broiler.HtmlBridge.Tests;
 /// <para>
 /// What opens a picker, what becomes of the activation and what an answer does was measured in Chromium 159, with a
 /// real mouse and real keys over the same markup and the browser's own report of the file chooser it opens. How the
-/// request numbers an input, and that a later one replaces it, is between the bridge and its host. One case differs
-/// from Chromium knowingly (<see cref="AFrameOfAnotherOriginAsksForItsOwnInputsOnly"/>).
+/// request numbers an input, and that a later one replaces it, is between the bridge and its host.
 /// </para>
 /// </remarks>
 public class FilePickRequestTests
@@ -516,14 +515,14 @@ public class FilePickRequestTests
     }
 
     /// <summary>
-    /// A frame of another origin gets the files for an input of its own, as its own script. One that its script
-    /// has from a document of the page's origin -- the bridge parses a range's markup into the page's -- asks for
-    /// nothing: the frame's listener would hear the answer as the page's script. In Chromium the second input is the
-    /// frame's as well, and opens a picker.
+    /// A frame of another origin gets the files for an input of its own, as its own script. One of the page's, which
+    /// its script can only have from a global the page keeps it in, asks for nothing: the frame's listener would hear
+    /// the answer as the page's script.
     /// </summary>
     [Theory]
     [InlineData("document.createElement('input')", true)]
-    [InlineData("document.createRange().createContextualFragment('<input>').firstChild", false)]
+    [InlineData("document.createRange().createContextualFragment('<input>').firstChild", true)]
+    [InlineData("thePages", false)]
     public void AFrameOfAnotherOriginAsksForItsOwnInputsOnly(string made, bool asks)
     {
         using var session = Start(
@@ -531,7 +530,7 @@ public class FilePickRequestTests
             $"document.getElementById('inframe').addEventListener('click', function () {{ var made = {made}; made.type = 'file';" +
             " made.addEventListener('change', function () { note(window === window.parent ? 'as the page' : 'as the frame'); }); note('clicking'); made.click(); });" +
             "</script></body>\"></iframe>",
-            "$('frame').contentWindow;");
+            "var thePages = document.createElement('input'); $('frame').contentWindow;");
 
         Click(session, "inframe");
 

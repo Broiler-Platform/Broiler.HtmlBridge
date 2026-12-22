@@ -32,6 +32,8 @@ public class FocusLayoutTests
     [InlineData("p:has(:focus) { height: 90px }", 2)]
     [InlineData("@media all { @layer x { a:focus { --w: 3px } } }", 2)]
     [InlineData("@scope (p:focus-within) { a { padding: 20px } }", 2)]
+    [InlineData("@supports selector(:focus-visible) { a { padding: 20px } }", 0)]
+    [InlineData("@supports selector(:focus-visible) { a:focus-visible { padding: 20px } }", 2)]
     public void ARuleThatCanMoveABoxLaysThePageOutAgain(string sheet, int layouts)
     {
         using var page = Page(sheet);

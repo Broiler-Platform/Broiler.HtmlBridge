@@ -719,7 +719,7 @@ public sealed partial class DomBridge
         // Element/HTMLElement/HTMLUnknownElement/… interface globals. After Node, whose
         // @@hasInstance it installs.
         realm.SetProperty(realm.Global, "__broilerCreateDocumentFragment",
-            realm.NewMethod("createDocumentFragment", (in _) => WrapNode(CreateBridgeDocumentFragment()), 0));
+            realm.NewMethod("createDocumentFragment", (in _) => WrapNode(CurrentScriptDomDocument().CreateDocumentFragment()), 0));
         RegisterDomInterfaceConstructors(realm);
 
         // The Node/CharacterData/Text members a text or comment node exposes, onto those interface

@@ -231,6 +231,7 @@ internal sealed class WindowContextManager(
         var previousSelf = JsValue.Undefined;
         var previousTop = JsValue.Undefined;
         var previousCurrentWindow = _browsingContexts.CurrentWindowOverride;
+        var previousScriptDocument = _browsingContexts.CurrentScriptDocument;
 
         // The jobs the callback queues belong to this window: installed for the length of the switch,
         // so a promise or an await created inside captures it, and restored with the globals. A frame
@@ -259,6 +260,12 @@ internal sealed class WindowContextManager(
 
             SetGlobal(realm, "window", targetWindow);
             SetGlobal(realm, "document", GetWindowDocument(targetWindow));
+
+            // After the line above, which loads the frame's document when nothing has yet.
+            _browsingContexts.CurrentScriptDocument =
+                _browsingContexts.TryGetSubWindowContainer(targetWindow, out var container)
+                    ? _browsingContexts.GetContentDocument(container)
+                    : null;
 
             // `location` is not swapped: the global's is an accessor that answers the Location of the
             // window whose script is running, which the override below names, and assigning it
@@ -300,6 +307,7 @@ internal sealed class WindowContextManager(
             SetGlobal(realm, "self", previousSelf);
             SetGlobal(realm, "top", previousTop);
             _browsingContexts.CurrentWindowOverride = previousCurrentWindow;
+            _browsingContexts.CurrentScriptDocument = previousScriptDocument;
         }
     }
 

@@ -77,7 +77,8 @@ public sealed partial class DomBridge
     /// <summary><c>popstate</c> at the page's window with <paramref name="state"/>, and, for a fragment that changed, <c>hashchange</c> in a later task.</summary>
     private void FirePageHistoryEvents(JsValue state, (string Old, string New)? hashChange)
     {
-        FireFragmentEvent("popstate", () => DispatchWindowEvent(NewPopStateEvent(state)));
+        // As the page's script: a frame that changes the page's fragment is in the middle of its own.
+        FireFragmentEvent("popstate", () => RunAsScriptOf(_document, () => DispatchWindowEvent(NewPopStateEvent(state))));
         if (hashChange is not { } urls)
             return;
 

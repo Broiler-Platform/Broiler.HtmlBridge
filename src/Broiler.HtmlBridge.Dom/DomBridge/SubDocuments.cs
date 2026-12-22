@@ -46,6 +46,7 @@ public sealed partial class DomBridge
             RemoveElementsRecursive(existingDocument);
             _browsingContexts.UnlinkContentDocument(containerElement);
             RemoveFrameDocumentContext(existingDocument);
+            _customElements?.Forget(existingDocument);
         }
 
         _browsingContexts.RemoveContainerCaches(containerElement);
@@ -105,7 +106,9 @@ public sealed partial class DomBridge
             var evt = Realm.NewObject();
             Realm.DefineValue(evt, "type", JsValue.String("load"));
             Realm.DefineValue(evt, "bubbles", JsValue.False);
-            _eventDispatch.DispatchEventOnElement(element, evt);
+            // Most often from a task, which runs in the page's context: the onload of an iframe in a frame
+            // ran as the page's script.
+            DispatchAsScriptOfTarget(element, evt);
         }
         catch (Exception ex)
         {
@@ -475,7 +478,7 @@ public sealed partial class DomBridge
 
     private string GetInheritedSubDocumentBaseUrl(DomElement containerElement)
     {
-        var parentFrame = GetFrameForContentDocument(GetOwningDocument(containerElement));
+        var parentFrame = FrameOf(containerElement);
         if (parentFrame != null &&
             _browsingContexts.TryGetBaseUrl(parentFrame, out var parentBaseUrl) &&
             !string.IsNullOrWhiteSpace(parentBaseUrl))

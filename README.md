@@ -50,9 +50,12 @@ that send and keep no cookies.
 
 Every document shares one realm, so which document a script speaks for travels with it: a frame's
 microtasks, promise reactions, `await`s, timers and module scripts run as the frame, and are dropped
-once the frame has navigated to another document. Origins are judged from the documents' request
-contexts, never from anything page script can assign: a frame of another origin (an opaque one — a
-sandboxed or `file:` frame — is same-origin with nothing but itself) is withheld from
+once the frame has navigated to another document. So do the listeners, observers and custom element
+reactions the bridge calls, each as the document it belongs to, whichever document set it off; and
+what a frame's script makes — `new Image()`, the fragment of a range, a custom element — is its own
+document's, not the page's. Origins are judged from the documents' request contexts, never from
+anything page script can assign: a frame of another origin (an opaque one — a sandboxed or `file:`
+frame — is same-origin with nothing but itself) is withheld from
 `contentDocument`, `contentWindow` and `window.frames`. One exception is kept from earlier releases:
 an unsandboxed `data:` frame's DOM is judged by its creator's origin (HTML makes it cross-origin),
 while its cookies, requests and messages keep its opaque origin. A message's `source` from a

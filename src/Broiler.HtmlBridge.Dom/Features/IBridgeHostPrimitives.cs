@@ -77,7 +77,7 @@ internal interface IDocumentElementHost
     DomElement DocumentElement { get; }
 }
 
-/// <summary>Every element in the document, in tree order — the set a custom-element upgrade sweeps.</summary>
+/// <summary>Every element in the page's document, in tree order — the set its queries and collections search.</summary>
 internal interface IElementsHost
 {
     IReadOnlyList<DomElement> Elements { get; }
@@ -126,6 +126,23 @@ internal interface ITextNodeFactoryHost
 internal interface INodeInsertionHost
 {
     void InsertNodeAt(DomNode parent, DomNode node, int index);
+}
+
+/// <summary>Whose script is running, and running a callback as the script of the document it belongs to.</summary>
+/// <remarks>
+/// Every document shares one realm, so neither can be read off a function or a constructor, as a browser reads
+/// them: the bridge knows it from the window context the running script was entered with.
+/// </remarks>
+internal interface IScriptDocumentHost
+{
+    /// <summary>The document whose script is running: what a constructor that is handed no document makes its node in.</summary>
+    DomDocument ScriptDocument { get; }
+
+    /// <summary>
+    /// Runs <paramref name="callback"/> as the script of <paramref name="document"/>, whoever caused the call, and
+    /// not at all once the document's frame has replaced it.
+    /// </summary>
+    void RunAsScriptOf(DomDocument document, Action callback);
 }
 
 /// <summary>

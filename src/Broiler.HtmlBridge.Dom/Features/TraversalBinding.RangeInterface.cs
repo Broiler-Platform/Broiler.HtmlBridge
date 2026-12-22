@@ -109,7 +109,9 @@ internal sealed partial class TraversalBinding
 
         // The host halves of the two constructors, reached only from the JavaScript below: they are
         // captured into a closure and deleted from the global, so a page cannot mint one out of band.
-        realm.SetProperty(realm.Global, "__broilerCreateRange", realm.NewMethod("createRange", (in _) => BuildRange(), 0));
+        // `new Range()` is a range over the document whose script constructs it, not over the page's.
+        realm.SetProperty(realm.Global, "__broilerCreateRange",
+            realm.NewMethod("createRange", (in _) => BuildRange(_host.ScriptDocument), 0));
         realm.SetProperty(realm.Global, "__broilerCreateStaticRange", realm.NewMethod("createStaticRange", BuildStaticRange, 1));
 
         realm.EvaluateHostScript("""

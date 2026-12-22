@@ -127,15 +127,21 @@ public sealed partial class DomBridge
         return IsDocumentElement(element) || IsViewportBodyElement(element, documentElement);
     }
 
+    /// <summary>
+    /// The <c>html</c> element <paramref name="element"/> is in; for one in none, the root element of the document
+    /// it belongs to, or its topmost ancestor when that document has no root.
+    /// </summary>
     private DomElement GetOwningDocumentElement(DomElement element)
     {
+        var top = element;
         for (var current = element; current != null; current = ParentEl(current)!)
         {
             if (string.Equals(current.TagName, "html", StringComparison.OrdinalIgnoreCase))
                 return current;
+            top = current;
         }
 
-        return DocumentElement;
+        return GetDocumentElement(GetOwningDocument(element)) ?? top;
     }
 
     private bool HasFixedPositionInDocument(DomElement element, DomElement documentElement)

@@ -6,16 +6,16 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// <summary>
 /// The narrow bridge services the <see cref="MutationObserverBinding"/> feature module needs.
 /// Mutation-record delivery only needs the realm
-/// the records are built in and the JS-wrapper identity for a node, and the <c>observe()</c>
-/// registration callback needs to resolve the observed target from its JS wrapper — nothing else of
-/// the bridge is exposed.
+/// the records are built in, the JS-wrapper identity for a node and whose script an observer is, and the
+/// <c>observe()</c> registration callback needs to resolve the observed target from its JS wrapper — nothing
+/// else of the bridge is exposed.
 /// </summary>
 /// <remarks>
 /// The contract names no engine type. The binding installs its constructor and host functions through
 /// the realm: <see cref="IJsSource.EvaluateHostScript"/> for the script, and ordinary property writes
 /// on <see cref="IJsRealm.Global"/> for the two host functions.
 /// </remarks>
-internal interface IMutationObserverHost : INodeWrapperHost, IRealmHost
+internal interface IMutationObserverHost : INodeWrapperHost, IRealmHost, IScriptDocumentHost
 {
     /// <summary>Resolves the canonical node behind a JS wrapper, or null.</summary>
     DomNode? FindNode(JsValue wrapper);
