@@ -145,11 +145,10 @@ public sealed partial class DomBridge
         }
     }
 
-    /// <summary>Forgets the modal dialogs, the focus they remember and the fullscreen elements, with the document they were in.</summary>
+    /// <summary>Forgets the modal dialogs and the focus they remember, with the document they were in.</summary>
     private void ResetInertness()
     {
         _modalDialogs.Clear();
-        _fullscreenElements.Clear();
         _dialogPreviouslyFocused.Clear();
     }
 }

@@ -5,7 +5,8 @@ namespace Broiler.HtmlBridge;
 /// <summary>
 /// The changes to a document's tree that change an element's state as HTML defines it: a showing popover
 /// taken out of its document or given another <c>popover</c> state, which closes it; a modal dialog taken
-/// out of its document, which stops being modal (DomBridge/Inertness.cs); any change that can leave the
+/// out of its document, which stops being modal (DomBridge/Inertness.cs); an element in fullscreen taken out
+/// of its document, which leaves it (DomBridge/ElementStates.cs); any change that can leave the
 /// focused element unable to have focus, which the focus fixup checks at the next frame (DomBridge/Focus.cs);
 /// a details that comes, or whose <c>open</c> or <c>name</c> changes (DomBridge/Details.cs); an element with an
 /// <c>autofocus</c> attribute that comes into the page (DomBridge/Autofocus.cs); and options added to or taken
@@ -26,6 +27,7 @@ public sealed partial class DomBridge
                 {
                     HideRemovedPopovers(removed);
                     UnblockRemovedModalDialogs(removed);
+                    EndFullscreenOfRemoved(removed);
                 }
 
                 foreach (var added in record.AddedNodes ?? [])
