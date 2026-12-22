@@ -87,6 +87,7 @@ internal static class LegacyEventBinding
         realm.DefineValue(evt, "type", JsValue.String(string.Empty));
         realm.DefineValue(evt, "bubbles", JsValue.False);
         realm.DefineValue(evt, "cancelable", JsValue.False);
+        realm.DefineValue(evt, "composed", JsValue.False);
         realm.DefineValue(evt, "defaultPrevented", JsValue.False);
         realm.DefineValue(evt, "target", JsValue.Null);
         realm.DefineValue(evt, "currentTarget", JsValue.Null);

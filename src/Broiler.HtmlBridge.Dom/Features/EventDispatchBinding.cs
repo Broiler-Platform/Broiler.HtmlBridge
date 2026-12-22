@@ -6,8 +6,9 @@ namespace Broiler.HtmlBridge.Dom.Features;
 
 /// <summary>
 /// The DOM event dispatch feature binding —
-/// the capture → target → bubble propagation algorithm (DOM Events Level 3), the event object's
-/// propagation-control methods (<c>stopPropagation</c>/<c>stopImmediatePropagation</c>/
+/// the capture → target → bubble propagation algorithm (DOM Events Level 3) over an
+/// <see cref="EventPath"/>, the event object's propagation-control methods
+/// (<c>stopPropagation</c>/<c>stopImmediatePropagation</c>/
 /// <c>preventDefault</c>/<c>cancelBubble</c>/<c>returnValue</c>) and <c>composedPath()</c>. It reads
 /// the listener store and the inline handler through the narrow <see cref="IEventDispatchHost"/>
 /// contract; listener registration and inline-handler compilation stay in the bridge, and the
@@ -35,7 +36,7 @@ internal sealed class EventDispatchBinding(IEventDispatchHost host)
 
     /// <summary>
     /// Dispatches a DOM event on the given element with full capture → target → bubble propagation
-    /// (DOM Events Level 3).
+    /// (DOM Events Level 3), through the shadow trees on its way (<see cref="EventPath"/>).
     /// </summary>
     /// <remarks>
     /// <para>
@@ -46,8 +47,13 @@ internal sealed class EventDispatchBinding(IEventDispatchHost host)
     /// <c>window</c>, or a frame from its <c>document</c>, heard nothing.
     /// </para>
     /// <para>
-    /// A node in no document -- detached, or in a shadow tree -- still gets the top document at the
-    /// head of its path, as it always did, and no window.
+    /// <b>It went from the elements of a shadow tree straight to the document</b>, past the shadow root and
+    /// the host: a component that listens at its shadow root, as most do, heard no click in it, and neither
+    /// did a page that listens at the component.
+    /// </para>
+    /// <para>
+    /// A node in no document still gets the top document at the head of its path, as it always did, and no
+    /// window.
     /// </para>
     /// </remarks>
     internal JsValue DispatchEventOnElement(DomNode target, JsValue evt)
@@ -59,39 +65,41 @@ internal sealed class EventDispatchBinding(IEventDispatchHost host)
         // is "unknown", so no coercion runs here.
         var eventType = typeVal.IsString ? typeVal.AsString! : "unknown";
 
-        // The document at the head of the path, the JS object that stands for it, and the window after
-        // it. The document/window globals are read once per dispatch: a wrapper that is not an object is
-        // one that has not been installed yet, and the path substitutes JS null for it.
-        DomNode documentNode;
-        JsValue documentWrapper;
+        var relatedValue = realm.GetProperty(evt, "relatedTarget");
+        var relatedTarget = relatedValue.IsObject ? _host.FindNode(relatedValue) : null;
+        var path = new EventPath(target, relatedTarget, realm.GetProperty(evt, "composed").AsBoolean);
+
+        // The document the path ends at, the JS object that stands for it, and the window after it. The
+        // document/window globals are read once per dispatch: a wrapper that is not an object is one that
+        // has not been installed yet, and the path substitutes JS null for it.
+        var documentNode = _host.DocumentNode;
+        var documentWrapper = _host.DocumentWrapper;
         var window = JsValue.Missing;
-        if (RootOf(target) is DomDocument connected &&
-            _host.TryGetDocumentTargets(connected, out var connectedWrapper, out var connectedWindow))
+        var detachedWindow = JsValue.Missing;
+        var stops = path.Stops;
+        if (stops.Count > 0)
         {
-            documentNode = connected;
-            documentWrapper = connectedWrapper;
-            if (!string.Equals(eventType, "load", StringComparison.Ordinal))
-                window = connectedWindow;
-        }
-        else
-        {
-            documentNode = _host.DocumentNode;
-            documentWrapper = _host.DocumentWrapper;
+            var top = stops[^1].Node;
+            if (top is DomDocument connected &&
+                _host.TryGetDocumentTargets(connected, out var connectedWrapper, out var connectedWindow))
+            {
+                documentNode = connected;
+                documentWrapper = connectedWrapper;
+                if (!string.Equals(eventType, "load", StringComparison.Ordinal))
+                    window = connectedWindow;
+            }
+            else if (top is not DomShadowRoot)
+            {
+                if (!stops.Any(stop => ReferenceEquals(stop.Node, documentNode)))
+                    path.Append(documentNode);
+                detachedWindow = _host.WindowWrapper;
+            }
+
+            if (window.IsObject)
+                path.Append(null);
         }
 
         var documentValue = documentWrapper.IsObject ? documentWrapper : JsValue.Null;
-
-        // Build the path from the root to the target
-        var path = new List<DomNode>();
-        var visited = new HashSet<DomElement>();
-        var node = DomBridgeUtils.ParentEl(target);
-        while (node != null && visited.Add(node)) { path.Add(node); node = DomBridgeUtils.ParentEl(node); }
-        path.Reverse();
-
-        // Include the document node at the very beginning of the path
-        // (first for capture, last for bubble) unless the target IS the document node.
-        if (target != documentNode && !path.Contains(documentNode))
-            path.Insert(0, documentNode);
 
         var stopped = false;
         var immediateStopped = false;
@@ -99,12 +107,14 @@ internal sealed class EventDispatchBinding(IEventDispatchHost host)
         var currentListenerPassive = false;
         var legacyCancelBubble = false;
 
-        JsValue WrapPathNode(DomNode pathNode) =>
-            pathNode == documentNode ? documentValue : _host.WrapNode(pathNode);
+        // Where the event is on its path, and what it names there; nowhere once it is over.
+        var current = -1;
+        DomNode? namedTarget = null, namedRelatedTarget = relatedTarget;
+
+        JsValue Wrap(DomNode? node) =>
+            node is null ? window : node == documentNode ? documentValue : _host.WrapNode(node);
 
         // Set up event object properties
-        realm.SetProperty(evt, "target", WrapPathNode(target));
-        realm.SetProperty(evt, "srcElement", realm.GetProperty(evt, "target"));
         realm.SetProperty(evt, "eventPhase", JsValue.Number(0));
 
         realm.DefineMethod(evt, "stopPropagation", (in _) => EventStopPropagation(ref legacyCancelBubble, ref stopped));
@@ -123,55 +133,76 @@ internal sealed class EventDispatchBinding(IEventDispatchHost host)
             (in _) => JsValue.Boolean(!prevented),
             (in setCall) => EventSetReturnValue(realm, currentListenerPassive, evt, ref prevented, in setCall));
 
-        realm.DefineMethod(evt, "composedPath", (in _) => BuildComposedPathValue(target, path, documentNode, documentValue, window));
-
-        // Phase 1: Capture (window → root → parent of target)
-        realm.SetProperty(evt, "eventPhase", JsValue.Number(1));
-        if (window.IsObject)
+        realm.DefineMethod(evt, "composedPath", (in _) =>
         {
-            realm.SetProperty(evt, "currentTarget", window);
-            FireWindowListeners(window, eventType, evt, capturePhase: true, ref immediateStopped, ref currentListenerPassive, ref prevented);
+            if (current < 0)
+                return realm.NewArray([]);
+
+            // At a node in no document it still ends with the top window, as it did, which gets no event.
+            var objects = path.VisibleFrom(current).Select(stop => Wrap(stop.Node)).ToList();
+            if (detachedWindow.IsObject)
+                objects.Add(detachedWindow);
+            return realm.NewArray([.. objects]);
+        });
+
+        // From the outside in, with the capture listeners, and back out, with the others. The event is at its
+        // target both times, at the target and at the host of each shadow tree that is in.
+        for (current = stops.Count - 1; current >= 0 && !stopped; current--)
+            Visit(stops[current], capturePhase: true);
+
+        var bubbles = realm.GetProperty(evt, "bubbles").AsBoolean;
+        for (current = 0; current < stops.Count && !stopped; current++)
+        {
+            if (stops[current].IsAtTarget || bubbles)
+                Visit(stops[current], capturePhase: false);
         }
 
-        foreach (var ancestor in path)
+        // Who keeps the event sees of it afterwards what is seen at the end of its path, however far it came.
+        current = -1;
+        if (path.EndsInShadowTree)
         {
-            if (stopped) break;
-            realm.SetProperty(evt, "currentTarget", WrapPathNode(ancestor));
-            FireListeners(ancestor, eventType, evt, capturePhase: true, ref immediateStopped, ref currentListenerPassive, ref prevented);
+            realm.SetProperty(evt, "target", JsValue.Null);
+            realm.SetProperty(evt, "srcElement", JsValue.Null);
+            if (relatedTarget is not null)
+                realm.SetProperty(evt, "relatedTarget", JsValue.Null);
         }
-
-        // Phase 2: Target — fire capture listeners first, then non-capture listeners.
-        if (!stopped)
+        else if (stops.Count > 0)
         {
-            realm.SetProperty(evt, "eventPhase", JsValue.Number(2));
-            realm.SetProperty(evt, "currentTarget", WrapPathNode(target));
-            FireListeners(target, eventType, evt, capturePhase: true, ref immediateStopped, ref currentListenerPassive, ref prevented);
-            FireListeners(target, eventType, evt, capturePhase: false, ref immediateStopped, ref currentListenerPassive, ref prevented);
-        }
-
-        // Phase 3: Bubble (parent of target → root → window) — only if event.bubbles is true
-        var eventBubbles = realm.GetProperty(evt, "bubbles").AsBoolean;
-        if (!stopped && eventBubbles)
-        {
-            realm.SetProperty(evt, "eventPhase", JsValue.Number(3));
-            for (int i = path.Count - 1; i >= 0; i--)
-            {
-                if (stopped) break;
-                realm.SetProperty(evt, "currentTarget", WrapPathNode(path[i]));
-                FireListeners(path[i], eventType, evt, capturePhase: false, ref immediateStopped, ref currentListenerPassive, ref prevented);
-            }
-
-            if (!stopped && window.IsObject)
-            {
-                realm.SetProperty(evt, "currentTarget", window);
-                FireWindowListeners(window, eventType, evt, capturePhase: false, ref immediateStopped, ref currentListenerPassive, ref prevented);
-            }
+            Name(stops[^1].Target, stops[^1].RelatedTarget);
         }
 
         realm.SetProperty(evt, "currentTarget", JsValue.Null);
         realm.SetProperty(evt, "eventPhase", JsValue.Number(0));
 
         return JsValue.Boolean(!prevented);
+
+        void Visit(in EventPath.Stop stop, bool capturePhase)
+        {
+            Name(stop.Target, stop.RelatedTarget);
+            realm.SetProperty(evt, "eventPhase", JsValue.Number(stop.IsAtTarget ? 2 : capturePhase ? 1 : 3));
+            realm.SetProperty(evt, "currentTarget", Wrap(stop.Node));
+            if (stop.Node is { } node)
+                FireListeners(node, eventType, evt, capturePhase, ref immediateStopped, ref currentListenerPassive, ref prevented);
+            else
+                FireWindowListeners(window, eventType, evt, capturePhase, ref immediateStopped, ref currentListenerPassive, ref prevented);
+        }
+
+        void Name(DomNode seen, DomNode? seenRelated)
+        {
+            if (!ReferenceEquals(namedTarget, seen))
+            {
+                namedTarget = seen;
+                var value = Wrap(seen);
+                realm.SetProperty(evt, "target", value);
+                realm.SetProperty(evt, "srcElement", value);
+            }
+
+            if (!ReferenceEquals(namedRelatedTarget, seenRelated) && seenRelated is not null)
+            {
+                namedRelatedTarget = seenRelated;
+                realm.SetProperty(evt, "relatedTarget", Wrap(seenRelated));
+            }
+        }
     }
 
     /// <summary>
@@ -216,15 +247,6 @@ internal sealed class EventDispatchBinding(IEventDispatchHost host)
         realm.SetProperty(evt, "currentTarget", JsValue.Null);
         realm.SetProperty(evt, "eventPhase", JsValue.Number(0));
         return JsValue.Boolean(!prevented);
-    }
-
-    /// <summary>The node at the top of <paramref name="node"/>'s tree: its document when it is in one.</summary>
-    private static DomNode RootOf(DomNode node)
-    {
-        var current = node;
-        while (current.ParentNode is { } parent)
-            current = parent;
-        return current;
     }
 
     /// <summary>
@@ -294,27 +316,6 @@ internal sealed class EventDispatchBinding(IEventDispatchHost host)
                 EventPreventDefault(realm, currentListenerPassive, evt, ref prevented);
         }
         catch (Exception ex) { RenderLogger.LogWarning(LogCategory.JavaScript, "DomBridge.dispatchEvent", $"Inline handler error: {ex.Message}", ex); }
-    }
-
-    private JsValue BuildComposedPathValue(
-        DomNode target, IReadOnlyList<DomNode> path, DomNode documentNode, JsValue documentValue, JsValue window)
-    {
-        var realm = _host.Realm;
-
-        JsValue ToEventPathObject(DomNode node)
-            => node == documentNode ? documentValue : _host.WrapNode(node);
-
-        var values = new List<JsValue> { ToEventPathObject(target) };
-
-        for (int i = path.Count - 1; i >= 0; i--)
-            values.Add(ToEventPathObject(path[i]));
-
-        // The window the path ends at; a node in no document still ends with the top window, as it did.
-        var last = window.IsObject ? window : _host.WindowWrapper;
-        if (last.IsObject)
-            values.Add(last);
-
-        return realm.NewArray([.. values]);
     }
 
     // -------- Event object propagation-control methods --------
