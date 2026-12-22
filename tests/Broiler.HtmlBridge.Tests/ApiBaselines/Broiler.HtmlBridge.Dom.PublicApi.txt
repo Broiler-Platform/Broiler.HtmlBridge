@@ -103,6 +103,18 @@ TYPE Broiler.HtmlBridge.FieldSelectionInput : System.IEquatable<Broiler.HtmlBrid
   property System.Boolean Backward { get; set; }
   property System.Int32 End { get; set; }
   property System.Int32 Start { get; set; }
+TYPE Broiler.HtmlBridge.FilePickRequest : System.IEquatable<Broiler.HtmlBridge.FilePickRequest>
+  ctor (System.Int32, System.Boolean, System.String)
+  method Broiler.HtmlBridge.FilePickRequest <Clone>$()
+  method System.Boolean Equals(Broiler.HtmlBridge.FilePickRequest)
+  method System.Boolean Equals(System.Object)
+  method System.Int32 GetHashCode()
+  method System.String ToString()
+  method System.Void Deconstruct(ref System.Int32, ref System.Boolean, ref System.String)
+  property System.Boolean Multiple { get; set; }
+  property System.Collections.Generic.IReadOnlyList<Broiler.HtmlBridge.ChosenFile> Files { get; set; }
+  property System.Int32 FileInputIndex { get; set; }
+  property System.String Accept { get; set; }
 TYPE Broiler.HtmlBridge.FocusedTextField : System.IEquatable<Broiler.HtmlBridge.FocusedTextField>
   ctor (System.String, System.String, System.Boolean)
   method Broiler.HtmlBridge.FocusedTextField <Clone>$()

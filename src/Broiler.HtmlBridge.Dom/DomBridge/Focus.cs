@@ -32,6 +32,12 @@ namespace Broiler.HtmlBridge;
 /// focus answers its focused element, or its body; each document around it answers the frame element
 /// that leads to it, which is how a page sees that the user is in one of its frames.
 /// </para>
+/// <para>
+/// <b>The page scrolls to what gets the focus</b> (DomBridge/FocusScrolling.cs), before its <c>focus</c> and
+/// after the other's <c>blur</c> and <c>focusout</c> -- but not for a press, which lands on what the user sees,
+/// for <c>focus({ preventScroll: true })</c>, for what a dialog or a popover gives the focus back to, or for
+/// what has the focus already (all measured).
+/// </para>
 /// </remarks>
 public sealed partial class DomBridge
 {
@@ -106,8 +112,11 @@ public sealed partial class DomBridge
         return false;
     }
 
-    /// <summary><c>element.focus()</c>: focuses <paramref name="element"/> when it can be focused; nothing otherwise.</summary>
-    internal void FocusElement(DomElement element)
+    /// <summary>
+    /// <c>element.focus()</c>: focuses <paramref name="element"/> when it can be focused, and scrolls to it
+    /// unless <paramref name="preventScroll"/>; nothing otherwise.
+    /// </summary>
+    internal void FocusElement(DomElement element, bool preventScroll = false)
     {
         // A frame element's focus is its document's.
         if (IsFrameContainerElement(element) && element.IsConnected && GetContentDocument(element) is { } content)
@@ -118,7 +127,7 @@ public sealed partial class DomBridge
 
         // A host that delegates its focus does not take it itself, also when nothing in it can (measured).
         if ((DelegatesFocus(element) ? FocusDelegateOf(element) : element) is { } target && IsFocusable(target))
-            MoveFocus(GetOwningDocument(target), target, FocusOrigin.Script);
+            MoveFocus(GetOwningDocument(target), target, FocusOrigin.Script, preventScroll);
     }
 
     /// <summary>Whether a focus meant for <paramref name="element"/> goes to something in its shadow tree.</summary>
@@ -198,9 +207,10 @@ public sealed partial class DomBridge
         var nearest = target;
         while (nearest is not null && !DelegatesFocus(nearest) && !IsFocusable(nearest))
             nearest = FlatParentOf(nearest);
-        var focusable = nearest is not null && DelegatesFocus(nearest) ? FocusDelegateOf(nearest) : nearest;
+        var delegates = nearest is not null && DelegatesFocus(nearest);
 
-        MoveFocus(GetOwningDocument(target), focusable, FocusOrigin.Pointer);
+        // What is pressed is in view as far as the user cares. What a host delegates its focus to need not be (measured).
+        MoveFocus(GetOwningDocument(target), delegates ? FocusDelegateOf(nearest!) : nearest, FocusOrigin.Pointer, preventScroll: !delegates);
     }
 
     /// <summary>What moved focus: a script, a press of a pointer, a key -- Tab -- the focus fixup, or a removal.</summary>
@@ -288,11 +298,12 @@ public sealed partial class DomBridge
     /// removal, which happens in whatever removed the node. And it decides whether the element shows
     /// its focus (<see cref="ShowsFocus"/>).
     /// </param>
+    /// <param name="preventScroll">Whether the page stays where it is, and does not scroll to the element.</param>
     /// <remarks>
     /// A text field the user edited fires <c>change</c> as it loses focus, before <c>blur</c>, with
     /// <c>activeElement</c> already the body (measured).
     /// </remarks>
-    private void MoveFocus(DomDocument document, DomElement? element, FocusOrigin origin)
+    private void MoveFocus(DomDocument document, DomElement? element, FocusOrigin origin, bool preventScroll = false)
     {
         var byUser = origin is not (FocusOrigin.Script or FocusOrigin.Removal);
         var oldDocument = FocusedDocument;
@@ -306,7 +317,7 @@ public sealed partial class DomBridge
         {
             _focusedElement = null;
             _focusVisible = false;
-            NoteUserActionStateChange();
+            NoteFocusStateChange();
             // A composition does not outlive its field's focus: what it holds is committed.
             if (_composition is { } composition && ReferenceEquals(composition.Field, oldElement))
                 EndComposition(composition, composition.Text);
@@ -330,7 +341,8 @@ public sealed partial class DomBridge
                 return;
         }
 
-        if (element is null || !element.IsConnected)
+        // The listeners so far may have left it unable to have the focus: hidden, disabled, gone (measured).
+        if (element is null || !IsFocusable(element))
             return;
 
         _focusedElement = element;
@@ -338,7 +350,14 @@ public sealed partial class DomBridge
         _changeField = IsEditableTextField(element) ? element : null;
         _changeBaseline = _changeField is null ? null : _formState.GetEffectiveValue(element);
         _fieldEditedByUser = false;
-        NoteUserActionStateChange();
+        NoteFocusStateChange();
+        if (!preventScroll)
+        {
+            ScrollToFocused(element);
+            if (generation != _focusGeneration)
+                return;
+        }
+
         FireFocusEvent(element, "focus", sameDocument ? oldElement : null, byUser);
         FireFocusEvent(element, "focusin", sameDocument ? oldElement : null, byUser);
     }
@@ -384,6 +403,10 @@ public sealed partial class DomBridge
     /// </summary>
     private bool IsFocusable(DomElement element)
     {
+        // An area of an image map has no box: whether it can have focus is up to its image (DomBridge/ImageMaps.cs).
+        if (IsAreaElement(element))
+            return IsFocusableArea(element);
+
         if (!element.IsConnected || element.TagName.StartsWith('#') || IsDisabledFormControl(element) ||
             !IsElementRenderedForHitTesting(element) || IsReplacedByShadowTree(element) || IsInert(element))
         {

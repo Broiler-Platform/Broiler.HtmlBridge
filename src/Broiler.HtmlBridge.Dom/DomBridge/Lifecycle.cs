@@ -110,9 +110,11 @@ public sealed partial class DomBridge : IDisposable
         _composition = null;
         ResetScriptActivation();
         ResetFormSubmissionState();
+        ResetFilePicks();
         ResetPointerCapture();
         ResetPopovers();
         ResetInertness();
+        ResetAutofocus();
         ResetScrollSteps();
         ResetSessionHistories();
 
@@ -402,6 +404,7 @@ public sealed partial class DomBridge
         }
 
         _navigationTiming?.MarkLoadEventEnd();
+        BeginAutofocus();
     }
 
     /// <summary>

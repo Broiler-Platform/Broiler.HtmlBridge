@@ -164,4 +164,28 @@ public class HitTestOverflowClipTests
 
         Assert.Equal("body,root|cxi,body,root|below,root", PageProbe.OutOf(session.SettleLoadWindow(), decode: true));
     }
+
+    /// <summary>
+    /// A modal dialog and a popover are in the top layer, where nothing around them clips them, nor what is in
+    /// them; the user could not press a button in one that a clipping box held. A dialog that is not modal is
+    /// placed absolutely, and clipped by a box that is its containing block. No position is declared for any of
+    /// them: the user agent's sheet gives them theirs.
+    /// </summary>
+    [Theory]
+    [InlineData("<dialog id=\"g\" STYLE>", "</dialog>", "$('g').showModal()", "position: relative", "click c:c")]
+    [InlineData("<div id=\"g\" popover STYLE>", "</div>", "$('g').showPopover()", "position: relative", "click c:c")]
+    [InlineData("<dialog id=\"g\" STYLE>", "</dialog>", "$('g').show()", "position: static", "click c:c")]
+    [InlineData("<dialog id=\"g\" STYLE>", "</dialog>", "$('g').show()", "position: relative", "")]
+    public void WhatIsInTheTopLayerIsNotClipped(string start, string end, string open, string box, string expected)
+    {
+        start = start.Replace("STYLE", "style=\"inset: auto; left: 200px; top: 200px; width: 100px; height: 100px; margin: 0; padding: 0; border: 0\"", StringComparison.Ordinal);
+        foreach (var button in new[] { "position: static", "position: absolute; left: 0; top: 0" })
+        {
+            // Opened with nothing focused, so that the box does not scroll to it.
+            using var page = new ComponentPage($"<div id=\"b\" style=\"overflow: hidden; {box}\">{start}<b id=\"c\" style=\"display: block; {button}\">x</b>{end}</div>",
+                "b 0,0,50,50 c 200,200,50,50", "listen('click', 'c');");
+
+            Assert.Equal(expected, page.Do(open).Click(225, 225).Notes());
+        }
+    }
 }

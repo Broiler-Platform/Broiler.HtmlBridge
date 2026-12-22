@@ -90,7 +90,7 @@ public sealed partial class DomBridge
             if (FocusedElementIn(FocusedDocument) is not null && !_focusVisible)
             {
                 _focusVisible = true;
-                NoteUserActionStateChange();
+                NoteFocusStateChange();
             }
 
             if (input.Key != "Escape")
@@ -381,7 +381,7 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Follows a link the user activated from the keyboard: its document's location -- or for
+    /// Follows a link the user activated from the keyboard, or in an image map: its document's location -- or for
     /// <c>target="_top"</c> and <c>"_parent"</c> those windows' -- is assigned its URL, as that
     /// document's script, so a frame's link navigates the frame.
     /// </summary>
@@ -757,10 +757,10 @@ public sealed partial class DomBridge
             ? TryGetAttribute(element, "type", out var type) && type.Trim().Equals("reset", StringComparison.OrdinalIgnoreCase)
             : element.TagName.Equals("input", StringComparison.OrdinalIgnoreCase) && InputTypeOf(element) == "reset";
 
-    /// <summary>A control Enter clicks: a button, or an input that is one.</summary>
+    /// <summary>A control Enter clicks: a button, or an input that is one, a file input's among them.</summary>
     private static bool IsButtonLike(DomElement element) =>
         element.TagName.Equals("button", StringComparison.OrdinalIgnoreCase) ||
-        element.TagName.Equals("input", StringComparison.OrdinalIgnoreCase) && InputTypeOf(element) is "submit" or "reset" or "button" or "image";
+        element.TagName.Equals("input", StringComparison.OrdinalIgnoreCase) && InputTypeOf(element) is "submit" or "reset" or "button" or "image" or "file";
 
     /// <summary>A control Space clicks when it comes up: a button, an input that is one, a checkbox, a radio button or the summary of a details.</summary>
     private static bool ActivatedBySpace(DomElement element) =>

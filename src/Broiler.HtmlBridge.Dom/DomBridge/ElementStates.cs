@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Broiler.CSS.Dom;
 using Broiler.Dom;
 using Broiler.JSeal;
@@ -8,9 +9,10 @@ using static Broiler.HtmlBridge.DomBridgeUtils;
 namespace Broiler.HtmlBridge;
 
 /// <summary>
-/// The states of the page's elements that <c>:target</c>, <c>:user-valid</c> and <c>:user-invalid</c>
-/// match: which element each document's URL names, and which form controls the user has interacted
-/// with or edited.
+/// The states of the page's elements that <c>:target</c>, <c>:user-valid</c>, <c>:user-invalid</c>,
+/// <c>:indeterminate</c> and <c>:fullscreen</c> match: which element each document's URL names, which form
+/// controls the user has interacted with or edited, which checkboxes a script made indeterminate, and which
+/// elements are in fullscreen.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -30,12 +32,20 @@ namespace Broiler.HtmlBridge;
 /// <c>click()</c>, <c>checkValidity()</c> or <c>change</c> event marks nothing. Only a value the user
 /// edited can be too short or too long for its <c>minlength</c> and <c>maxlength</c>.
 /// </para>
+/// <para>
+/// <c>indeterminate</c> is an input's own switch, which no attribute reflects: it outlives a change of
+/// <c>type</c> or of <c>checked</c>, a reset of the form and leaving the document, is copied to a clone, and
+/// is turned off by a click on the checkbox -- and on again if that is cancelled. It is not submitted.
+/// </para>
 /// </remarks>
 public sealed partial class DomBridge
 {
     private readonly HashSet<DomElement> _userInteracted = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<DomElement> _userEdited = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<DomDocument, DomElement> _targets = new(ReferenceEqualityComparer.Instance);
+    // Element-keyed, so an entry goes with its element.
+    private readonly ConditionalWeakTable<DomElement, object> _indeterminate = new();
+    private readonly HashSet<DomElement> _fullscreenElements = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>The element states of <paramref name="element"/>, an element of a live document.</summary>
     internal CssElementState ElementStateOf(DomElement element)
@@ -52,17 +62,22 @@ public sealed partial class DomBridge
         if (_userEdited.Contains(element))
             state |= CssElementState.UserEdited;
 
-        // A popover in the top layer is :popover-open, and a dialog open as a modal one, or the fullscreen
-        // element, is :modal (DomBridge/Popovers.cs). Read without minting a state for every element asked.
+        // The matcher asks a checkbox alone for it; a radio button and a progress bar have their own rules.
+        if (IsIndeterminate(element))
+            state |= CssElementState.Indeterminate;
+
+        // An element in fullscreen is :fullscreen and :modal, also when another one is on top of it.
+        if (_fullscreenElements.Contains(element))
+            state |= CssElementState.Fullscreen | CssElementState.Modal;
+
+        // A popover in the top layer is :popover-open, and a dialog open as a modal one is :modal
+        // (DomBridge/Popovers.cs). Read without minting a state for every element asked.
         if (_dialogRuntimeStates.TryGetValue(element, out var dialogState))
         {
             if (dialogState.PopoverOpen is { IsSet: true, Value: true })
                 state |= CssElementState.PopoverOpen;
-            if (dialogState.Modal is { IsSet: true, Value: true } && HasAttr(element, "open") ||
-                dialogState.Fullscreen is { IsSet: true, Value: true })
-            {
+            if (dialogState.Modal is { IsSet: true, Value: true } && HasAttr(element, "open"))
                 state |= CssElementState.Modal;
-            }
         }
 
         return state;
@@ -203,6 +218,59 @@ public sealed partial class DomBridge
             NoteElementStateChange();
     }
 
+    // ── indeterminate ─────────────────────────────────────────────────────
+
+    /// <summary>Whether <paramref name="input"/>'s <c>indeterminate</c> is set.</summary>
+    private bool IsIndeterminate(DomElement input) => _indeterminate.TryGetValue(input, out _);
+
+    /// <summary>Sets <paramref name="input"/>'s <c>indeterminate</c>, which <c>:indeterminate</c> asks a checkbox for.</summary>
+    private void SetIndeterminate(DomElement input, bool indeterminate)
+    {
+        if (indeterminate ? _indeterminate.TryAdd(input, Held) : _indeterminate.Remove(input))
+            NoteElementStateChange();
+    }
+
+    // ── :fullscreen ───────────────────────────────────────────────────────
+
+    /// <summary>Takes <paramref name="element"/> into fullscreen or out of it.</summary>
+    private void SetFullscreen(DomElement element, bool fullscreen)
+    {
+        if (fullscreen)
+        {
+            DialogStateFor(element).Fullscreen.Set(true);
+            _fullscreenElements.Add(element);
+        }
+        else
+        {
+            DialogStateFor(element).Fullscreen.Remove();
+            _fullscreenElements.Remove(element);
+        }
+
+        NoteElementStateChange();
+    }
+
+    /// <summary>
+    /// An element in fullscreen that is taken out of its document, or moved within it, is in fullscreen no
+    /// more, nor once it is back (measured). It stayed so, and filled the page again when it was put back.
+    /// </summary>
+    private void EndFullscreenOfRemoved(DomNode removed)
+    {
+        if (_fullscreenElements.Count == 0)
+            return;
+
+        foreach (var element in _fullscreenElements.ToList())
+        {
+            for (DomNode? node = element; node is not null; node = node is DomShadowRoot tree ? tree.Host : node.ParentNode)
+            {
+                if (ReferenceEquals(node, removed))
+                {
+                    SetFullscreen(element, false);
+                    break;
+                }
+            }
+        }
+    }
+
     /// <summary>
     /// A target, an interaction or an edit changed. What the bridge resolved styles from is stale, and
     /// what the page renders may have changed: it is a change of render state, as focus is.
@@ -214,6 +282,8 @@ public sealed partial class DomBridge
         _userInteracted.Clear();
         _userEdited.Clear();
         _targets.Clear();
+        _indeterminate.Clear();
+        _fullscreenElements.Clear();
     }
 
     // ── Values ────────────────────────────────────────────────────────────
@@ -222,10 +292,18 @@ public sealed partial class DomBridge
     /// A form control's live value for the selector matcher: an <c>input</c>'s or a text area's effective
     /// value, a select's selected option's value; null for anything else.
     /// </summary>
+    /// <remarks>
+    /// A file input was judged by its <c>value</c> attribute, which means nothing on it: a <c>required</c> one stayed
+    /// invalid with the file the user had chosen, and its form was never submitted. All that can be wrong with a file
+    /// input is that it is required and has no file (measured). The matcher holds a value against a <c>pattern</c> as
+    /// well, whatever the type, so it is told of the file only where it is asked for one.
+    /// </remarks>
     internal string? LiveValueOf(DomElement element)
     {
         switch (element.LocalName.ToLowerInvariant())
         {
+            case "input" when InputTypeOf(element) == "file":
+                return HasAttr(element, "required") ? FileInputValue(element) : string.Empty;
             case "input":
             case "textarea":
                 return _formState.GetEffectiveValue(element);

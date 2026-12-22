@@ -249,17 +249,22 @@ public class TrustedPointerInputTests
 /// <summary>
 /// A layout view that places each element with an <c>id</c> where a test declares it, in the page's
 /// coordinates -- a frame's elements too: it walks into a frame's document through the content-document
-/// resolver, as the engine lays a frame's document out in place inside its element.
+/// resolver, as the engine lays a frame's document out in place inside its element. An element with a border
+/// has what is inside that declared as well, as <c>id:inside</c>.
 /// </summary>
 internal sealed class DeclaredFrameLayoutView(IReadOnlyDictionary<string, System.Drawing.RectangleF> borderBoxesById)
     : Broiler.Layout.ILayoutView
 {
+    /// <summary>Called for each layout, by a test that counts them.</summary>
+    internal Action? LaidOut { get; init; }
+
     public IReadOnlyDictionary<Broiler.Dom.DomElement, Broiler.Layout.BoxGeometry> GetGeometry(
         Broiler.Dom.DomDocument document,
         System.Drawing.SizeF viewport,
         string baseUrl,
         Func<Broiler.Dom.DomElement, Broiler.Dom.DomDocument?>? contentDocumentResolver = null)
     {
+        LaidOut?.Invoke();
         var geometry = new Dictionary<Broiler.Dom.DomElement, Broiler.Layout.BoxGeometry>(ReferenceEqualityComparer.Instance);
         Collect(document, geometry, contentDocumentResolver, depth: 0);
         return geometry;
@@ -278,7 +283,10 @@ internal sealed class DeclaredFrameLayoutView(IReadOnlyDictionary<string, System
         foreach (var element in node.ChildElements)
         {
             if (element.GetAttributeByQualifiedName("id") is { } id && borderBoxesById.TryGetValue(id, out var box))
-                geometry[element] = new Broiler.Layout.BoxGeometry(box, box, box);
+            {
+                var inside = borderBoxesById.GetValueOrDefault(id + ":inside", box);
+                geometry[element] = new Broiler.Layout.BoxGeometry(box, inside, inside);
+            }
 
             if (depth < 4 && contentDocumentResolver?.Invoke(element) is { } content)
                 Collect(content, geometry, contentDocumentResolver, depth + 1);

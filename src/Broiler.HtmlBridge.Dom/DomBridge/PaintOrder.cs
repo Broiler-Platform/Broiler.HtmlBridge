@@ -29,7 +29,8 @@ namespace Broiler.HtmlBridge;
 /// </para>
 /// <para>
 /// <b>Only the order is decided here.</b> Which elements cover the point is still the hit test's own
-/// question (<c>HitTesting.cs</c>), with its rounded corners, image maps, list markers and SVG shapes.
+/// question (<c>HitTesting.cs</c>), with its rounded corners, list markers and SVG shapes, and which area of an
+/// image map the topmost one stands for is asked last (<c>ImageMaps.cs</c>).
 /// </para>
 /// </remarks>
 public sealed partial class DomBridge
@@ -95,10 +96,6 @@ public sealed partial class DomBridge
 
         return false;
     }
-
-    // The elements made fullscreen, beside the modal dialogs (DomBridge/Inertness.cs) and the showing popovers
-    // (DomBridge/Popovers.cs): all there can be in the top layer.
-    private readonly HashSet<DomElement> _fullscreenElements = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
     /// The elements of <paramref name="document"/> in the top layer, those in shadow trees included, in the order

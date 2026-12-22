@@ -101,6 +101,49 @@ public class FileInputTests
             PageProbe.OutOf(session.SettleLoadWindow(), decode: true));
     }
 
+    /// <summary>
+    /// A <c>required</c> input is valid with a file and only then: its <c>value</c> attribute is none, and it stays
+    /// invalid once a script has taken the file away. A <c>pattern</c> is not for files, whatever they are called
+    /// (measured).
+    /// </summary>
+    [Fact]
+    public void ARequiredInputIsValidWithAFile()
+    {
+        using var session = Start(
+            "one.required = true; one.setAttribute('value', 'x'); many.setAttribute('pattern', '[0-9]+');" +
+            "document.head.appendChild(document.createElement('style')).textContent = 'input:invalid { color: rgb(255, 0, 0); } input:valid { color: rgb(0, 128, 0); }';" +
+            "function state(i) { return i.id + ' ' + i.matches(':valid') + ' ' + i.checkValidity() + ' ' + getComputedStyle(i).color; }" +
+            "function states() { note([one, many].map(state).join(', ') + ', form ' + one.form.matches(':valid') + ' ' + one.form.checkValidity()); }" +
+            "states(); one.addEventListener('change', states); many.addEventListener('change', states);");
+        session.SettleLoadWindow();
+        session.SetFilesByUser(0, [File("a.txt", "text/plain", "hello")]);
+        session.SetFilesByUser(1, [File("b.bin", "", "x")]);
+        session.RunJavaScriptUrl("javascript:void((function () { one.value = ''; states(); })())");
+
+        const string valid = "one true true rgb(0, 128, 0), many true true rgb(0, 128, 0), form true true";
+        const string invalid = "one false false rgb(255, 0, 0), many true true rgb(0, 128, 0), form false false";
+        Assert.Equal($"{invalid}|{valid}|{valid}|{invalid}", PageProbe.OutOf(session.SettleLoadWindow(), decode: true));
+    }
+
+    /// <summary>A form is held back by a <c>required</c> input without a file, and submitted once the user has chosen one.</summary>
+    [Fact]
+    public void AFormWithARequiredInputIsSubmittedWithItsFile()
+    {
+        using var session = Start("one.required = true; one.addEventListener('invalid', function () { note('invalid'); });");
+        session.SettleLoadWindow();
+
+        Dom.NavigationRequest? Submit()
+        {
+            session.RunJavaScriptUrl("javascript:void(document.getElementById('f').requestSubmit())");
+            Assert.Equal("invalid", PageProbe.OutOf(session.SettleLoadWindow(), decode: true));
+            return session.TakePendingNavigation();
+        }
+
+        Assert.Null(Submit());
+        session.SetFilesByUser(0, [File("a.txt", "text/plain", "hello")]);
+        Assert.Equal(NavigationKind.FormSubmit, Submit()?.Kind);
+    }
+
     /// <summary>A picker closed without a choice fires <c>cancel</c> at its input, bubbling.</summary>
     [Fact]
     public void AClosedPickerFiresCancel()

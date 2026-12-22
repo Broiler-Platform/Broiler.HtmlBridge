@@ -840,22 +840,24 @@ public class DependencyAlignmentAnimationSelectorTests
         Assert.Equal("root,page,outer,first,second,ro (9)", BakedBy("*"));
 
     /// <summary>
-    /// The case that reverted this substitution the first time, with <c>:read-only</c> then.
-    /// <c>:defined</c> is a pseudo-class the matcher recognises and does not model, so its lenient
-    /// answer is <see langword="true"/> for every element in the document — which would play one
-    /// keyframe animation on all of them.
+    /// The case that reverted this substitution the first time. <c>:defined</c> is a pseudo-class
+    /// the matcher recognises and does not model, so its lenient answer is <see langword="true"/>
+    /// for every element in the document — which would play one keyframe animation on all of them.
     /// </summary>
     [Fact]
     public void ARecognisedButUnmodelledPseudoClassCarriesItsAnimationNowhere() =>
         Assert.Equal(" (0)", BakedBy(":defined"));
 
     /// <summary>
-    /// CHANGED with Broiler.CSS 0.1.0-preview.20, which models <c>:read-only</c>. In Chromium 159 too
-    /// it is every element here, as the page can edit none of them.
+    /// <c>:read-only</c> was that case until the matcher learnt it: everything a user cannot edit is
+    /// read-only, which here is every element of the page.
     /// </summary>
     [Fact]
-    public void APseudoClassThatIsModelledNowCarriesItsAnimation() =>
+    public void AModelledReadOnlyCarriesItsAnimationToWhatCannotBeEdited()
+    {
         Assert.Equal("root,page,outer,first,second,ro (9)", BakedBy(":read-only"));
+        Assert.Equal(" (0)", BakedBy(":read-write"));
+    }
 
     /// <summary>The other lenient arm: any vendor-prefixed name matches everything.</summary>
     [Fact]

@@ -26,6 +26,7 @@ TYPE Broiler.HtmlBridge.InteractiveSession : System.IDisposable
   method Broiler.Dom.DomDocument CurrentDocument()
   method Broiler.Dom.DomDocument StepDocument()
   method Broiler.HtmlBridge.Dom.NavigationRequest TakePendingNavigation()
+  method Broiler.HtmlBridge.FilePickRequest TakePendingFilePick()
   method Broiler.HtmlBridge.KeyboardInputResult DispatchComposition(Broiler.HtmlBridge.CompositionInput)
   method Broiler.HtmlBridge.KeyboardInputResult DispatchEdit(Broiler.HtmlBridge.FieldEdit)
   method Broiler.HtmlBridge.KeyboardInputResult DispatchKey(Broiler.HtmlBridge.KeyboardInput)

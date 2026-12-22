@@ -40,9 +40,10 @@ public sealed partial class DomBridge
     // The element a press of the main pointer button is held on, which with its ancestors is :active.
     private DomElement? _activeTarget;
 
-    // Whether the page's style sheets mention :hover and :active, and whether a rule that does can move a
-    // box, as of the versions of its documents and CSSOM edits they were read at: a move that changes
-    // only what is hovered then matters only if they do, and lays the page out again only if one can.
+    // Whether the page's style sheets mention :hover and :active, and whether a rule that does, or one that
+    // mentions :focus, can move a box, as of the versions of its documents and CSSOM edits they were read at:
+    // a move that changes only what is hovered then matters only if they do, and it or a change of focus lays
+    // the page out again only if one can.
     private UserActionRules? _userActionRules;
 
     /// <summary>What the page's sheets say about the user-action pseudo-classes.</summary>
@@ -50,10 +51,11 @@ public sealed partial class DomBridge
     /// <param name="Hover">Whether they mention <c>:hover</c>.</param>
     /// <param name="Active">Whether they mention <c>:active</c>.</param>
     /// <param name="MovesBoxes">Whether a rule that mentions either can move a box.</param>
+    /// <param name="FocusMovesBoxes">Whether a rule that mentions <c>:focus</c>, <c>:focus-visible</c> or <c>:focus-within</c> can move a box.</param>
     /// <param name="HoverReachesSiblings">Whether a sibling combinator can follow a <c>:hover</c>, so a hover can restyle an element's later siblings.</param>
-    /// <param name="HoverReachesAnywhere">Whether a selector can reach up or out of a tree (<c>:has()</c>, <c>:host</c>), so a hover can restyle any element.</param>
+    /// <param name="HoverReachesAnywhere">Whether a selector can reach up a tree (<c>:has()</c>), so a hover can restyle any element.</param>
     private sealed record UserActionRules(
-        long Version, bool Hover, bool Active, bool MovesBoxes, bool HoverReachesSiblings, bool HoverReachesAnywhere);
+        long Version, bool Hover, bool Active, bool MovesBoxes, bool FocusMovesBoxes, bool HoverReachesSiblings, bool HoverReachesAnywhere);
 
     // CSSOM edits of the page's sheets, which change what they say without changing a document.
     private long _styleSheetRuleEdits;
@@ -149,12 +151,12 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Hover, focus or the active element changed. What the bridge resolved styles from is stale, and
-    /// unless nothing the page renders can depend on it, what it renders has changed too: focus always
-    /// may, since the user agent's own sheet rings a visibly focused element, and hover or the active
-    /// element when the page's style sheets mention <c>:hover</c> or <c>:active</c>.
+    /// Hover, the active element or an element's state (DomBridge/ElementStates.cs) changed. What the bridge
+    /// resolved styles from is stale, and unless nothing the page renders can depend on it, what it renders has
+    /// changed too: an element's state always may, and hover or the active element when the page's style sheets
+    /// mention <c>:hover</c> or <c>:active</c>.
     /// </summary>
-    /// <param name="hoverOrActive">Whether what changed is hover or the active element, rather than focus.</param>
+    /// <param name="hoverOrActive">Whether what changed is hover or the active element, rather than an element's state.</param>
     /// <param name="hoverChanged">
     /// When only hover changed, the elements whose hover state did: the pointer left the one set and
     /// entered the other.
@@ -164,7 +166,7 @@ public sealed partial class DomBridge
     /// A hover or a press that the page's sheets only paint -- a colour, a background, an underline, an
     /// outline -- moves no box, so the page is not laid out again for it: a retained geometry snapshot
     /// still holds. Over html5test.com, whose rows are styled <c>tr:hover</c>, that layout was most of
-    /// the move after each change of row. Focus always may move one, as before.
+    /// the move after each change of row. A change of focus is noted by <see cref="NoteFocusStateChange"/>.
     /// </para>
     /// <para>
     /// Such a hover also restyles only the elements a <c>:hover</c> selector can reach from those whose
@@ -194,6 +196,25 @@ public sealed partial class DomBridge
         }
 
         NoteRenderStateChange(affectsLayout: rules is null || rules.MovesBoxes, userActionOnly: userActionOnly);
+    }
+
+    /// <summary>
+    /// What has the focus changed, or whether it shows it. What the page renders has changed, as the user agent's
+    /// own sheet rings an element that shows its focus; but a retained geometry snapshot still holds, unless a
+    /// rule of the page's sheets that mentions <c>:focus</c> can move a box.
+    /// </summary>
+    /// <remarks>
+    /// Every change of focus let go of the layout, and scrolling to what gets the focus takes one
+    /// (DomBridge/FocusScrolling.cs): on a page of 2,000 links each Tab took 2.7 seconds and not 0.14.
+    /// </remarks>
+    private void NoteFocusStateChange()
+    {
+        if (_realm is null)
+            return;
+
+        ClearComputedPropsCache();
+        var movesBoxes = ReadUserActionRules().FocusMovesBoxes || AdoptedStyleSheetRules().Any(static rules => MovesBoxes(rules, ":focus"));
+        NoteRenderStateChange(affectsLayout: movesBoxes, userActionOnly: true);
     }
 
     /// <summary>
@@ -249,7 +270,8 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// Whether any style sheet of the page or of its frames mentions <c>:hover</c> or <c>:active</c>,
-    /// whether a rule that does can move a box, and how far a hover can reach (<see cref="UserActionRules"/>).
+    /// whether a rule that does, or that mentions <c>:focus</c>, can move a box, and how far a hover can reach
+    /// (<see cref="UserActionRules"/>).
     /// </summary>
     /// <remarks>
     /// Whether they are mentioned is read off the sheets' text, which over-counts -- a comment that
@@ -257,8 +279,7 @@ public sealed partial class DomBridge
     /// renders. Whether a box can move is read off their rules (<see cref="MovesBoxes"/>). How far a
     /// hover reaches is read off the text too, and over-counts the same way: a <c>+</c> or <c>~</c>
     /// anywhere between a <c>:hover</c> and the end of its rule reaches siblings
-    /// (<see cref="SiblingCombinatorFollowsHover"/>), and any <c>:has(</c> or <c>:host</c> reaches
-    /// anywhere.
+    /// (<see cref="SiblingCombinatorFollowsHover"/>), and any <c>:has(</c> reaches anywhere.
     /// </remarks>
     private UserActionRules ReadUserActionRules()
     {
@@ -273,7 +294,7 @@ public sealed partial class DomBridge
         if (_userActionRules is { } known && known.Version == version)
             return known;
 
-        bool hover = false, active = false, movesBoxes = false, reachesSiblings = false, reachesAnywhere = false;
+        bool hover = false, active = false, movesBoxes = false, focusMovesBoxes = false, reachesSiblings = false, reachesAnywhere = false;
         var documents = new List<DomElement>();
         if (GetDocumentElement(_document) is { } root)
             documents.Add(root);
@@ -295,17 +316,18 @@ public sealed partial class DomBridge
                 if (mentionsHover && !reachesSiblings)
                     reachesSiblings = SiblingCombinatorFollowsHover(text);
                 if (!reachesAnywhere)
-                    reachesAnywhere = text.Contains(":has(", StringComparison.OrdinalIgnoreCase) ||
-                                      text.Contains(":host", StringComparison.OrdinalIgnoreCase);
+                    reachesAnywhere = text.Contains(":has(", StringComparison.OrdinalIgnoreCase);
 
                 // What a sheet imports is not read here, so a sheet that imports can move anything.
+                var imports = text.Contains("@import", StringComparison.OrdinalIgnoreCase);
                 if ((mentionsHover || mentionsActive) && !movesBoxes)
-                    movesBoxes = text.Contains("@import", StringComparison.OrdinalIgnoreCase) ||
-                                 MovesBoxes(EnsureStyleSheetRulesCurrent(sheet));
+                    movesBoxes = imports || MovesBoxes(EnsureStyleSheetRulesCurrent(sheet), ":hover", ":active");
+                if (!focusMovesBoxes)
+                    focusMovesBoxes = imports || text.Contains(":focus", StringComparison.OrdinalIgnoreCase) && MovesBoxes(EnsureStyleSheetRulesCurrent(sheet), ":focus");
             }
         }
 
-        var rules = new UserActionRules(version, hover, active, movesBoxes, reachesSiblings, reachesAnywhere);
+        var rules = new UserActionRules(version, hover, active, movesBoxes, focusMovesBoxes, reachesSiblings, reachesAnywhere);
         _userActionRules = rules;
         return rules;
     }
@@ -341,23 +363,18 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Whether a style rule in <paramref name="rules"/> whose selector mentions <c>:hover</c> or
-    /// <c>:active</c> declares anything that can move a box: anything but the properties that only paint
-    /// (<see cref="PaintOnlyProperties"/>). A custom property counts, since it can feed any other.
+    /// Whether a style rule in <paramref name="rules"/> whose selector mentions one of
+    /// <paramref name="pseudoClasses"/>, or that is in an <c>@scope</c> whose own selectors do, declares anything
+    /// that can move a box: anything but the properties that only paint (<see cref="PaintOnlyProperties"/>). A
+    /// custom property counts, since it can feed any other.
     /// </summary>
-    /// <param name="rules">The rules, those of a sheet or of a group in it.</param>
-    /// <param name="inUserActionScope">
-    /// Whether they are in an <c>@scope</c> that starts or ends where the user acts, as <c>@scope (tr:hover)</c>
-    /// does. Then each of them applies or not by that, and none has to mention it.
-    /// </param>
-    private static bool MovesBoxes(IReadOnlyList<CssRule> rules, bool inUserActionScope = false)
+    private static bool MovesBoxes(IReadOnlyList<CssRule> rules, params string[] pseudoClasses)
     {
         foreach (var rule in rules)
         {
             switch (rule)
             {
-                case CssStyleRule styleRule when inUserActionScope ||
-                    styleRule.Selectors.Selectors.Any(static selector => MentionsUserAction(selector.Text)):
+                case CssStyleRule styleRule when MentionsUserAction(styleRule):
                     foreach (var declaration in styleRule.Declarations.Declarations)
                     {
                         if (!PaintOnlyProperties.Contains(declaration.Name))
@@ -365,20 +382,35 @@ public sealed partial class DomBridge
                     }
                     break;
 
-                // Other at-rules have no selector to mention it in: `@media (hover:hover)` is about the device.
-                case CssAtRule { Rules.Count: > 0 } atRule when MovesBoxes(
-                    atRule.Rules,
-                    inUserActionScope ||
-                    (atRule.Name.Equals("scope", StringComparison.OrdinalIgnoreCase) && MentionsUserAction(atRule.Prelude))):
+                // An empty text is in every selector: what an @scope holds depends on the prelude, whatever it selects.
+                case CssAtRule { Rules.Count: > 0 } atRule when MovesBoxes(atRule.Rules, Mentions(atRule.Prelude) ? [""] : pseudoClasses):
                     return true;
             }
         }
 
         return false;
 
-        static bool MentionsUserAction(string selectors) =>
-            selectors.Contains(":hover", StringComparison.OrdinalIgnoreCase) ||
-            selectors.Contains(":active", StringComparison.OrdinalIgnoreCase);
+        bool MentionsUserAction(CssStyleRule rule)
+        {
+            foreach (var selector in rule.Selectors.Selectors)
+            {
+                if (Mentions(selector.Text))
+                    return true;
+            }
+
+            return false;
+        }
+
+        bool Mentions(string text)
+        {
+            foreach (var pseudoClass in pseudoClasses)
+            {
+                if (text.Contains(pseudoClass, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+
+            return false;
+        }
     }
 
     /// <summary>

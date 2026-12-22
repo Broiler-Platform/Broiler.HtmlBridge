@@ -905,7 +905,7 @@ public sealed partial class DomBridge : Dom.Features.IEventTargetHost
 
     JsValue Dom.Features.IEventTargetHost.WindowWrapper => WindowHandle;
 
-    void Dom.Features.IEventTargetHost.FocusElement(DomElement element) => FocusElement(element);
+    void Dom.Features.IEventTargetHost.FocusElement(DomElement element, bool preventScroll) => FocusElement(element, preventScroll);
 
     void Dom.Features.IEventTargetHost.BlurElement(DomElement element) => BlurElement(element);
 }

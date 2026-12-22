@@ -123,6 +123,10 @@ public sealed partial class DomBridge : Dom.Features.IFormControlHost
 
     void Dom.Features.IFormControlHost.SetFormControlChecked(DomElement element, bool value) =>
         _formState.SetDirtyChecked(element, value);
+
+    bool Dom.Features.IFormControlHost.IsIndeterminate(DomElement input) => IsIndeterminate(input);
+
+    void Dom.Features.IFormControlHost.SetIndeterminate(DomElement input, bool value) => SetIndeterminate(input, value);
 }
 
 // Explicit IFormSubmitHost implementation for the FormSubmitBinding feature module: form.submit() is an
@@ -466,19 +470,7 @@ public sealed partial class DomBridge : IDialogHost
         NoteElementStateChange();
     }
 
-    void IDialogHost.SetFullscreen(DomElement element, bool fullscreen)
-    {
-        if (fullscreen)
-        {
-            DialogStateFor(element).Fullscreen.Set(true);
-            _fullscreenElements.Add(element);
-        }
-        else
-        {
-            DialogStateFor(element).Fullscreen.Remove();
-            _fullscreenElements.Remove(element);
-        }
-    }
+    void IDialogHost.SetFullscreen(DomElement element, bool fullscreen) => SetFullscreen(element, fullscreen);
 
     DomElement? IDialogHost.GetFullscreenElement() => FindFullscreenElement();
 
@@ -681,4 +673,7 @@ public sealed partial class DomBridge : Dom.Features.IHitTestHost
 {
     IReadOnlyList<DomElement> Dom.Features.IHitTestHost.HitTestDocumentPoint(DomNode docRoot, double x, double y)
         => ElementsAt(docRoot, x, y);
+
+    DomElement? Dom.Features.IHitTestHost.ElementFromPoint(DomNode docRoot, double x, double y)
+        => ElementAt(docRoot, x, y);
 }
