@@ -366,8 +366,8 @@ public sealed partial class DomBridge
             box = BoundsOf(xs, ys);
         }
 
-        var (originX, originY) = ViewportOriginOf(element);
-        return (box.Left - originX, box.Top - originY, box.Width, box.Height);
+        var (originX, originY, zoom) = ViewportOf(element);
+        return ((box.Left - originX) / zoom, (box.Top - originY) / zoom, box.Width / zoom, box.Height / zoom);
     }
 
     /// <summary>
@@ -384,8 +384,9 @@ public sealed partial class DomBridge
         if (_measuresAsLaidOut)
             return;
 
-        var (originX, originY) = ViewportOriginOf(element);
-        Move(xs, ys, -originX, -originY);
+        var (originX, originY, zoom) = ViewportOf(element);
+        for (var i = 0; i < xs.Length; i++)
+            (xs[i], ys[i]) = ((xs[i] - originX) / zoom, (ys[i] - originY) / zoom);
     }
 
     /// <summary>
@@ -398,9 +399,10 @@ public sealed partial class DomBridge
             return default;
 
         var box = GetBoundingClientRectForDomElement(element, isRoot: false);
-        while (GetFrameForContentDocument(element.OwnerDocument) is { } frame && TryGetSharedLayoutGeometry(frame, out var geometry))
+        while (GetFrameForContentDocument(element.OwnerDocument) is { } frame)
         {
-            box = WhereDrawn(frame, (geometry.ContentBox.Left + box.Left, geometry.ContentBox.Top + box.Top, box.Width, box.Height));
+            var (originX, originY, zoom) = ViewportOf(element);
+            box = WhereDrawn(frame, (originX + box.Left * zoom, originY + box.Top * zoom, box.Width * zoom, box.Height * zoom));
             element = frame;
         }
 
@@ -409,35 +411,51 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// What takes a point of the document that <paramref name="frame"/> is in into the viewport of the document it
-    /// shows; null when that is drawn without a size.
+    /// The viewport of the document that a frame shows: how big it is, in its own pixels, and what takes a point of the
+    /// document that the frame is in into it.
     /// </summary>
-    private Affine? IntoFrame(DomElement frame, RectangleF content)
+    private readonly record struct FrameViewport(Affine Into, double Width, double Height)
     {
+        public bool Has(double x, double y) => x >= 0 && y >= 0 && x < Width && y < Height;
+    }
+
+    /// <summary>The viewport that <paramref name="frame"/> shows its document in; null when it is not laid out, or drawn without a size.</summary>
+    private FrameViewport? ViewportIn(DomElement frame)
+    {
+        if (!TryGetSharedLayoutGeometry(frame, out var geometry))
+            return null;
+
+        var (content, zoom) = (geometry.ContentBox, ScrollZoomOf(frame));
+        var (width, height) = (content.Width / zoom, content.Height / zoom);
         Span<double> xs = [content.Left, content.Right, content.Left];
         Span<double> ys = [content.Top, content.Top, content.Bottom];
         MoveToWhereDrawn(frame, xs, ys);
 
         // The corner of the viewport and the two next to it say where a pixel of it goes across and down.
-        var (acrossX, acrossY) = ((xs[1] - xs[0]) / content.Width, (ys[1] - ys[0]) / content.Width);
-        var (downX, downY) = ((xs[2] - xs[0]) / content.Height, (ys[2] - ys[0]) / content.Height);
+        var (acrossX, acrossY) = ((xs[1] - xs[0]) / width, (ys[1] - ys[0]) / width);
+        var (downX, downY) = ((xs[2] - xs[0]) / height, (ys[2] - ys[0]) / height);
         if (AreClose(acrossX, 1) && AreClose(acrossY, 0) && AreClose(downX, 0) && AreClose(downY, 1))
-            return new Affine(1, 0, 0, 1, -xs[0], -ys[0]);
+            return new FrameViewport(new Affine(1, 0, 0, 1, -xs[0], -ys[0]), width, height);
 
         var size = acrossX * downY - acrossY * downX;
         var into = new Affine(downY / size, -acrossY / size, -downX / size, acrossX / size, 0, 0);
         into = into with { E = -(into.A * xs[0] + into.C * ys[0]), F = -(into.B * xs[0] + into.D * ys[0]) };
-        return into.IsFinite ? into : null;
+        return into.IsFinite ? new FrameViewport(into, width, height) : null;
     }
 
     /// <summary>
     /// Where the viewport of the document of <paramref name="element"/> starts in the layout, in which a frame's document
-    /// is laid out in the frame: at the corner of its content box. The window starts where the layout does.
+    /// is laid out in the frame, at the corner of its content box; and how many pixels of the layout one of its own is.
+    /// The window starts where the layout does.
     /// </summary>
-    private (double X, double Y) ViewportOriginOf(DomElement element) =>
+    /// <remarks>
+    /// A <c>zoom</c> on a frame or around it makes all in its document bigger, the document's own pixels too: a button of
+    /// 100 pixels there measures 100. That of a root element does not do so to the window's or the frame's (both measured).
+    /// </remarks>
+    private (double X, double Y, double Zoom) ViewportOf(DomElement element) =>
         GetFrameForContentDocument(element.OwnerDocument) is { } frame && TryGetSharedLayoutGeometry(frame, out var geometry)
-            ? (geometry.ContentBox.Left, geometry.ContentBox.Top)
-            : default;
+            ? (geometry.ContentBox.Left, geometry.ContentBox.Top, ScrollZoomOf(frame))
+            : (0, 0, 1);
 
     /// <summary>How <paramref name="element"/> gets to where it is drawn in its document, by itself and by all it is laid out in.</summary>
     private WayDrawn WayDrawnOf(DomElement element)

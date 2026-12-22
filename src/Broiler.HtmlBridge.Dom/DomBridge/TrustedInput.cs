@@ -287,15 +287,14 @@ public sealed partial class DomBridge
                 !IsFrameContainerElement(target) ||
                 GetContentDocument(target) is not { } content ||
                 ChildElements(content).FirstOrDefault(static child => !child.TagName.StartsWith('#')) is not { } frameRoot ||
-                !TryGetSharedLayoutGeometry(target, out var geometry) ||
-                IntoFrame(target, geometry.ContentBox) is not { } intoFrame)
+                ViewportIn(target) is not { } viewport)
             {
                 break;
             }
 
-            var into = intoDocument.Then(intoFrame);
+            var into = intoDocument.Then(viewport.Into);
             var (inX, inY) = into.Map(x, y);
-            if (inX < 0 || inY < 0 || inX >= geometry.ContentBox.Width || inY >= geometry.ContentBox.Height)
+            if (!viewport.Has(inX, inY))
                 break;
 
             frame = target;

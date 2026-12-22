@@ -160,11 +160,10 @@ public sealed partial class DomBridge
         {
             measured.Add(HitAt(target, frame, intoDocument));
 
-            if (IsFrameContainerElement(target) && TryGetSharedLayoutGeometry(target, out var geometry) &&
-                IntoFrame(target, geometry.ContentBox) is { } intoFrame)
+            if (IsFrameContainerElement(target) && ViewportIn(target) is { } viewport)
             {
                 frame = target;
-                intoDocument = intoDocument.Then(intoFrame);
+                intoDocument = intoDocument.Then(viewport.Into);
             }
         }
 
