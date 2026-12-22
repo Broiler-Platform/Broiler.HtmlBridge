@@ -226,7 +226,7 @@ public sealed partial class DomBridge
             // parse is still running, and the only reason the scan is worth doing at all.
             //
             // The RESOLVED URL is what is handed over, because that is what the consuming site
-            // (`GetStyleElementSourceText` → `ResolveStyleSheetLinkUrl` → `FetchExternalStylesheet`)
+            // (`GetStyleElementSourceText` → `LinkedStyleSheetUrl` → `FetchExternalStylesheet`)
             // passes to the loader — a prefetch stored under a differently-keyed URL would never be
             // consumed and would double the requests instead of overlapping them. The scanner
             // resolves against the same document base URL (its `<base href>`, else the page URL), so

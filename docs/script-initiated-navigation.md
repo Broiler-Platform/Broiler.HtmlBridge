@@ -41,10 +41,11 @@ it must not tear down the JavaScript context it is running inside — the script
 
 So the work is split, and the split is the design:
 
-- **The binding resolves and records.** `location.*` resolves the target against the document's own
-  URL and hands the host a `NavigationRequest` — the URL and which method was called. Then it
-  returns. Returning rather than throwing is the original point of these methods existing at all:
-  a throw aborts the caller exactly as `undefined is not a function` did.
+- **The binding resolves and records.** `location.*` resolves the target against the base URL of the
+  document whose script gives it and hands the host a `NavigationRequest` — the URL and which method
+  was called. Then it returns. Returning rather than throwing is the original point of these methods
+  existing at all: a throw aborts the caller exactly as `undefined is not a function` did. A target
+  that names nothing there, as a relative one in a `data:` document does, is logged and dropped.
 - **The host decides and performs.** `IDomBridgeRuntime.TakePendingNavigation` carries the request
   out; `InteractiveSession.TakePendingNavigation` is where a browser reads it. Following is policy, and
   policy differs: an interactive browser navigates, a capture pinned to one document may not.
@@ -247,6 +248,14 @@ frame of another origin gets the top window's cross-origin view, whose `location
 and only within five seconds of the user pressing something in it (`DomBridge.HasTransientActivation`),
 as Chromium allows; otherwise the request is logged and dropped. A message the page posts to a frame
 names that view as its `source`, so `e.source === parent` holds in the frame.
+
+**A URL goes by the document that says it, not by the one it moves.** `frames[0].location = "next.html"`
+in the page's script is a file beside the page, and `top.location = "next.html"` in a frame's one beside
+the frame's document; a `<base>` of the one that says it counts (Chromium, measured). It was the
+document the Location is of, so a frame of another origin sent the page to a file beside the page, whose
+address it cannot read, and a `srcdoc` frame's own `location = "next.html"` went to `about:next.html`,
+which is nothing. A bare fragment is the exception: it moves the document in hand. In a browser it goes by
+the base too, and so takes a `srcdoc` frame to the page's address.
 
 **A link into the page the host followed.** The host scrolls to the fragment; the page hears it as
 its own fragment navigation (`InteractiveSession.NavigateToFragment`): `location.hash` moves,

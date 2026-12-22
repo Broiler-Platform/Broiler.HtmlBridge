@@ -120,6 +120,8 @@ public sealed partial class DomBridge
 
     private sealed class FrameLocationHostImpl(DomBridge bridge, DomElement container) : Dom.Features.ILocationHost
     {
+        public string BaseUrl => bridge.CurrentScriptBaseUrl();
+
         public void RequestNavigation(NavigationRequest request) => bridge.RequestFrameNavigation(container, request);
 
         public void NavigatedToFragment(string fragment)

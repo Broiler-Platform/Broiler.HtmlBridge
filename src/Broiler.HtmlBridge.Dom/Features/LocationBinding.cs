@@ -1,4 +1,5 @@
 ﻿using System;
+using Broiler.HtmlBridge.Internal.Scripting;
 using Broiler.JSeal;
 using Broiler.HtmlBridge.Logging;
 
@@ -202,14 +203,26 @@ internal static class LocationBinding
     {
         var target = requested;
 
-        // Resolved against the document, so the log names the URL the page meant rather than the
-        // relative fragment it wrote — and so a fragment navigation can be recognised at all.
-        if (Uri.TryCreate(url.Href, UriKind.Absolute, out var baseUri)
-            && Uri.TryCreate(baseUri, requested, out var resolved))
+        // Resolved, so the log names the URL the page meant rather than the relative fragment it wrote —
+        // and so a fragment navigation can be recognised at all. A URL goes by the document whose script
+        // gives it; this one's base, for every caller, sent `frames[0].location = "next.html"` to a file
+        // beside the frame's document, and a srcdoc frame's own `location = "next.html"` to about:next.html.
+        // A fragment alone is taken for one of the document in hand, even where a <base>, or a srcdoc
+        // document's inherited one, makes it another document's in a browser.
+        var baseUrl = host is null || requested.StartsWith('#') ? url.Href : host.BaseUrl;
+        var resolved = UrlResolver.Resolve(requested, baseUrl);
+        if (resolved is null && Uri.TryCreate(baseUrl, UriKind.Absolute, out _))
+        {
+            RenderLogger.LogDebug(LogCategory.JavaScript, LogContext,
+                $"{Spell(method, target)} ignored; that names nothing in a document whose base URL is {baseUrl}");
+            return;
+        }
+
+        if (resolved is not null)
         {
             target = resolved.ToString();
 
-            if (IsFragmentNavigation(baseUri, resolved, requested))
+            if (Uri.TryCreate(url.Href, UriKind.Absolute, out var documentUri) && IsFragmentNavigation(documentUri, resolved, requested))
             {
                 var from = url.Href;
                 // popstate and hashchange fire only when the fragment actually changed (HTML §7.4.5;
@@ -275,7 +288,7 @@ internal static class LocationBinding
 
     /// <summary>
     /// Whether <paramref name="resolved"/> names this same document — everything ahead of the
-    /// <c>#</c> equal to <paramref name="baseUri"/> — and is asking for a fragment rather than
+    /// <c>#</c> equal to <paramref name="documentUri"/> — and is asking for a fragment rather than
     /// merely resolving to one.
     /// <para>
     /// That second half is why the raw <paramref name="requested"/> string is here. An empty target
@@ -285,10 +298,10 @@ internal static class LocationBinding
     /// one it costs a debug line, so it is read as the second.
     /// </para>
     /// </summary>
-    private static bool IsFragmentNavigation(Uri baseUri, Uri resolved, string requested)
+    private static bool IsFragmentNavigation(Uri documentUri, Uri resolved, string requested)
         => (requested.StartsWith('#') || !string.IsNullOrEmpty(resolved.Fragment))
             && Uri.Compare(
-                baseUri,
+                documentUri,
                 resolved,
                 UriComponents.SchemeAndServer | UriComponents.PathAndQuery,
                 UriFormat.UriEscaped,

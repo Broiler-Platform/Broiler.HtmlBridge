@@ -21,7 +21,7 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// this module in its constructor and adopts its realm only when a document is attached.
 /// </para>
 /// </remarks>
-internal interface IFetchHost : IPageUrlHost, IRealmHost
+internal interface IFetchHost : IRealmHost
 {
     /// <summary>
     /// The document a script's <c>fetch()</c>, <c>XMLHttpRequest</c> or <c>sendBeacon</c> is sent
@@ -48,8 +48,8 @@ internal interface IFetchHost : IPageUrlHost, IRealmHost
     IResourceTimingSink ResourceTimings { get; }
 
     /// <summary>
-    /// The base URL a relative request URL resolves against, for the same document as
-    /// <see cref="FetchClient"/>: the frame's base URL for a frame's script, the page URL otherwise.
+    /// The base URL a relative request URL, and that of <c>Response.redirect()</c>, resolves against, for the
+    /// same document as <see cref="FetchClient"/>: the frame's base URL for a frame's script, the page's otherwise.
     /// </summary>
     string FetchBaseUrl { get; }
 

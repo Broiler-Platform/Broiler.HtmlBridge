@@ -109,12 +109,6 @@ internal interface ISubWindowHost : IRealmHost, ISubDocumentFactoryHost
     /// <summary>The frame whose window is the parent of <paramref name="container"/>'s, or <c>null</c> when that is the top window.</summary>
     DomElement? ParentFrameOf(DomElement container);
 
-    /// <summary>Resolves a sub-resource URL against a base URL (for the sub-window <c>location</c>).</summary>
-    string ResolveSubResourceUrl(string resourceUrl, string? baseUrl);
-
-    /// <summary>The base URL a sub-document inherits from its ancestor browsing contexts.</summary>
-    string GetInheritedSubDocumentBaseUrl(DomElement container);
-
     /// <summary>The current scroll offset of an element along one axis (px).</summary>
     double GetElementScrollOffset(DomElement element, bool vertical);
 

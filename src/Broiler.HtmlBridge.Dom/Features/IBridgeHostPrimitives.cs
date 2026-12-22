@@ -83,7 +83,10 @@ internal interface IElementsHost
     IReadOnlyList<DomElement> Elements { get; }
 }
 
-/// <summary>The URL the page was loaded from, which relative URLs resolve against.</summary>
+/// <summary>
+/// The URL the page was loaded from. It is not what a relative URL resolves against: that is the base URL of the
+/// document it is written in, which may be a frame's, and which <c>pushState</c> and a <c>&lt;base&gt;</c> move.
+/// </summary>
 internal interface IPageUrlHost
 {
     string PageUrl { get; }

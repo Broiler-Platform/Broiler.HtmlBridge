@@ -436,12 +436,6 @@ public sealed partial class DomBridge : ISubWindowHost
 
     DomElement? ISubWindowHost.ParentFrameOf(DomElement container) => FrameOf(container);
 
-    string ISubWindowHost.ResolveSubResourceUrl(string resourceUrl, string? baseUrl) =>
-        ResolveSubResourceUrl(resourceUrl, baseUrl);
-
-    string ISubWindowHost.GetInheritedSubDocumentBaseUrl(DomElement container) =>
-        GetInheritedSubDocumentBaseUrl(container);
-
     double ISubWindowHost.GetElementScrollOffset(DomElement element, bool vertical) =>
         GetElementScrollOffset(element, vertical);
 
