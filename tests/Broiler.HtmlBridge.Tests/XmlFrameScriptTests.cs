@@ -22,7 +22,7 @@ public class XmlFrameScriptTests
     /// <summary>The page has a cookie and an item, and then the frame says whose it takes itself to be and what it reads.</summary>
     [Theory]
     [InlineData(OtherOriginXhtml, "the frame, https://other.test/frames/inner.xhtml?f, 0 items, cookie [], parent: threw SecurityError")]
-    [InlineData(DataXhtml, "the frame, data:application/xhtml+xml, threw SecurityError items, cookie [], parent: the page")]
+    [InlineData(DataXhtml, "the frame, data:application/xhtml+xml, threw SecurityError items, cookie [], parent: threw SecurityError")]
     [InlineData(SandboxedDataXhtml, "the frame, data:application/xhtml+xml, threw SecurityError items, cookie [], parent: threw SecurityError")]
     [InlineData(SameOriginXhtml, "the frame, https://bank.test/frames/inner.xhtml?f, 1 items, cookie [account=4711], parent: the page")]
     public void AnXhtmlFramesScriptIsTheFramesOwn(string kind, string expected)

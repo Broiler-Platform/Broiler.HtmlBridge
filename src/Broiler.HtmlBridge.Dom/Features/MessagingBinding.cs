@@ -294,7 +294,7 @@ internal sealed partial class MessagingBinding(IMessagingHost host, EventTargetR
 
         if (!sourceWindow.IsObject ||
             _host.FrameWindowOrigin(sourceWindow) is null ||
-            !_host.AreWindowsCrossOrigin(sourceWindow, receiver))
+            !_host.IsWindowCrossOriginTo(sourceWindow, reader: receiver))
             return sourceWindow;
 
         return _host.CrossOriginViewOf(sourceWindow);
