@@ -72,8 +72,27 @@ public sealed partial class DomBridge
     private readonly ConcurrentDictionary<DomElement, WayDrawn> _waysDrawn = new(ReferenceEqualityComparer.Instance);
     private readonly ConcurrentDictionary<DomElement, (double X, double Y)> _contentShifts = new(ReferenceEqualityComparer.Instance);
 
-    // Whether places are worked out as the page is laid out, scrolled boxes and frames too (DomBridge/FocusScrolling.cs).
+    // Whether places are worked out as the page is laid out, scrolled boxes and frames too.
     private bool _measuresAsLaidOut;
+
+    /// <summary>
+    /// Answers <paramref name="evaluate"/> in a geometry pass in which everything is where the layout has it, with
+    /// nothing scrolled: how far a box has to scroll is worked out from there (DomBridge/FocusScrolling.cs).
+    /// </summary>
+    private T MeasuredAsLaidOut<T>(Func<T> evaluate) =>
+        WithLayoutGeometryCache(() =>
+        {
+            var previous = _measuresAsLaidOut;
+            _measuresAsLaidOut = true;
+            try
+            {
+                return evaluate();
+            }
+            finally
+            {
+                _measuresAsLaidOut = previous;
+            }
+        });
 
     /// <summary>
     /// How an element gets from where it is laid out to where it is drawn: moved by so much, and whether a transform is
@@ -225,7 +244,10 @@ public sealed partial class DomBridge
     private RectangleF? ScrollportOf(DomElement box)
     {
         if (IsRootOfPage(box))
-            return new RectangleF(0, 0, _viewportWidth, _viewportHeight);
+        {
+            var zoom = ScrollZoomOf(box);
+            return new RectangleF(0, 0, (float)(_viewportWidth * zoom), (float)(_viewportHeight * zoom));
+        }
 
         var frame = IsDocumentElement(box) ? GetOuterFrameElement(box) : null;
         return !TryGetSharedLayoutGeometry(frame ?? box, out var geometry) ? null
@@ -460,7 +482,7 @@ public sealed partial class DomBridge
         }
         else if (IsDocumentElement(box) || IsScrollContainer(box, props))
         {
-            var zoom = GetUsedZoomForElement(box);
+            var zoom = ScrollZoomOf(box);
             var (left, top) = (GetElementScrollOffset(box, vertical: false), GetElementScrollOffset(box, vertical: true));
             shift = (left == 0 ? 0 : left * zoom + LaidOutPastTheStartOf(box, props), top * zoom);
         }
@@ -549,7 +571,7 @@ public sealed partial class DomBridge
         (double X, double Y) along = default;
         foreach (var (box, boxProps) in BoxesAround(element))
         {
-            if (OverflowAppliesTo(boxProps))
+            if (OverflowAppliesTo(box, boxProps))
                 block ??= box;
             if (!IsDocumentElement(box) && !IsScrollContainer(box, boxProps))
             {
@@ -574,7 +596,7 @@ public sealed partial class DomBridge
             var (own, room) = (geometry.BorderBox, around.ContentBox);
             if (ReferenceEquals(block, box))
             {
-                var zoom = GetUsedZoomForElement(box);
+                var zoom = ScrollZoomOf(box);
                 room.Width = Math.Max(room.Width, (float)(GetScrollWidthForDomElement(box, isRoot: false) * zoom) - (scroller.PaddingBox.Width - scroller.ContentBox.Width));
                 room.Height = Math.Max(room.Height, (float)(GetScrollHeightForDomElement(box, isRoot: false) * zoom) - (scroller.PaddingBox.Height - scroller.ContentBox.Height));
             }

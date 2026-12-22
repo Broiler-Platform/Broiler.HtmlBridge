@@ -219,7 +219,7 @@ public sealed partial class DomBridge
     {
         foreach (var (box, props) in BoxesAround(element))
         {
-            if (!IsDocumentElement(box) && OverflowAppliesTo(props) && !IsInsideOverflowClip(box, props, x, y))
+            if (!IsDocumentElement(box) && OverflowAppliesTo(box, props) && !IsInsideOverflowClip(box, props, x, y))
                 return true;
         }
 
@@ -295,9 +295,23 @@ public sealed partial class DomBridge
     private static string DisplayOf(Dictionary<string, string> props) =>
         props.GetValueOrDefault("display")?.Trim().ToLowerInvariant() ?? "inline";
 
-    /// <summary>Whether a box with <paramref name="props"/> is one that <c>overflow</c> applies to: no inline box, and no row or column of a table.</summary>
-    private static bool OverflowAppliesTo(Dictionary<string, string> props) =>
-        DisplayOf(props) is not ("" or "inline") and var display && !IsTableTrackDisplay(display);
+    /// <summary>Whether <paramref name="element"/> is a box that <c>overflow</c> applies to: no inline box, and no row or column of a table.</summary>
+    private bool OverflowAppliesTo(DomElement element, Dictionary<string, string> props) =>
+        DisplayOf(props) is var display && !IsTableTrackDisplay(display) &&
+        (display is not ("" or "inline") || IsMadeABlock(element, props));
+
+    /// <summary>
+    /// Whether where <paramref name="element"/> is laid out makes a block of it, whatever its <c>display</c>: out of
+    /// the flow, floated, or as an item of a flex or grid box (CSS Display 3 §2.7).
+    /// </summary>
+    private bool IsMadeABlock(DomElement element, Dictionary<string, string> props) =>
+        ClipEscapeOf(element, props) != ClipEscape.None ||
+        props.GetValueOrDefault("float")?.Trim().ToLowerInvariant() is "left" or "right" ||
+        DrawnParentOf(element) is { } parent && LaysOutItems(GetComputedProps(parent));
+
+    /// <summary>Whether a box with <paramref name="props"/> lays out its children as the items of a flex or grid box.</summary>
+    private static bool LaysOutItems(Dictionary<string, string> props) =>
+        DisplayOf(props) is "flex" or "inline-flex" or "grid" or "inline-grid";
 
     private static bool IsTableTrackDisplay(string display) =>
         display is "table-row" or "table-row-group" or "table-header-group" or "table-footer-group" or "table-column" or "table-column-group";
@@ -308,7 +322,7 @@ public sealed partial class DomBridge
     /// </summary>
     private bool IsInsideOverflowClip(DomElement ancestor, Dictionary<string, string> props, double x, double y)
     {
-        var (clipsX, clipsY) = OverflowClipAxes(props);
+        var (clipsX, clipsY) = OverflowClipAxes(ancestor, props);
         if (!clipsX && !clipsY)
             return true;
 
@@ -328,14 +342,13 @@ public sealed partial class DomBridge
     /// <summary>Whether the <c>overflow</c> of <paramref name="element"/> went to the viewport: it is the body, and the root has none of its own (CSS Overflow 3 §3.3).</summary>
     private bool IsOverflowOfViewport(DomElement element) =>
         ParentEl(element) is { } root && IsDocumentElement(root) && IsViewportBodyElement(element, root) &&
-        OverflowClipAxes(GetComputedProps(root)) is (false, false);
+        OverflowClipAxes(root, GetComputedProps(root)) is (false, false);
 
     /// <summary>
-    /// The axes <paramref name="props"/>' overflow clips: each whose <c>overflow</c> is not <c>visible</c>,
-    /// and both when paint is contained. <c>visible</c> beside a value other than <c>visible</c> or
-    /// <c>clip</c> computes to <c>auto</c> (CSS Overflow 3 §3.1), so it clips too.
+    /// The axes on which <paramref name="element"/> cuts off what is in it: each whose <c>overflow</c> is not
+    /// <c>visible</c>, and both when paint is contained.
     /// </summary>
-    private static (bool X, bool Y) OverflowClipAxes(Dictionary<string, string> props)
+    private (bool X, bool Y) OverflowClipAxes(DomElement element, Dictionary<string, string> props)
     {
         var contain = props.GetValueOrDefault("contain") ?? string.Empty;
         if (contain.Contains("paint", StringComparison.OrdinalIgnoreCase) ||
@@ -345,14 +358,39 @@ public sealed partial class DomBridge
             return (true, true);
         }
 
-        var overflowX = OverflowKeyword(GetOverflowAxisValue(props, vertical: false));
-        var overflowY = OverflowKeyword(GetOverflowAxisValue(props, vertical: true));
-        return (overflowX != "visible" || overflowY is not ("visible" or "clip"),
-                overflowY != "visible" || overflowX is not ("visible" or "clip"));
-
-        static string OverflowKeyword(string? value) =>
-            string.IsNullOrWhiteSpace(value) ? "visible" : value.Trim().ToLowerInvariant();
+        var (x, y) = UsedOverflowOf(element, props);
+        return (x != "visible", y != "visible");
     }
+
+    /// <summary>
+    /// The <c>overflow</c> of <paramref name="element"/> on each axis as Chromium uses it. Whether a box clips,
+    /// whether it scrolls and what it lets out of it all go by this.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <c>visible</c> beside an axis that scrolls is <c>auto</c>, so <c>overflow-x: hidden</c> alone makes a box that
+    /// scrolls down as well (CSS Overflow 3 §3.1). <c>clip</c> stays <c>clip</c> there: the box scrolls on the other
+    /// axis alone (measured; the specification has it <c>hidden</c>).
+    /// </para>
+    /// <para>
+    /// The bridge's styles leave out what the user agent's sheet gives a modal dialog, a popover and a text area,
+    /// which is <c>auto</c> until the page says otherwise.
+    /// </para>
+    /// </remarks>
+    private (string X, string Y) UsedOverflowOf(DomElement element, Dictionary<string, string> props)
+    {
+        var x = Keyword(GetOverflowAxisValue(props, vertical: false));
+        var y = Keyword(GetOverflowAxisValue(props, vertical: true));
+        return (x == "visible" && Scrolls(y) ? "auto" : x, y == "visible" && Scrolls(x) ? "auto" : y);
+
+        string Keyword(string? declared) =>
+            !string.IsNullOrWhiteSpace(declared) ? declared.Trim().ToLowerInvariant()
+            : HasAttr(element, "popover") || IsModalDialog(element) || element.TagName.Equals("textarea", StringComparison.OrdinalIgnoreCase) ? "auto"
+            : "visible";
+    }
+
+    /// <summary>Whether a box with <paramref name="overflow"/> on an axis scrolls there: by the user, or by a script alone when it is <c>hidden</c>.</summary>
+    private static bool Scrolls(string overflow) => overflow is "hidden" or "scroll" or "auto";
 
     private (double Left, double Top, double Width, double Height) GetHitTestRectForElement(DomElement element)
     {
@@ -408,8 +446,7 @@ public sealed partial class DomBridge
             return true;
         }
 
-        var isRtl = string.Equals(props.GetValueOrDefault("direction"), "rtl", StringComparison.OrdinalIgnoreCase);
-        rect = isRtl ? (Left, Top, Width + markerExtent, Height)
+        rect = IsRightToLeft(element) ? (Left, Top, Width + markerExtent, Height)
             : (Left - markerExtent, Top, Width + markerExtent, Height);
         return true;
     }

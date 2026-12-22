@@ -101,7 +101,9 @@ public static partial class DomBridgeUtils
         return snapshot;
     }
 
-    internal static bool IsSelectListBox(DomElement element) => GetSelectVisibleRowCount(element) > 1;
+    // A size is an input's and a <font>'s too, and multiple a file input's: neither is a list box.
+    internal static bool IsSelectListBox(DomElement element) =>
+        element.TagName.Equals("select", StringComparison.OrdinalIgnoreCase) && GetSelectVisibleRowCount(element) > 1;
 
     private static int GetSelectVisibleRowCount(DomElement element)
     {

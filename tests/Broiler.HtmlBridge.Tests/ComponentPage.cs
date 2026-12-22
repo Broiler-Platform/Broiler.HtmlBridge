@@ -190,7 +190,8 @@ internal sealed class ComponentPage : IDisposable
             _session.Step();
     }
 
-    private static Dictionary<string, RectangleF> Boxes(string declared)
+    /// <summary>The boxes <paramref name="declared"/> as <c>id left,top,width,height</c>, separated by spaces.</summary>
+    internal static Dictionary<string, RectangleF> Boxes(string declared)
     {
         var parts = declared.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var boxes = new Dictionary<string, RectangleF>();

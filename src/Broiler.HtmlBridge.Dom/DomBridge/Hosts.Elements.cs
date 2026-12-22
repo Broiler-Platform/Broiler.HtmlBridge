@@ -597,23 +597,15 @@ public sealed partial class DomBridge : Dom.Features.IElementGeometryHost
         => GetClientRectsForDomElement(element, isRoot);
 
     /// <summary>
-    /// <c>scrollIntoView</c>'s argument, which is a dictionary, a boolean, or nothing at all.
+    /// <c>scrollIntoView</c>'s argument, which is a dictionary, a boolean, or nothing at all: which is the
+    /// same as <c>undefined</c>, to the start of the block axis and to the nearest edge of the inline one (measured).
     /// </summary>
-    /// <remarks>
-    /// The no-argument case is <see cref="JsValue.IsMissing"/> rather than a length test for the reason
-    /// the contract records: <c>scrollIntoView()</c> and <c>scrollIntoView(undefined)</c> are different
-    /// calls here — the first aligns "start-if-needed", the second aligns "nearest" — and Missing is what
-    /// tells them apart.
-    /// </remarks>
     (string Block, string Inline, string? Behavior) Dom.Features.IElementGeometryHost.GetScrollIntoViewOptions(in JsCall call)
     {
         const string defaultBlock = "start";
         const string defaultInline = "nearest";
 
         var first = call[0];
-        if (first.IsMissing)
-            return (defaultBlock, "start-if-needed", null);
-
         if (first.IsObject)
         {
             return (
@@ -632,7 +624,7 @@ public sealed partial class DomBridge : Dom.Features.IElementGeometryHost
         return (defaultBlock, defaultInline, null);
     }
 
-    void Dom.Features.IElementGeometryHost.ScrollElementIntoView(DomElement element, string? block, string? inline, string? behavior)
+    void Dom.Features.IElementGeometryHost.ScrollElementIntoView(DomElement element, string block, string inline, string? behavior)
         => ScrollElementIntoView(element, block, inline, behavior);
 
     /// <summary>

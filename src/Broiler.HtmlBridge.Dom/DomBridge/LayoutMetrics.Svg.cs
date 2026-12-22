@@ -20,9 +20,15 @@ public sealed partial class DomBridge
     {
         var props = GetComputedProps(element);
         var specifiedZoom = props.GetValueOrDefault("zoom");
-        var parentZoom = DrawnParentOf(element) is { } parent ? GetUsedZoomForElement(parent) : RootUsedZoomBase();
-        return ResolveUsedZoom(specifiedZoom, parentZoom);
+        return ResolveUsedZoom(specifiedZoom, GetUsedZoomAround(element));
     }
+
+    /// <summary>
+    /// The used zoom of what <paramref name="element"/> is in, which its own multiplies: its parent's, and for the
+    /// root of a frame's document the frame's, whose content the layout zooms with it.
+    /// </summary>
+    private double GetUsedZoomAround(DomElement element) =>
+        (DrawnParentOf(element) ?? GetOuterFrameElement(element)) is { } around ? GetUsedZoomForElement(around) : RootUsedZoomBase();
 
     /// <summary>
     /// The one place a used zoom comes into existence in this component, so a zoom that cannot be
