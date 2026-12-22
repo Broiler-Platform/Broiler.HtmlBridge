@@ -319,7 +319,7 @@ public sealed partial class DomBridge
     /// </summary>
     private DomElement? FormButtonClickedAt(DomElement target)
     {
-        for (var current = target; current != null; current = ParentEl(current))
+        for (var current = target; current != null; current = FlatParentOf(current))
         {
             if (current.TagName.Equals("a", StringComparison.OrdinalIgnoreCase) && HasAttr(current, "href"))
                 return null;

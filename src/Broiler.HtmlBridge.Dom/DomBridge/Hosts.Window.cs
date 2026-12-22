@@ -833,6 +833,8 @@ public sealed partial class DomBridge : IEventDispatchHost
 
     JsValue IEventDispatchHost.WindowWrapper => WindowHandle;
 
+    DomNode? IEventDispatchHost.FindNode(JsValue wrapper) => FindDomNodeByJSObject(wrapper);
+
     Dictionary<string, List<EventListenerRegistration>> IEventDispatchHost.GetEventListeners(DomNode node) =>
         GetEventListeners(node);
 

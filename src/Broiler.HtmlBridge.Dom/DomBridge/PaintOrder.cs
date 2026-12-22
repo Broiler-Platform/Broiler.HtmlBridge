@@ -41,7 +41,10 @@ public sealed partial class DomBridge
         walk.TreeOrder(documentElement);
         walk.PaintStackingContext(documentElement);
         foreach (var element in TopLayerOf(GetOwningDocument(documentElement)))
-            walk.PaintStackingContext(element);
+        {
+            if (walk.IsDrawn(element))
+                walk.PaintStackingContext(element);
+        }
 
         return walk.Ranks;
     }
@@ -51,6 +54,10 @@ public sealed partial class DomBridge
     /// in the painting order. While a modal dialog is open the rest of the document is inert, under the
     /// dialog's backdrop: a point hits the dialog, what of it covers the point, and the root (measured).
     /// </summary>
+    /// <remarks>
+    /// A dialog in the shadow tree of a component with a slot is not drawn yet, nor is its backdrop, but what is
+    /// in its slots is, where the component is. That is hit over the dialog, and the dialog over the root alone.
+    /// </remarks>
     private List<DomElement> InPaintOrder(DomElement root, List<DomElement> hits)
     {
         // An inert element is not hit: the point hits what is behind it, as if it had pointer-events: none
@@ -70,7 +77,7 @@ public sealed partial class DomBridge
         var ranks = PaintRanks(root);
         var order = new List<(DomElement Element, int Rank, int Index)>(hits.Count);
         for (var i = 0; i < hits.Count; i++)
-            order.Add((hits[i], ranks.TryGetValue(hits[i], out var rank) ? rank : -1, i));
+            order.Add((hits[i], ReferenceEquals(hits[i], root) ? -2 : ranks.TryGetValue(hits[i], out var rank) ? rank : -1, i));
 
         order.Sort(static (a, b) => a.Rank != b.Rank ? b.Rank.CompareTo(a.Rank) : a.Index.CompareTo(b.Index));
         return order.ConvertAll(static entry => entry.Element);
@@ -87,18 +94,28 @@ public sealed partial class DomBridge
         return false;
     }
 
-    /// <summary>The elements of <paramref name="document"/> in the top layer, in the order they went into it.</summary>
+    // The elements made fullscreen, beside the modal dialogs (DomBridge/Inertness.cs) and the showing popovers
+    // (DomBridge/Popovers.cs): all there can be in the top layer.
+    private readonly HashSet<DomElement> _fullscreenElements = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// The elements of <paramref name="document"/> in the top layer, those in shadow trees included, in the order
+    /// they went into it.
+    /// </summary>
+    /// <remarks>
+    /// Read off what went into it: every hit test asks, and the whole document was searched for them each time.
+    /// </remarks>
     private List<DomElement> TopLayerOf(DomDocument document)
     {
-        var layer = new List<DomElement>();
-        foreach (var element in document.Descendants().OfType<DomElement>())
-        {
-            if (IsInTopLayer(element))
-                layer.Add(element);
-        }
-
-        layer.Sort((a, b) => DialogStateFor(a).TopLayerOrder.Value.CompareTo(DialogStateFor(b).TopLayerOrder.Value));
-        return layer;
+        var layer = new HashSet<DomElement>(_modalDialogs, ReferenceEqualityComparer.Instance);
+        layer.UnionWith(_showingPopovers);
+        layer.UnionWith(_fullscreenElements);
+        return
+        [
+            .. layer
+                .Where(element => IsInTopLayer(element) && element.IsConnected && ReferenceEquals(GetOwningDocument(element), document))
+                .OrderBy(element => DialogStateFor(element).TopLayerOrder.Value),
+        ];
     }
 
     /// <summary>Whether <paramref name="element"/> is in the top layer: a modal dialog, a showing popover, a fullscreen element.</summary>
@@ -135,12 +152,15 @@ public sealed partial class DomBridge
         public void TreeOrder(DomElement root)
         {
             _treeOrder[root] = _treeOrder.Count;
-            foreach (var child in root.ChildNodes)
+            foreach (var child in DrawnContentOf(root).ChildNodes)
             {
                 if (child is DomElement element && !element.TagName.StartsWith('#'))
                     TreeOrder(element);
             }
         }
+
+        /// <summary>Whether <paramref name="element"/> is in the tree as it is drawn, once <see cref="TreeOrder"/> went through it.</summary>
+        public bool IsDrawn(DomElement element) => _treeOrder.ContainsKey(element);
 
         /// <summary>Paints <paramref name="root"/>, a stacking context, and everything it contains.</summary>
         public void PaintStackingContext(DomElement root)
@@ -213,7 +233,7 @@ public sealed partial class DomBridge
         /// </summary>
         private void Classify(DomElement parent, Group group, Group context)
         {
-            foreach (var child in parent.ChildNodes)
+            foreach (var child in DrawnContentOf(parent).ChildNodes)
             {
                 if (child is not DomElement element || element.TagName.StartsWith('#'))
                     continue;

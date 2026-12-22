@@ -90,10 +90,11 @@ public sealed partial class DomBridge
 
         if (FocusedElementIn(FocusedDocument) is { } focused && ReferenceEquals(GetOwningDocument(focused), document))
         {
-            if (ReferenceEquals(focused, element))
+            // The host of a shadow tree with the focus in it has the focus too, though it does not show it (measured).
+            if (ReferenceEquals(Retarget(focused, element), element))
             {
                 state |= CssUserActionState.Focus;
-                if (_focusVisible)
+                if (_focusVisible && ReferenceEquals(focused, element))
                     state |= CssUserActionState.FocusVisible;
             }
 
@@ -110,7 +111,7 @@ public sealed partial class DomBridge
         var states = new Dictionary<DomElement, CssUserActionState>(ReferenceEqualityComparer.Instance);
         void Chain(DomElement? from, CssUserActionState state)
         {
-            for (var current = from; current is not null; current = ParentEl(current))
+            for (var current = from; current is not null; current = FlatParentOf(current))
                 states[current] = states.GetValueOrDefault(current) | state;
         }
 
@@ -123,7 +124,10 @@ public sealed partial class DomBridge
         if (FocusedElementIn(FocusedDocument) is { } focused)
         {
             Chain(focused, CssUserActionState.FocusWithin);
-            states[focused] |= CssUserActionState.Focus | (_focusVisible ? CssUserActionState.FocusVisible : CssUserActionState.None);
+            for (DomElement? current = focused; current is not null; current = (current.GetRootNode() as DomShadowRoot)?.Host)
+                states[current] |= CssUserActionState.Focus;
+            if (_focusVisible)
+                states[focused] |= CssUserActionState.FocusVisible;
         }
 
         return states;
@@ -198,19 +202,20 @@ public sealed partial class DomBridge
     /// or <see langword="null"/> when that is a whole document.
     /// </summary>
     /// <remarks>
-    /// Without <c>:has()</c> or <c>:host</c>, a selector reaches its subject from a compound through
-    /// descendant, child and sibling combinators only, which lead down and forward; inheritance leads
-    /// down. So an element's state can only restyle what is inside it, and through a sibling combinator,
-    /// its later siblings and what is inside them.
+    /// Without <c>:has()</c>, a selector reaches its subject from a compound through descendant, child and
+    /// sibling combinators, which lead down and forward, and through <c>:host</c>, <c>::part()</c> and
+    /// <c>::slotted()</c>, which lead from a host into its shadow tree and from a slot to what is in it;
+    /// inheritance leads down and the same ways. So an element's state can only restyle what is inside it,
+    /// and through a sibling combinator, its later siblings and what is inside them.
     /// </remarks>
-    private static HashSet<DomElement>? HoverStyleReach(IReadOnlyCollection<DomElement> changed, bool siblings)
+    internal static HashSet<DomElement>? HoverStyleReach(IReadOnlyCollection<DomElement> changed, bool siblings)
     {
         var reach = new HashSet<DomElement>(ReferenceEqualityComparer.Instance);
         var pending = new Stack<DomElement>();
         foreach (var element in changed)
         {
             // The root element: everything in its document.
-            if (ParentEl(element) is null)
+            if (ParentEl(element) is null && element.ParentNode is not DomShadowRoot)
                 return null;
 
             pending.Push(element);
@@ -225,6 +230,18 @@ public sealed partial class DomBridge
 
             foreach (var child in ChildElements(element))
                 pending.Push(child);
+
+            if (element.InternalShadowRoot is { } shadowRoot)
+            {
+                foreach (var child in shadowRoot.ChildNodes.OfType<DomElement>())
+                    pending.Push(child);
+            }
+
+            if (element.LocalName.Equals("slot", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (var assigned in DomSlotting.GetAssignedNodes(element, flatten: false).OfType<DomElement>())
+                    pending.Push(assigned);
+            }
         }
 
         return reach;
@@ -268,7 +285,7 @@ public sealed partial class DomBridge
 
         foreach (var documentRoot in documents)
         {
-            foreach (var sheet in CollectStyleSheetCandidatesInTree(documentRoot))
+            foreach (var sheet in CollectStyleSheetCandidatesUnder(documentRoot, out _))
             {
                 var text = GetStyleElementCssText(sheet);
                 var mentionsHover = text.Contains(":hover", StringComparison.OrdinalIgnoreCase);

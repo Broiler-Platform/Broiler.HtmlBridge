@@ -41,4 +41,41 @@ public class HostedSelectTests
             "input true true false Event a false|change true true false Event a true|form heard change",
             PageProbe.OutOf(session.SettleLoadWindow(), decode: true));
     }
+
+    /// <summary>
+    /// The host counts the selects of the page it is handed to draw, and so does the page: one in a component is among
+    /// them where the component is, and one a component does not show is not. The file inputs are counted the same way.
+    /// </summary>
+    /// <remarks>
+    /// Those in components were not counted, so with one of them on the page a choice went to another select.
+    /// </remarks>
+    [Fact]
+    public void ThePageCountsItsSelectsAsTheHostDoes()
+    {
+        static string Select(string id) => $"<select id=\"{id}\"><option>1</option><option>2</option></select><input type=\"file\" id=\"{id}f\">";
+
+        var engine = new ScriptEngine(new DomBridgeFactory(new DomBridgeSessionOptions()));
+        using var session = engine.ExecuteInteractive(
+            ["var log = [];" +
+             "[document, document.getElementById('a').shadowRoot].forEach(function (root) {" +
+             " root.addEventListener('change', function (e) { log.push(e.target.id); document.getElementById('out').textContent = log.join(' '); }); });"],
+            [], "<html><body>" + Select("first") +
+                $"<x-a id=\"a\"><template shadowrootmode=\"open\">{Select("drawn")}</template>{Select("never")}</x-a>" +
+                $"<x-b id=\"b\"><template shadowrootmode=\"open\">{Select("notyet")}<slot></slot></template>{Select("slotted")}</x-b>" +
+                Select("last") + "<div id=\"out\"></div></body></html>", PageUrl);
+        Assert.NotNull(session);
+        session!.SettleLoadWindow();
+
+        var drawn = System.Text.RegularExpressions.Regex.Matches(session.CurrentHtml(), "<select id=\"(\\w+)\"").Select(match => match.Groups[1].Value).ToArray();
+        Assert.Equal(["first", "drawn", "slotted", "last"], drawn);
+
+        for (var i = 0; i < drawn.Length; i++)
+        {
+            Assert.True(session.SelectOptionByUser(i, 1));
+            Assert.True(session.SetFilesByUser(i, [new ChosenFile("a.txt", "text/plain", DateTimeOffset.UnixEpoch, [1])]));
+        }
+
+        Assert.False(session.SelectOptionByUser(drawn.Length, 1));
+        Assert.Equal("first firstf drawn drawnf slotted slottedf last lastf", PageProbe.OutOf(session.CurrentHtml()));
+    }
 }

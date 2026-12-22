@@ -14,5 +14,6 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// </remarks>
 internal interface IHitTestHost : IDocumentElementHost, INodeWrapperHost, IRealmHost
 {
+    /// <summary>The elements at the point as <paramref name="docRoot"/>, a document, its root element or a shadow root in one, sees them, topmost first.</summary>
     IReadOnlyList<DomElement> HitTestDocumentPoint(DomNode docRoot, double x, double y);
 }

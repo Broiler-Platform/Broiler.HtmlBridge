@@ -530,6 +530,9 @@ public sealed partial class DomBridge
             Realm.DefineAccessor(handle, "mode", (in _) => JsValue.String(shadowRoot.Mode == DomShadowRootMode.Open ? "open" : "closed"), null);
             Realm.DefineAccessor(handle, "delegatesFocus", (in _) => JsValue.Boolean(shadowRoot.DelegatesFocus), null);
             Realm.DefineAccessor(handle, "slotAssignment", (in _) => JsValue.String(shadowRoot.SlotAssignment == DomSlotAssignmentMode.Manual ? "manual" : "named"), null);
+            Realm.DefineAccessor(handle, "activeElement", (in _) => ActiveElementOf(shadowRoot) is { } active ? WrapNode(active) : JsValue.Null, null);
+            Realm.DefineMethod(handle, "elementFromPoint", 2, (in call) => Dom.Features.HitTestBinding.ElementFromPoint(this, shadowRoot, in call));
+            Realm.DefineMethod(handle, "elementsFromPoint", 2, (in call) => Dom.Features.HitTestBinding.ElementsFromPoint(this, shadowRoot, in call));
             Realm.DefineAccessor(handle, "innerHTML",
                 (in _) => JsValue.String(SerializeChildrenToHtml(shadowRoot)),
                 (in call) =>
