@@ -22,7 +22,8 @@ namespace Broiler.HtmlBridge;
 /// box stays where it is, and is not cut off by the box either, and one whose containing block is the box or in it
 /// comes along. Each box moves its content before its own transform draws it. What sticks to the box stays at its
 /// edge, and what is placed by an anchor goes where the anchor goes. In a frame everything is counted from the
-/// frame's own viewport, wherever the page has the frame and whatever that is scrolled to.
+/// frame's own viewport and in the pixels of its document, wherever the page has the frame, whatever that is scrolled
+/// to and however it is zoomed (<see cref="ViewportOf"/>).
 /// </para>
 /// <para>
 /// <b>A viewport moves the root element</b> of its document, and with that what is laid out in it: a page is counted
@@ -37,9 +38,11 @@ namespace Broiler.HtmlBridge;
 /// The host draws from markup that says where the boxes are scrolled to (DomBridge/Serialization.Scrolling.cs).
 /// </para>
 /// <para>
-/// <b>The page's own viewport is not one of the boxes</b> that are drawn scrolled and scrolled back: its host does both
+/// <b>The page's own viewport is not one of the boxes</b> that are drawn scrolled: its host does that
 /// (<see cref="ViewportScroll"/>). To the host, a place on the page is one in its layout, wherever that is scrolled to:
-/// the window's and as far as the host has scrolled it (<see cref="PointerInput"/>, <see cref="FocusedTextField"/>).
+/// the window's and as far as the host has scrolled it (<see cref="PointerInput"/>, <see cref="FocusedTextField"/>). The
+/// host keeps it in range as well, and here it is only scrolled back by what a change has made it shorter
+/// (<see cref="BringPageIntoRange"/>).
 /// </para>
 /// </remarks>
 public sealed partial class DomBridge
