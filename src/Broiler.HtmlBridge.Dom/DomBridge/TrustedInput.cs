@@ -513,17 +513,30 @@ public sealed partial class DomBridge
     /// label focuses its control and clicks it; a summary opens its details or closes it; a file input asks
     /// the host for its picker (DomBridge/FileInputs.cs). Answers whether the click was not cancelled, and which
     /// element is left for the caller to activate, if any: a button or a link, which can be the control of the
-    /// label that was clicked.
+    /// label that was clicked, or around a label that has nothing to click.
     /// </summary>
     private (bool Allowed, DomElement? Activated) FireClick(InputHit hit, PointerInput input, int detail)
     {
-        var activation = ActivationElementOf(hit.Target);
+        var (activation, aroundLabel) = ActivationElementOf(hit.Target);
         var undo = PreActivate(activation, out var changed);
 
         if (!FireInputEvent(hit, input, "click", detail))
         {
             undo?.Invoke();
             return (false, null);
+        }
+
+        if (activation is not null && IsLabel(activation))
+        {
+            // The control's click is the label's once more, at the same point and with the same count (measured).
+            DomElement? activated = null;
+            if (ActivateLabel(activation, hit.Target, FocusOrigin.Pointer, control => RunAsClickOf(control, () =>
+                    activated = FireClick(hit with { Target = control }, input, detail).Activated)))
+            {
+                return (true, activated);
+            }
+
+            activation = aroundLabel;
         }
 
         if (activation is null || IsDisabledFormControl(activation))
@@ -536,15 +549,6 @@ public sealed partial class DomBridge
             FireInputNotification(hit with { Target = activation }, "input", composed: true);
             FireInputNotification(hit with { Target = activation }, "change", composed: false);
             return (true, null);
-        }
-
-        if (IsLabel(activation))
-        {
-            // The control's click is the label's once more, at the same point and with the same count (measured).
-            DomElement? activated = null;
-            ActivateLabel(activation, hit.Target, FocusOrigin.Pointer, control => RunAsClickOf(control, () =>
-                activated = FireClick(hit with { Target = control }, input, detail).Activated));
-            return (true, activated);
         }
 
         if (DetailsOf(activation) is { } details)
@@ -568,19 +572,22 @@ public sealed partial class DomBridge
     /// The activation of <paramref name="label"/>, clicked at <paramref name="target"/>: the control it labels is
     /// focused, if it can be -- one that is not shown is clicked all the same -- and then <paramref name="click"/>
     /// clicks it, which does what its own click does. A disabled one is neither, nor is one that was clicked itself.
+    /// Answers whether the click was the label's. It is not when that has nothing to click: when it labels nothing, or
+    /// what was clicked is its control or in that. (All measured.)
     /// </summary>
     /// <remarks>
-    /// A label whose activation is running does nothing more when it is clicked again (measured): by a listener of
-    /// the control, or through the control, which can be in another label that is for something in this one.
+    /// A label whose activation is running does nothing more when it is clicked again, and that click is not the
+    /// label's either (measured): by a listener of the control, or through the control, which can be in another label
+    /// that is for something in this one.
     /// </remarks>
-    private void ActivateLabel(DomElement label, DomElement target, FocusOrigin origin, Action<DomElement> click)
+    private bool ActivateLabel(DomElement label, DomElement target, FocusOrigin origin, Action<DomElement> click)
     {
         // An image with a usemap, whatever that names, is clicked for itself (measured).
         if (target.TagName.Equals("img", StringComparison.OrdinalIgnoreCase) && HasAttr(target, "usemap"))
-            return;
+            return false;
 
         if (LabeledControlOf(label) is not { } control || IsInclusiveAncestor(control, target) || !_labelsActivating.Add(label))
-            return;
+            return false;
 
         try
         {
@@ -589,6 +596,7 @@ public sealed partial class DomBridge
             // Looked at only now, for a listener of the focus can disable it.
             if (!IsDisabledFormControl(control))
                 click(control);
+            return true;
         }
         finally
         {

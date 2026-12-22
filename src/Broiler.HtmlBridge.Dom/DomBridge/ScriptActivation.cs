@@ -125,7 +125,7 @@ public sealed partial class DomBridge
     private bool DispatchScriptClick(DomElement target, JsValue evt)
     {
         var realm = Realm;
-        var activation = ActivationElementOf(target, realm.GetProperty(evt, "bubbles").AsBoolean, realm.GetProperty(evt, "composed").AsBoolean);
+        var (activation, aroundLabel) = ActivationElementOf(target, realm.GetProperty(evt, "bubbles").AsBoolean, realm.GetProperty(evt, "composed").AsBoolean);
         var undo = PreActivate(activation, out var changed);
 
         if (!DispatchKeyboardEvent(target, evt))
@@ -135,14 +135,15 @@ public sealed partial class DomBridge
         }
 
         if (activation is not null)
-            ActivateByScript(activation, target, evt, changed);
+            ActivateByScript(activation, aroundLabel, target, evt, changed);
         return true;
     }
 
     /// <summary>
     /// The element a click at <paramref name="target"/> activates: the target or the nearest element after it on
-    /// the event's path with an activation behaviour -- a form control, a label, a link or a summary -- or null. A
-    /// user's click bubbles and is composed. One a script made need not be.
+    /// the event's path with an activation behaviour -- a form control, a label, a link or a summary -- or null. And
+    /// for a label the button or link around it, or null: the click is theirs when the label has nothing to click
+    /// (<see cref="ActivateLabel"/>). A user's click bubbles and is composed. One a script made need not be.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -154,27 +155,39 @@ public sealed partial class DomBridge
     /// <para>
     /// One that does nothing when clicked still stops the search (measured): a click on a text field, a select or a
     /// link in a label does not click the label's control, nor does one in a summary open the details. A label in
-    /// a summary keeps the click to itself even when it labels nothing.
+    /// a summary, or in another label, keeps the click to itself even when it labels nothing.
+    /// </para>
+    /// <para>
+    /// <b>A label did so in a button, too</b>, and <c>&lt;button&gt;&lt;label&gt;Send&lt;/label&gt;&lt;/button&gt;</c>
+    /// could not be pressed at its text. What is around the label is that before any listener runs, which can take
+    /// the label out. What the label is for is looked at only afterwards. (Both measured.)
     /// </para>
     /// </remarks>
-    private static DomElement? ActivationElementOf(DomElement target, bool bubbles = true, bool composed = true)
+    private static (DomElement? Element, DomElement? AroundLabel) ActivationElementOf(DomElement target, bool bubbles = true, bool composed = true)
     {
         var beyond = !bubbles ? FlatParentOf(target) : !composed ? GetShadowHost(target) : null;
+        DomElement? label = null;
         for (var current = target; current != null && !ReferenceEquals(current, beyond); current = FlatParentOf(current))
         {
-            if (current.TagName.ToLowerInvariant() is "input" or "button" or "select" or "textarea" or "label" or "summary" || IsHyperlink(current))
-                return current;
+            var tag = current.TagName.ToLowerInvariant();
+            if (tag == "button" || IsHyperlink(current))
+                return label is null ? (current, null) : (label, current);
+            if (label is null && tag is "input" or "select" or "textarea" or "summary")
+                return (current, null);
+            if (tag == "label")
+                label ??= current;
         }
 
-        return null;
+        return (label, null);
     }
 
     /// <summary>
     /// The activation behaviour of <paramref name="activation"/> for <paramref name="evt"/>, a script's click at
-    /// <paramref name="target"/> that nobody cancelled; <paramref name="changed"/> says whether a checkbox
-    /// or a radio button it is changed before the click.
+    /// <paramref name="target"/> that nobody cancelled, or that of <paramref name="aroundLabel"/> when it is a label
+    /// with nothing to click; <paramref name="changed"/> says whether a checkbox or a radio button it is changed
+    /// before the click.
     /// </summary>
-    private void ActivateByScript(DomElement activation, DomElement target, JsValue evt, bool changed)
+    private void ActivateByScript(DomElement activation, DomElement? aroundLabel, DomElement target, JsValue evt, bool changed)
     {
         if (IsCheckable(activation, out _))
         {
@@ -190,8 +203,9 @@ public sealed partial class DomBridge
 
         if (IsLabel(activation))
         {
-            ActivateLabel(activation, target, FocusOrigin.Script, control => ClickByScript(control, evt));
-            return;
+            if (ActivateLabel(activation, target, FocusOrigin.Script, control => ClickByScript(control, evt)) || aroundLabel is null)
+                return;
+            activation = aroundLabel;
         }
 
         if (DetailsOf(activation) is { } details)
