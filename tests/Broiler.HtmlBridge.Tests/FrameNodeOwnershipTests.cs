@@ -235,4 +235,84 @@ public class FrameNodeOwnershipTests
                 "(function () { var host = document.getElementById('host'), root = host.shadowRoot, r = document.createRange(); r.selectNodeContents(root);" +
                 " function whose() { return [root.firstChild, root.firstChild.cloneNode(true), r.cloneContents()].map(function (n) { return n.ownerDocument === document; }).join(); }" +
                 " var before = whose(); host.remove(); return before + '|' + whose(); })()"));
+
+    // ---------------------------------------------------------------- lookups
+
+    /// <summary>
+    /// A bare <c>getSelection()</c> in a frame is the frame's selection, as <c>window.getSelection()</c> is; the page's,
+    /// with its text, is the page's, which a frame of its origin gets from <c>parent</c>.
+    /// </summary>
+    [Theory]
+    [InlineData(SameOrigin, "balance 42")]
+    [InlineData(Sandboxed, "threw SecurityError")]
+    public void AFramesSelectionIsItsOwn(string kind, string parents)
+    {
+        using var session = Start(
+            kind,
+            "say([getSelection() === own.getSelection(), getSelection() === window.getSelection(), '[' + getSelection() + ']', getSelection().anchorNode]);" +
+            "getSelection().selectAllChildren(own.getElementById('text')); say(getSelection() + ' ' + whose(getSelection().getRangeAt(0).startContainer));" +
+            "say(attempt(function () { return parent.getSelection().toString(); }));",
+            pageScript: "getSelection().selectAllChildren(document.getElementById('secret'));");
+        RunInPage(session, "note([getSelection() === document.getSelection(), getSelection().toString()].join(' '));");
+
+        Assert.Equal($"true,true,[],|own own|{parents}|true balance 42", Heard(session));
+    }
+
+    /// <summary>
+    /// A label finds its control by id in the document or the shadow tree it is in, and a control its labels: not the
+    /// page's element of that id. A click on the label leaves the page's checkbox alone.
+    /// </summary>
+    [Theory]
+    [InlineData(SameOrigin)]
+    [InlineData(Sandboxed)]
+    public void AFramesLabelLabelsNothingOfThePage(string kind)
+    {
+        using var session = Start(
+            kind,
+            "var get = function (id) { return own.getElementById(id); };" +
+            "say([get('theirs').control, get('theirs').form].join()); get('theirs').click();" +
+            "say([whose(get('ours').control), get('ours').control === get('field'), get('ours').form === get('form'), get('field').labels.length, get('field').labels[0] === get('ours')].join());" +
+            "var root = own.body.appendChild(own.createElement('div')).attachShadow({ mode: 'open' }); root.innerHTML = '<label for=\"field\">in</label><input id=\"field\">';" +
+            "say([root.firstChild.control === root.lastChild, root.lastChild.labels.length].join());" +
+            "var loose = own.createElement('label'); loose.htmlFor = 'field'; say([loose.control, get('field').labels.length].join());",
+            pageBody: "<form><input type=\"checkbox\" id=\"terms\"></form><label for=\"field\">the page's</label>",
+            frameBody: "<label id=\"theirs\" for=\"terms\">x</label><form id=\"form\"><label id=\"ours\" for=\"field\">y</label><input id=\"field\"></form>");
+        RunInPage(session, "note(document.getElementById('terms').checked);");
+
+        Assert.Equal(",|own,true,true,1,true|true,1|,1|false", Heard(session));
+    }
+
+    /// <summary>
+    /// An element in no document has no <c>offsetParent</c> and no <c>scrollParent()</c>, which were the page's body and
+    /// root element, and one of a made document finds its own.
+    /// </summary>
+    [Theory]
+    [InlineData(SameOrigin)]
+    [InlineData(Sandboxed)]
+    public void AnElementOutsideTheDocumentHasNoParentInTheLayout(string kind) =>
+        Assert.Equal(
+            "nobody nobody nobody|true|nobody",
+            Run(kind,
+                "var loose = own.createElement('div'); loose.innerHTML = '<p>x</p>';" +
+                "say([loose.offsetParent, loose.scrollParent(), loose.firstChild.offsetParent].map(whose).join(' '));" +
+                "var made = own.implementation.createDocument(null, 'a', null), child = made.documentElement.appendChild(made.createElement('p'));" +
+                "say([child.offsetParent, child.scrollParent()].every(function (n) { return n === null || n.ownerDocument === made; }));" +
+                "own.documentElement.remove(); say(whose(own.createElement('p').scrollParent()));"));
+
+    /// <summary>
+    /// An event at a frame's node that is in no document, or in one the script made, goes as far as the node's tree
+    /// does. Its path went on to the page's document and window, whose listeners heard it.
+    /// </summary>
+    [Theory]
+    [InlineData(SameOrigin)]
+    [InlineData(Sandboxed)]
+    public void AnEventOutsideTheDocumentDoesNotReachThePage(string kind) =>
+        Assert.Equal(
+            "P|P #document-fragment|IMG|BODY HTML #document|DIV BODY HTML #document window",
+            Run(kind,
+                "function path(node) { node.addEventListener('ping', function (e) { say(e.composedPath().map(function (n) { return n === window ? 'window' : n.nodeName; }).join(' ')); });" +
+                " node.dispatchEvent(new CustomEvent('ping', { bubbles: true, composed: true })); }" +
+                "path(own.createElement('p')); path(own.createRange().createContextualFragment('<p>x</p>').firstChild); path(new Image());" +
+                "path(own.implementation.createHTMLDocument('').body); path(box);",
+                pageScript: "document.addEventListener('ping', function (e) { note('the page heard ' + e.target.nodeName); });"));
 }

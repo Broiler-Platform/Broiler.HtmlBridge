@@ -199,7 +199,9 @@ public sealed partial class DomBridge
 
     private DomElement? GetOffsetParentForDomElement(DomElement element)
     {
-        if (ParentEl(element) == null ||
+        // An element in no document has none (measured). It had the page's body, and so had one of a frame's.
+        if (!element.IsConnected ||
+            ParentEl(element) == null ||
             ReferenceEquals(element, DocumentElement) ||
             string.Equals(element.TagName, "html", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(element.TagName, "body", StringComparison.OrdinalIgnoreCase))
@@ -235,8 +237,10 @@ public sealed partial class DomBridge
 
     private DomElement? GetScrollParentForDomElement(DomElement element)
     {
+        // An element in no document has no box, and so no scroll parent. It had the page's root element, and so had
+        // one of a frame's.
         var documentElement = GetOwningDocumentElement(element);
-        if (!HasAssociatedLayoutBox(element))
+        if (!element.IsConnected || !HasAssociatedLayoutBox(element))
             return null;
 
         if (ReferenceEquals(element, documentElement) || ReferenceEquals(element, GetDocumentScrollingElement(documentElement)))

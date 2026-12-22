@@ -63,13 +63,15 @@ internal sealed partial class TraversalBinding(ITraversalHost host)
         // document.createComment(data)
         realm.DefineMethod(document, "createComment", 1, CreateComment);
 
-        // window.getSelection() and document.getSelection(), which answer the same object — the
-        // window is the global here, so one function installed in both places is what a browser has.
+        // window.getSelection() and document.getSelection(), which answer the same object in the page.
+        // Two functions: the global is every document's window here, so the window's answers for the
+        // document whose script is running. A frame's bare getSelection() was the page's selection, and
+        // its text the page's.
         // The Selection interface itself is registered with the other DOM interface constructors;
         // this is only reachable from page script, which runs after that.
-        var getSelection = realm.NewMethod("getSelection", (in _) => SelectionObject(), 0);
-        realm.DefineValue(document, "getSelection", getSelection);
-        realm.SetProperty(realm.Global, "getSelection", getSelection);
+        realm.DefineValue(document, "getSelection", realm.NewMethod("getSelection", (in _) => SelectionObject(), 0));
+        realm.SetProperty(realm.Global, "getSelection",
+            realm.NewMethod("getSelection", (in _) => SelectionObject(_host.ScriptDocument), 0));
     }
 
     /// <summary>
