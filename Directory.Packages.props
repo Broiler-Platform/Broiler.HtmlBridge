@@ -12,12 +12,10 @@
   <PropertyGroup>
     <BroilerDomHtmlVersion Condition="'$(BroilerDomHtmlVersion)' == ''">0.1.0-preview.17</BroilerDomHtmlVersion>
     <DefineConstants Condition="'$(BroilerDomHtmlVersion)' != '0.1.0-preview.14'">$(DefineConstants);BROILER_DOM_SERIALIZES_BY_NAMESPACE</DefineConstants>
-    <!-- A property for the same reason: -p:BroilerCssDomVersion=... builds against a local pack of the style engine. -->
-    <BroilerCssDomVersion Condition="'$(BroilerCssDomVersion)' == ''">0.1.0-preview.19</BroilerCssDomVersion>
   </PropertyGroup>
   <ItemGroup>
     <!-- Broiler component packages -->
-    <PackageVersion Include="Broiler.CSS.Dom" Version="$(BroilerCssDomVersion)" />
+    <PackageVersion Include="Broiler.CSS.Dom" Version="0.1.0-preview.20" />
     <PackageVersion Include="Broiler.Dom.Html" Version="$(BroilerDomHtmlVersion)" />
     <PackageVersion Include="Broiler.JavaScript.Engine" Version="0.1.0-preview.10" />
     <PackageVersion Include="Broiler.JavaScript.Modules" Version="0.1.0-preview.10" />

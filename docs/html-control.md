@@ -188,14 +188,17 @@ and where the fix would go.
   `AttributesBinding.RemoveAttributeLikeRemoveAttribute`.
 - **What a component with a slot shows of its own.** A shadow tree with a `<slot>` in it is not drawn: the
   renderer gets the component's children in its place (`DomBridge/ShadowDom.cs`). So only those are hit, and
-  a button of the component that is not around a slot cannot be clicked, though Tab reaches it. Nor do they
-  inherit from what is around the slot: a `pointer-events: none` or a `visibility: hidden` there does not
-  count for them. The hit test follows what is drawn (`DomBridgeUtils.DrawnContentOf`) and changes with it.
+  a button of the component that is not around a slot cannot be clicked, though Tab reaches it. Nor does the
+  renderer get the component's sheets: what they hide in a slot is drawn all the same, though it is not hit,
+  as in Chromium. A `pointer-events: none` or a `display: none` around the slot does not count for what is
+  in it, neither drawn nor hit. The hit test follows what is drawn (`DomBridgeUtils.DrawnContentOf`) and
+  changes with it.
 - **What changes in a component written in the page.** The `Broiler.Dom` this builds with leaves the shadow
   tree of a `<template shadowrootmode>` with the document it was parsed in, so the bridge is not told of a
-  change in it: a field in one that is removed loses the focus with no `blur`, one that is disabled
-  keeps it, and a `<details>` in one opens without a `toggle` and without closing the others with its
-  `name`. In a component made by a script all of this is right. Broiler.DOM has the fix, unreleased.
+  change in it: a field in one that is removed loses the focus with no `blur`, one that is disabled keeps
+  it, a `<details>` in one opens without a `toggle` and without closing the others with its `name`, and the
+  styles in one stay as they are when the text of its `<style>` changes or that is taken out. In a component
+  made by a script all of this is right. Broiler.DOM has the fix, unreleased.
 - **What a press or a Tab still does not do**, in a component or not, measured in Chromium. What is in a
   disabled button does not keep its mouse events to itself; a select or a date field pressed with the mouse,
   or its label, does not match `:focus-visible`, nor does what a script focuses after a click on something

@@ -114,6 +114,8 @@ public sealed partial class DomBridge
                 GetStyleElementBaseUrl(styleEl))
             {
                 Tree = hasShadowTrees ? styleEl.GetRootNode() : null,
+                // An @scope that does not say where it starts starts at the parent of its <style>.
+                Owner = styleEl,
             });
 
         var engine = scope.ScopeBuilder.Sync(sources, new CssEnvironment(vpWidth, vpHeight));

@@ -297,6 +297,26 @@ public class ShadowTreeStyleTests
             return [r.querySelector('slot'), $('slot'), r.querySelector('.box')].map(e => getComputedStyle(e).display).join(' ');
             """));
 
+    /// <summary>An <c>@scope</c> that does not say where it starts starts at the parent of its <c>&lt;style&gt;</c>, also once that moved.</summary>
+    [Fact]
+    public void AScopeWithoutAStartStartsWhereItsSheetIs() =>
+        Assert.Equal("blue green - - | - - blue green", Run(
+            Css("<div id=a><style>@scope { :scope { BLUE } b { GREEN } }</style><b>x</b></div><div id=z><b>x</b></div>"), """
+            const colors = () => [$('#a'), $('#a b'), $('#z'), $('#z b')].map(c).join(' ');
+            const one = colors();
+            $('#z').append($('style'));
+            return one + ' | ' + colors();
+            """));
+
+    /// <summary>At the top of a component that is its host. A scope that starts further down is nearer to what is there.</summary>
+    [Fact]
+    public void AScopeOfAComponentStartsAtItsHost() =>
+        Assert.Equal("green blue red -", Run("<b>x</b>", Css("""
+            const [h, r] = component('@scope { :scope { GREEN } b { BLUE } }', '<p><style>@scope { b { RED } }</style><b>x</b></p><b>x</b>');
+            document.body.append(h);
+            return [h, r.lastChild, r.querySelector('p b'), $('body > b')].map(c).join(' ');
+            """)));
+
     [Fact]
     public void ThePseudoElementsOfAComponentAreStyled() =>
         Assert.Equal("\"x\" rgb(0, 128, 0)", PageProbe.RunAgainst(
