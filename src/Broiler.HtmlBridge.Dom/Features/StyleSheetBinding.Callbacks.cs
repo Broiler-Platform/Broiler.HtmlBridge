@@ -64,7 +64,8 @@ internal static partial class StyleSheetBinding
 
     /// <summary>
     /// Parses the text a page passes to <c>insertRule</c> as exactly one rule — CSSOM "parse a CSS rule" —
-    /// and throws the <c>SyntaxError</c> DOMException when it is not one.
+    /// and throws the <c>SyntaxError</c> DOMException when it is not one. The answer is that rule, followed by
+    /// the rules nested in it.
     /// </summary>
     /// <remarks>
     /// The consumed parser answers a rule list and diagnostics rather than one rule or a failure, so
@@ -77,7 +78,7 @@ internal static partial class StyleSheetBinding
     /// Warning and never rejects the rule. Whether the one rule is one this list accepts is the caller's
     /// question.
     /// </remarks>
-    private static CssRule ParseSingleRule(IJsRealm realm, string ruleText)
+    private static IReadOnlyList<CssRule> ParseSingleRule(IJsRealm realm, string ruleText)
     {
         var parsed = new CssParser().ParseStyleSheet(ruleText);
         if (parsed.Rules.Count > 0)
@@ -86,7 +87,7 @@ internal static partial class StyleSheetBinding
             if (parsed.Rules.Skip(1).All(rule => Encloses(extent, RangeOf(rule))) &&
                 parsed.Diagnostics.All(diagnostic =>
                     diagnostic.Severity != CssDiagnosticSeverity.Error || Encloses(extent, diagnostic.Range)))
-                return parsed.Rules[0];
+                return parsed.Rules;
         }
 
         throw SyntaxError(realm, ruleText);
@@ -136,15 +137,19 @@ internal static partial class StyleSheetBinding
         var rules = currentRules();
         var count = CssomRuleCount(rules);
         var index = Math.Clamp(IndexArgument(in call, 1, count), 0, count);
-        // Route the mutation through the shared model: the inserted text becomes exactly one parsed
+        // Route the mutation through the shared model: the inserted text becomes one parsed
         // CssRule rather than a stored string, and text that is not one rule the CSSOM shows is
         // the SyntaxError Chromium throws rather than an insert of nothing or of its first rule.
-        var rule = ParseSingleRule(call.Realm, ruleText);
-        if (!IsCssomVisible(rule))
+        var inserted = ParseSingleRule(call.Realm, ruleText);
+        if (!IsCssomVisible(inserted[0]))
             throw SyntaxError(call.Realm, ruleText);
 
+        // What is nested in the rule goes along, or it would not apply, and counts as part of it.
+        foreach (var nested in inserted.Skip(1))
+            NestedInInsertedRule.Add(nested, nested);
+
         // Just before the visible rule now at the index, so a hidden rule ahead of it keeps its place.
-        rules.Insert(ModelIndexOf(rules, index), rule);
+        rules.InsertRange(ModelIndexOf(rules, index), inserted);
         markRulesMutated();
         syncLiveCssRulesIndices();
         return JsValue.Number(index);
@@ -159,7 +164,7 @@ internal static partial class StyleSheetBinding
             var idx = IndexArgument(in call, 0, 0);
             if (idx >= 0 && idx < CssomRuleCount(rules))
             {
-                rules.RemoveAt(ModelIndexOf(rules, idx));
+                RemoveRuleAt(rules, idx);
                 markRulesMutated();
             }
 
@@ -184,8 +189,9 @@ internal static partial class StyleSheetBinding
         var ruleText = call.Length > 0 ? call.Realm.ToJsString(call[0]) : string.Empty;
         var index = Math.Clamp(IndexArgument(in call, 1, rules.Count), 0, rules.Count);
         // Parsed once, as a sheet-level insert parses; the factory answers Missing for a rule this list
-        // does not hold (an unsupported at-rule, or anything but a keyframe in a @keyframes list).
-        var built = ruleFactory(ParseSingleRule(call.Realm, ruleText));
+        // does not hold (an unsupported at-rule, or anything but a keyframe in a @keyframes list). What is
+        // nested in the rule is left out: this list is not the sheet's model, so none of it would apply.
+        var built = ruleFactory(ParseSingleRule(call.Realm, ruleText)[0]);
         if (built.IsMissing)
             throw SyntaxError(call.Realm, ruleText);
 
