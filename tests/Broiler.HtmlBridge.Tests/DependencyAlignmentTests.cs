@@ -799,7 +799,7 @@ public class DependencyAlignmentCssNumericParseTests
 /// does not model, and for any vendor-prefixed name. Over-applying a rule is the right trade for
 /// the cascade and the wrong one here, where the declaration being applied is an animation.
 /// <c>TryMatch</c> reports that the answer is a guess and the pass reads a guess as no match, so
-/// <c>:read-only</c> still attaches its animation to nothing.
+/// <c>:defined</c> still attaches its animation to nothing.
 /// </para>
 /// <para>
 /// The bake is read out of the serialized page because that is where it lands: the resolved
@@ -840,13 +840,22 @@ public class DependencyAlignmentAnimationSelectorTests
         Assert.Equal("root,page,outer,first,second,ro (9)", BakedBy("*"));
 
     /// <summary>
-    /// The case that reverted this substitution the first time. <c>:read-only</c> is a pseudo-class
-    /// the matcher recognises and does not model, so its lenient answer is <see langword="true"/>
-    /// for every element in the document — which would play one keyframe animation on all of them.
+    /// The case that reverted this substitution the first time, with <c>:read-only</c> then.
+    /// <c>:defined</c> is a pseudo-class the matcher recognises and does not model, so its lenient
+    /// answer is <see langword="true"/> for every element in the document — which would play one
+    /// keyframe animation on all of them.
     /// </summary>
     [Fact]
     public void ARecognisedButUnmodelledPseudoClassCarriesItsAnimationNowhere() =>
-        Assert.Equal(" (0)", BakedBy(":read-only"));
+        Assert.Equal(" (0)", BakedBy(":defined"));
+
+    /// <summary>
+    /// CHANGED with Broiler.CSS 0.1.0-preview.20, which models <c>:read-only</c>. In Chromium 159 too
+    /// it is every element here, as the page can edit none of them.
+    /// </summary>
+    [Fact]
+    public void APseudoClassThatIsModelledNowCarriesItsAnimation() =>
+        Assert.Equal("root,page,outer,first,second,ro (9)", BakedBy(":read-only"));
 
     /// <summary>The other lenient arm: any vendor-prefixed name matches everything.</summary>
     [Fact]

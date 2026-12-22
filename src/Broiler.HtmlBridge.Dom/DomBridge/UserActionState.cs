@@ -345,13 +345,19 @@ public sealed partial class DomBridge
     /// <c>:active</c> declares anything that can move a box: anything but the properties that only paint
     /// (<see cref="PaintOnlyProperties"/>). A custom property counts, since it can feed any other.
     /// </summary>
-    private static bool MovesBoxes(IReadOnlyList<CssRule> rules)
+    /// <param name="rules">The rules, those of a sheet or of a group in it.</param>
+    /// <param name="inUserActionScope">
+    /// Whether they are in an <c>@scope</c> that starts or ends where the user acts, as <c>@scope (tr:hover)</c>
+    /// does. Then each of them applies or not by that, and none has to mention it.
+    /// </param>
+    private static bool MovesBoxes(IReadOnlyList<CssRule> rules, bool inUserActionScope = false)
     {
         foreach (var rule in rules)
         {
             switch (rule)
             {
-                case CssStyleRule styleRule when MentionsUserAction(styleRule):
+                case CssStyleRule styleRule when inUserActionScope ||
+                    styleRule.Selectors.Selectors.Any(static selector => MentionsUserAction(selector.Text)):
                     foreach (var declaration in styleRule.Declarations.Declarations)
                     {
                         if (!PaintOnlyProperties.Contains(declaration.Name))
@@ -359,26 +365,20 @@ public sealed partial class DomBridge
                     }
                     break;
 
-                case CssAtRule { Rules.Count: > 0 } atRule when MovesBoxes(atRule.Rules):
+                // Other at-rules have no selector to mention it in: `@media (hover:hover)` is about the device.
+                case CssAtRule { Rules.Count: > 0 } atRule when MovesBoxes(
+                    atRule.Rules,
+                    inUserActionScope ||
+                    (atRule.Name.Equals("scope", StringComparison.OrdinalIgnoreCase) && MentionsUserAction(atRule.Prelude))):
                     return true;
             }
         }
 
         return false;
 
-        static bool MentionsUserAction(CssStyleRule rule)
-        {
-            foreach (var selector in rule.Selectors.Selectors)
-            {
-                if (selector.Text.Contains(":hover", StringComparison.OrdinalIgnoreCase) ||
-                    selector.Text.Contains(":active", StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
+        static bool MentionsUserAction(string selectors) =>
+            selectors.Contains(":hover", StringComparison.OrdinalIgnoreCase) ||
+            selectors.Contains(":active", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

@@ -100,7 +100,11 @@ public sealed partial class DomBridge
                 GetStyleElementCssText(styleEl),
                 CSS.Dom.CssOrigin.Author,
                 GetAttr(styleEl, "media"),
-                GetStyleElementBaseUrl(styleEl)));
+                GetStyleElementBaseUrl(styleEl))
+            {
+                // An @scope that does not say where it starts is for the element around this one.
+                Owner = styleEl,
+            });
 
         AppendOuterPartRules(docRoot, sources);
 
