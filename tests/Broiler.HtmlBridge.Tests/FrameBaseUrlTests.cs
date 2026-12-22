@@ -579,6 +579,19 @@ public class FrameBaseUrlTests
     }
 
     /// <summary>
+    /// The document a <c>javascript:</c> URL's string makes in a <c>data:</c> frame is that frame's still: at its
+    /// address, and of its opaque origin, which has no storage. It had the page's base, origin and storage.
+    /// </summary>
+    [Fact]
+    public void AJavaScriptUrlsDocumentIsTheFramesStill()
+    {
+        var made = Document("say(link('x') + ' ' + attempt(function () { return localStorage.length; }));");
+        var said = Said(Data, "location.href = 'javascript:' + encodeURIComponent(" + System.Text.Json.JsonSerializer.Serialize("'" + made.Replace("'", "\\'") + "'") + ");");
+
+        Assert.Equal("x threw SecurityError", said);
+    }
+
+    /// <summary>
     /// A <c>srcdoc</c> frame that moved to a fragment shows its <c>srcdoc</c>, there, when it is loaded again; and one
     /// at a URL its <c>pushState</c> moved it to loads that.
     /// </summary>

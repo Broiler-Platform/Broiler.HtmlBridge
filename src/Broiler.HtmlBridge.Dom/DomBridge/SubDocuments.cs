@@ -348,11 +348,12 @@ public sealed partial class DomBridge
                 // clones that document's policy container (Chromium, measured).
                 // It used to get what its scheme would give its own load: the page's for a local one, and
                 // none for a network one, which let a frame's javascript: URL shed the policy its document
-                // had been delivered.
+                // had been delivered. And at any URL but a network one it took the origin, the storage and the
+                // base URL of the document around the frame: a data: frame's, which has an opaque origin.
                 inheritedPolicies = FrameNavigationPolicies(containerElement) ?? new ContentSecurityPolicySet(Csp);
                 SetFrameUrl(containerElement, navigatedUrl);
                 docRoot = BuildSubDocumentFromHtml(replacement, containerElement);
-                frameContext = CreateFrameDocumentContext(containerElement, documentUrl: IsHttpUrl(navigatedUrl) ? navigatedUrl : null);
+                frameContext = CreateFrameDocumentContext(containerElement, navigatedUrl);
                 htmlToExecute = replacement;
                 executeHtmlScripts = true;
             }
