@@ -365,29 +365,24 @@ public sealed partial class DomBridge
             MetaKey = key.MetaKey,
         };
 
-        if (FireClick(hit, input, detail: 0).Activated is null || !element.IsConnected)
+        if (FireClick(hit, input, detail: 0).Keeper is not { } keeper)
             return;
 
-        if (IsHyperlink(element))
-            FollowHyperlink(element);
-        else if (IsSubmitButton(element) && FormOwnerOf(element) is { } form)
-            SubmitForm(form, element);
-        else if (IsResetButton(element) && FormOwnerOf(element) is { } resetForm)
-            ResetForm(resetForm);
-
-        // A button's popovertarget acts after its click, as a pointer's does (DomBridge/Popovers.cs).
-        if (element.TagName.ToLowerInvariant() is "button" or "input")
-            ActivatePopoverTarget(element, element);
+        if (IsHyperlink(keeper))
+            FollowHyperlink(keeper);
+        else
+            ActivateFormButton(keeper);
     }
 
     /// <summary>
-    /// Follows a link the user activated from the keyboard, or in an image map: its document's location -- or for
-    /// <c>target="_top"</c> and <c>"_parent"</c> those windows' -- is assigned its URL, as that
-    /// document's script, so a frame's link navigates the frame.
+    /// Follows a link the user activated from the keyboard, in an image map or at a control in it: its
+    /// document's location -- or for <c>target="_top"</c> and <c>"_parent"</c> those windows' -- is assigned
+    /// its URL, as that document's script, so a frame's link navigates the frame. A link is followed also when a
+    /// listener of the click took it out of the page, and an area of an image map is not (measured).
     /// </summary>
     private void FollowHyperlink(DomElement link)
     {
-        if (!TryGetAttribute(link, "href", out var href))
+        if (!TryGetAttribute(link, "href", out var href) || IsAreaElement(link) && !link.IsConnected)
             return;
 
         // A javascript: URL is the target location's to run, as the link's document's script

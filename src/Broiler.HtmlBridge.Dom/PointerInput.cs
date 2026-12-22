@@ -80,7 +80,10 @@ public readonly record struct PointerInputResult(bool Delivered, bool DefaultPre
     /// <summary>
     /// Whether the page acted on the click itself -- a submit button's form was validated and submitted
     /// or held back, a reset button's form reset, a click on an area of an image map followed the link that it is
-    /// or is in, if any -- so the host performs no activation of its own for it.
+    /// or is in, if any -- so the host performs no activation of its own for it. So it is with anything in a link
+    /// that had something to do for the click, such as a checkbox, a label for one or a summary, and with a disabled
+    /// control there: the link is not followed. And when a control in the link had nothing to do for the click, such
+    /// as a text field or a button that belongs to no form, the page has followed the link itself.
     /// </summary>
     public bool Handled { get; init; }
 
