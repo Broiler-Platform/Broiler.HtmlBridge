@@ -92,10 +92,12 @@ public class HoverRestyleReachTests
     /// The row the pointer leaves and the row it enters are restyled, down to what their cells inherit;
     /// the row it never touched keeps its style.
     /// </summary>
-    [Fact]
-    public void TheRowsTheHoverLeavesAndEntersAreRestyledDownToWhatTheyInherit()
+    [Theory]
+    [InlineData("tr:hover > td { color: rgb(255, 0, 0); }")]
+    [InlineData("@scope (tr:hover) { td { color: rgb(255, 0, 0); } }")]
+    public void TheRowsTheHoverLeavesAndEntersAreRestyledDownToWhatTheyInherit(string style)
     {
-        using var session = Start("tr:hover > td { color: rgb(255, 0, 0); }", "c1", "s1", "c2", "s2", "c3", "s3");
+        using var session = Start(style, "c1", "s1", "c2", "s2", "c3", "s3");
 
         Move(session, 400, 10);
         Move(session, 400, 40);
