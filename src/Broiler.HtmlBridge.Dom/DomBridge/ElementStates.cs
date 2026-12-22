@@ -292,10 +292,18 @@ public sealed partial class DomBridge
     /// A form control's live value for the selector matcher: an <c>input</c>'s or a text area's effective
     /// value, a select's selected option's value; null for anything else.
     /// </summary>
+    /// <remarks>
+    /// A file input was judged by its <c>value</c> attribute, which means nothing on it: a <c>required</c> one stayed
+    /// invalid with the file the user had chosen, and its form was never submitted. All that can be wrong with a file
+    /// input is that it is required and has no file (measured). The matcher holds a value against a <c>pattern</c> as
+    /// well, whatever the type, so it is told of the file only where it is asked for one.
+    /// </remarks>
     internal string? LiveValueOf(DomElement element)
     {
         switch (element.LocalName.ToLowerInvariant())
         {
+            case "input" when InputTypeOf(element) == "file":
+                return HasAttr(element, "required") ? FileInputValue(element) : string.Empty;
             case "input":
             case "textarea":
                 return _formState.GetEffectiveValue(element);
