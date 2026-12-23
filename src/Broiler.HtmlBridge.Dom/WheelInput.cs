@@ -1,0 +1,64 @@
+namespace Broiler.HtmlBridge;
+
+/// <summary>
+/// A user's turn of the mouse wheel over a page, as the page's host delivers it
+/// (<c>InteractiveSession.DispatchWheel</c>).
+/// </summary>
+/// <param name="X">
+/// Where the pointer is, across the page's layout, in CSS pixels, as for a <see cref="PointerInput"/>: the point in the
+/// viewport plus the viewport's scroll.
+/// </param>
+/// <param name="Y">As <paramref name="X"/>, down the page's layout.</param>
+/// <param name="DeltaX">
+/// How far the turn scrolls to the right, in CSS pixels, or to the left when it is less than 0
+/// (<c>WheelEvent.deltaX</c>).
+/// </param>
+/// <param name="DeltaY">How far it scrolls down, or up when it is less than 0 (<c>WheelEvent.deltaY</c>).</param>
+public readonly record struct WheelInput(double X, double Y, double DeltaX, double DeltaY)
+{
+    /// <summary>How far the viewport is scrolled across, in CSS pixels, as for a <see cref="PointerInput"/>.</summary>
+    public double ScrollX { get; init; }
+
+    /// <summary>As <see cref="ScrollX"/>, down the page.</summary>
+    public double ScrollY { get; init; }
+
+    /// <summary>
+    /// How far one notch of the wheel scrolls, in CSS pixels, which is the host's to say. <c>wheelDelta</c> counts 120 for
+    /// each notch.
+    /// </summary>
+    public double PixelsPerNotch { get; init; } = 100;
+
+    /// <summary>The buttons held, as <c>MouseEvent.buttons</c>' bit mask: 1 main, 2 secondary, 4 middle.</summary>
+    public int Buttons { get; init; }
+
+    /// <summary>
+    /// Whether Control was held. The turn scrolls nothing then: a browser zooms the page by it, which would be the host's
+    /// to do.
+    /// </summary>
+    public bool CtrlKey { get; init; }
+
+    /// <summary>Whether Shift was held. A turn down or up scrolls across then.</summary>
+    public bool ShiftKey { get; init; }
+
+    /// <summary>Whether Alt was held.</summary>
+    public bool AltKey { get; init; }
+
+    /// <summary>Whether the platform's meta key (Windows, Command) was held.</summary>
+    public bool MetaKey { get; init; }
+}
+
+/// <summary>What a <see cref="WheelInput"/> did on the page, and what it leaves to the host.</summary>
+/// <param name="Delivered">Whether the page was given the turn at all.</param>
+/// <param name="DefaultPrevented">Whether the page's scripts cancelled it, so that nothing scrolls.</param>
+public readonly record struct WheelInputResult(bool Delivered, bool DefaultPrevented)
+{
+    /// <summary>
+    /// How far the host is to scroll the page to the right, in CSS pixels, or to the left when it is less than 0. It is 0
+    /// when the page is not to scroll: a box or a frame did in its place, or keeps the turn to itself, a script cancelled
+    /// it, or the page does not let the user scroll it that way.
+    /// </summary>
+    public double PageDeltaX { get; init; }
+
+    /// <summary>As <see cref="PageDeltaX"/>, down the page, or up when it is less than 0.</summary>
+    public double PageDeltaY { get; init; }
+}

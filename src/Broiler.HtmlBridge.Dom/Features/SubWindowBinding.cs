@@ -202,7 +202,7 @@ internal sealed class SubWindowBinding(
         // not an object.
         _browsingContexts.SetSubWindow(containerElement, window);
         _eventTargets.SetOwnerWindow(window, window);
-        _messaging.InstallEventTargetApi(window, "DomBridge.subWindow.dispatchEvent");
+        _messaging.InstallEventTargetApi(window, "DomBridge.subWindow.dispatchEvent", isWindow: true);
         _messaging.RegisterWindowMessaging(window);
 
         // The document is the frame's own to hand out: a script whose document is cross-origin to it

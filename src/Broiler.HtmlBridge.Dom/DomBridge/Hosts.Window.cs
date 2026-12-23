@@ -850,6 +850,9 @@ public sealed partial class DomBridge : IEventDispatchHost
             ? handler
             : JsValue.Missing;
 
+    bool IEventDispatchHost.IsInlineEventHandlerPassive(DomNode node, string eventType) =>
+        InlineStyleStateFor(node).PassiveEventHandlers?.Contains(eventType) == true;
+
     bool IEventDispatchHost.TryGetDocumentTargets(DomDocument document, out JsValue documentWrapper, out JsValue window)
     {
         if (ReferenceEquals(document, _document))
@@ -948,7 +951,7 @@ public sealed partial class DomBridge : Dom.Features.IEventHandlerReflectorHost
         if (IsWindowReflectingBodyHandler(node, eventName))
             SetPageWindowHandler("on" + eventName, handler);
         else
-            GetInlineEventHandlers(node)[eventName] = handler;
+            SetInlineEventHandler(node, eventName, handler, Dom.Features.EventListenerBinding.IsPassiveByDefault(eventName, node));
     }
 
     void Dom.Features.IEventHandlerReflectorHost.RemoveInlineEventHandler(DomNode node, string eventName)

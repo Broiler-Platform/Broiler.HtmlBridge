@@ -421,6 +421,7 @@ public sealed partial class DomBridge
         // The scrolling area is at least the padding-box (client) extent, and the
         // scrollable overflow region includes the container's end padding.
         var max = vertical ? (double)paddingBox.Height : paddingBox.Width;
+        var fillsWindow = vertical && !SelectsStandardsMode() && GetOuterFrameElement(element) is not null;
         if (IsDocumentElement(element) && ViewOf(element) is { } view)
         {
             var viewport = vertical ? view.Down : view.Across;
@@ -432,7 +433,7 @@ public sealed partial class DomBridge
             if (vertical && GetOuterFrameElement(element) is not null)
                 start -= 3 * Math.Max(0, start - origin);
 
-            max = Math.Max(viewport.Length, reversedOrigin - start);
+            max = fillsWindow && FillsWindow(element, box) ? viewport.Length : Math.Max(viewport.Length, reversedOrigin - start);
             if (reversed)
                 max = Math.Max(max, viewport.End - origin);
             (origin, reversedOrigin) = (start, viewport.End);
@@ -453,7 +454,7 @@ public sealed partial class DomBridge
 
         foreach (var (descendant, inFlow) in EnumerateScrollableOverflowDescendants(element, vertical))
         {
-            if (!TryGetSharedLayoutGeometry(descendant, out var childBox))
+            if (!TryGetSharedLayoutGeometry(descendant, out var childBox) || fillsWindow && FillsWindow(descendant, childBox))
                 continue;
 
             if (inFlow || !reversed)
@@ -486,6 +487,17 @@ public sealed partial class DomBridge
         // zoomed descendant's larger baked extent still counts as overflow.
         return max / ScrollZoomOf(element);
     }
+
+    /// <summary>
+    /// Whether <paramref name="element"/>, in a frame on a page in quirks mode, is a root or a body that is as high as it is to
+    /// fill its viewport. The layout engine takes the window of the page for that (<c>CssBox</c>), in each frame too, where a
+    /// short document went on into nothing. So what is in it counts, but for text that is directly there, of which the layout
+    /// does not say where it ends.
+    /// </summary>
+    private bool FillsWindow(DomElement element, Broiler.Layout.BoxGeometry box) =>
+        (IsDocumentElement(element) || IsViewportBodyElement(element, GetOwningDocumentElement(element))) &&
+        box.BorderBox.Height <= _viewportHeight && IsAutoLength(GetComputedProps(element).GetValueOrDefault("height")) &&
+        !element.ChildNodes.Any(static node => node is DomText text && !string.IsNullOrWhiteSpace(text.Data));
 
     /// <summary>
     /// Whether this axis's scroll coordinates run backwards — the axis grows toward smaller physical

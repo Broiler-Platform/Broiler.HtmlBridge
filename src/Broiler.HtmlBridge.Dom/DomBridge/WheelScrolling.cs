@@ -1,0 +1,292 @@
+using Broiler.Dom;
+using Broiler.JSeal;
+using static Broiler.HtmlBridge.DomBridgeUtils;
+
+namespace Broiler.HtmlBridge;
+
+/// <summary>
+/// A user's turn of the mouse wheel: the <c>wheel</c> event, which the page's scripts can cancel, and then the scroll of
+/// the box or the frame that the pointer is over, or of the page, which is the host's to scroll.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>The wheel scrolled the page, whatever it was turned over.</b> That is all a host could do: only a script and the
+/// focus scrolled a box or a frame, so the end of a list, or of a page in a frame, was out of the user's reach.
+/// </para>
+/// <para>
+/// <b>As Chromium scrolls, measured</b> with Playwright's <c>page.mouse.wheel</c>. A turn is for the innermost box or frame
+/// under the pointer that has some way left to go: as far as that goes, and what is left of the turn is for nothing. Once it
+/// is at its end the next turn is for what is around it, which goes by containing blocks (<see cref="BoxesAround"/>), and
+/// from a frame to the page that has it. A box with an <c>overscroll-behavior</c> keeps the turn to itself, also when it has
+/// nothing to scroll. What is <c>overflow: hidden</c> on an axis is not the user's to scroll there. A turn that goes across
+/// and down at once scrolls one box on both axes, or on the one that it has.
+/// </para>
+/// <para>
+/// <b>What is not modelled:</b> with a wheel that is turned by hand, Chromium has all the turns with less than about half a
+/// second between them scroll the box that the first of them did, so that a list which comes to its end does not take the
+/// page along at once. Here each one is looked at by itself, as those of <c>page.mouse.wheel</c> are.
+/// </para>
+/// </remarks>
+public sealed partial class DomBridge
+{
+    /// <summary>
+    /// Delivers a turn of the wheel to the page's scripts, and scrolls what it is for unless they cancelled it. Answers
+    /// whether they did, and how far that leaves the host to scroll the page.
+    /// </summary>
+    /// <param name="input">The turn.</param>
+    /// <param name="isHeard">Whether the page's scripts hear of it: of the turn itself, or of the scroll in the next frame.</param>
+    internal WheelInputResult DispatchWheelInput(WheelInput input, out bool isHeard)
+    {
+        ThrowIfDisposed();
+        isHeard = false;
+        if (_realm is null || DocumentElement is null)
+            return new WheelInputResult(false, false) { PageDeltaX = input.DeltaX, PageDeltaY = input.DeltaY };
+
+        // By the keys that are held, whatever the event says: with Control a browser zooms, and with Shift it goes across.
+        var (x, y) = input.CtrlKey ? (0d, 0d) : input is { ShiftKey: true, DeltaX: 0 } ? (input.DeltaY, 0d) : (input.DeltaX, input.DeltaY);
+        var pointer = new PointerInput(PointerInputKind.Move, input.X, input.Y)
+        {
+            ScrollX = input.ScrollX,
+            ScrollY = input.ScrollY,
+            Buttons = input.Buttons,
+            CtrlKey = input.CtrlKey,
+            ShiftKey = input.ShiftKey,
+            AltKey = input.AltKey,
+            MetaKey = input.MetaKey,
+        };
+
+        // No script may run in a geometry pass, so there is one for the event and one for the scroll. They share a layout
+        // when nothing has changed in between.
+        var levels = WithLayoutGeometryCache(() => HitTestLevels(pointer));
+        for (var loaded = 0; loaded < MaxInputFrameDepth && LoadFrameTurnedOver(levels[^1].Target); loaded++)
+        {
+            isHeard = true;
+            levels = WithLayoutGeometryCache(() => HitTestLevels(pointer));
+        }
+
+        var target = levels[^1].Target;
+        if (_eventDispatch.IsHeard(target, "wheel", bubbles: true, composed: true))
+        {
+            isHeard = true;
+            var hit = levels[^1] with { Window = levels[^1].Frame is { } frame ? _subWindows.GetOrCreate(frame) : WindowHandle };
+
+            // It says that it can be cancelled when a listener can: one here, or around the frame that it is in (measured).
+            var cancelable = levels.Exists(level => _eventDispatch.IsHeard(level.Target, "wheel", bubbles: true, composed: true, canCancel: true));
+            if (!FireWheelEvent(hit, pointer, input, cancelable))
+                return new WheelInputResult(true, true);
+        }
+
+        // On the page as its listeners have left it.
+        var (scroller, left, top) = WithLayoutGeometryCache(() =>
+        {
+            var found = ScrolledByTurn(target.IsConnected ? target : HitTestLevels(pointer)[^1].Target, x, y);
+            return found is null || IsRootOfPage(found)
+                ? (found, 0, 0)
+                : (found, OffsetAfterTurn(found, vertical: false, x), OffsetAfterTurn(found, vertical: true, y));
+        });
+
+        if (scroller is null)
+            return new WheelInputResult(true, false);
+
+        if (!IsRootOfPage(scroller))
+        {
+            isHeard |= ScrollByUserTo(scroller, left, top);
+            return new WheelInputResult(true, false);
+        }
+
+        return new WheelInputResult(true, false)
+        {
+            PageDeltaX = IsScrolledByUser(scroller, vertical: false) ? x : 0,
+            PageDeltaY = IsScrolledByUser(scroller, vertical: true) ? y : 0,
+        };
+    }
+
+    /// <summary>
+    /// Loads the document of <paramref name="target"/> when that is a frame which is drawn without it, and answers whether it
+    /// has: only the page's own frames load with the page, and a frame in a frame once something reaches it, as the turn does.
+    /// </summary>
+    private bool LoadFrameTurnedOver(DomElement target)
+    {
+        if (GetContentDocument(target) is not null || !HasAttr(target, "srcdoc") || !IsDrawnAsItIs(target))
+            return false;
+
+        FireSubDocumentOnload(target);
+        return GetContentDocument(target) is not null;
+    }
+
+    /// <summary>A trusted <c>wheel</c> at <paramref name="hit"/>'s target. Answers whether it was not cancelled.</summary>
+    private bool FireWheelEvent(InputHit hit, PointerInput pointer, WheelInput input, bool cancelable)
+    {
+        var realm = Realm;
+        var evt = NewTrustedEvent(realm, "wheel", bubbles: true, cancelable, composed: true, InterfacePrototype(realm, "WheelEvent"));
+        DefineMouseMembers(realm, evt, hit, pointer, detail: 0, button: 0);
+
+        // In the pixels of its document, of which there are fewer in a frame that is zoomed (measured).
+        var zoom = hit.Frame is { } frame ? ZoomOfFrame(frame) : 1;
+        Define(realm, evt, "deltaX", JsValue.Number(input.DeltaX / zoom));
+        Define(realm, evt, "deltaY", JsValue.Number(input.DeltaY / zoom));
+        Define(realm, evt, "deltaZ", JsValue.Number(0));
+        Define(realm, evt, "deltaMode", JsValue.Number(0));
+
+        // The older members, which count the other way.
+        var (acrossUnits, downUnits) = (Units(input.DeltaX), Units(input.DeltaY));
+        Define(realm, evt, "wheelDeltaX", JsValue.Number(acrossUnits));
+        Define(realm, evt, "wheelDeltaY", JsValue.Number(downUnits));
+        Define(realm, evt, "wheelDelta", JsValue.Number(downUnits != 0 ? downUnits : acrossUnits));
+        return DispatchTrusted(hit, evt);
+
+        double Units(double delta) => delta == 0 || input.PixelsPerNotch <= 0 ? 0 : Math.Round(-120 * delta / input.PixelsPerNotch);
+    }
+
+    /// <summary>
+    /// What a turn over <paramref name="target"/> scrolls by <paramref name="x"/> and <paramref name="y"/>: a box, the root
+    /// element of a frame's document or of the page for its viewport, or null when nothing is to scroll. How far the page
+    /// has left to go its host knows.
+    /// </summary>
+    private DomElement? ScrolledByTurn(DomElement target, double x, double y)
+    {
+        if (x == 0 && y == 0)
+            return null;
+
+        foreach (var scroller in ScrollersOver(target))
+        {
+            if (IsRootOfPage(scroller) || HasWayToGo(scroller, vertical: false, x) || HasWayToGo(scroller, vertical: true, y))
+                return scroller;
+            if (KeepsTurnsToItself(scroller, vertical: false) && x != 0 || KeepsTurnsToItself(scroller, vertical: true) && y != 0)
+                return null;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// What scrolls where <paramref name="target"/> is, from the inside out: the scroll container that it is itself, those
+    /// that it is laid out in, and its document's root, for the viewport; then what the frame around that is in. What is
+    /// fixed in the window is over the page too, which is scrolled from there (measured).
+    /// </summary>
+    private IEnumerable<DomElement> ScrollersOver(DomElement target)
+    {
+        // An area of an image map is laid out nowhere.
+        for (var element = IsAreaElement(target) && ImageOf(target) is { } image ? image : target; ;)
+        {
+            var frame = GetFrameForContentDocument(GetOwningDocument(element));
+            if (frame is null || IsDrawnAsItIs(frame))
+            {
+                if (!IsDocumentElement(element) && IsScrollContainer(element, GetComputedProps(element)))
+                    yield return element;
+
+                foreach (var scroller in ScrollersInDocumentOf(element))
+                {
+                    if (!IsDocumentElement(scroller))
+                        yield return scroller;
+                }
+
+                yield return GetOwningDocumentElement(element);
+            }
+
+            if (frame is null)
+                yield break;
+
+            element = frame;
+        }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="frame"/> is drawn with what it shows by now, and so as far as it is scrolled: one of the page's
+    /// own, or one in such a frame that has a <c>srcdoc</c>. Any other in a frame the renderer reads anew from its file, or
+    /// not at all (<see cref="ProjectScriptedFrameDocuments"/>).
+    /// </summary>
+    private bool IsDrawnAsItIs(DomElement frame) =>
+        GetFrameForContentDocument(GetOwningDocument(frame)) is not { } around || HasAttr(frame, "srcdoc") && IsDrawnAsItIs(around);
+
+    /// <summary>
+    /// Whether the user scrolls <paramref name="scroller"/> on an axis: a box that is <c>auto</c> or <c>scroll</c> there, or
+    /// a viewport that is not <c>hidden</c>.
+    /// </summary>
+    /// <remarks>
+    /// Not a list box. Its options are drawn where they are whatever it is scrolled to, so the turns over it would come to
+    /// nothing that the user sees.
+    /// </remarks>
+    private bool IsScrolledByUser(DomElement scroller, bool vertical)
+    {
+        if (IsDocumentElement(scroller) || IsRootOfPage(scroller))
+        {
+            var (across, down) = OverflowOfViewport(scroller);
+            return (vertical ? down : across) is not ("hidden" or "clip") &&
+                   !(GetOuterFrameElement(scroller) is { } frame && GetAttr(frame, "scrolling")?.Trim().ToLowerInvariant() is "no" or "off" or "noscroll");
+        }
+
+        var (x, y) = UsedOverflowOf(scroller, GetComputedProps(scroller));
+        return (vertical ? y : x) is "auto" or "scroll" && !IsSelectListBox(scroller);
+    }
+
+    /// <summary>The <c>overflow</c> of the viewport of <paramref name="root"/>'s document: that of the root, or of the body when the root has none of its own.</summary>
+    private (string X, string Y) OverflowOfViewport(DomElement root) =>
+        DomBridgeUtils.FindBodyElement(root) is { } body && IsOverflowOfViewport(body)
+            ? UsedOverflowOf(body, GetComputedProps(body))
+            : UsedOverflowOf(root, GetComputedProps(root));
+
+    /// <summary>
+    /// Whether the user can scroll <paramref name="scroller"/> further on an axis, the way that <paramref name="distance"/>
+    /// goes. What is less than a pixel from its end is there.
+    /// </summary>
+    private bool HasWayToGo(DomElement scroller, bool vertical, double distance)
+    {
+        if (distance == 0 || !IsScrolledByUser(scroller, vertical))
+            return false;
+
+        var (min, max) = ScrollRangeOn(scroller, vertical);
+        var offset = GetElementScrollOffset(scroller, vertical);
+        return (distance > 0 ? max - offset : offset - min) >= 1;
+    }
+
+    private (double Min, double Max) ScrollRangeOn(DomElement scroller, bool vertical)
+    {
+        var (minLeft, maxLeft, minTop, maxTop) = GetScrollBounds(scroller);
+        return vertical ? (minTop, maxTop) : (minLeft, maxLeft);
+    }
+
+    /// <summary>
+    /// Whether what goes no further in <paramref name="scroller"/> on an axis goes no further at all, by its
+    /// <c>overscroll-behavior</c>. That of a frame's root element is its viewport's, and that of its body is not (measured).
+    /// </summary>
+    private bool KeepsTurnsToItself(DomElement scroller, bool vertical) =>
+        GetAxisValue(GetComputedProps(scroller), "overscroll-behavior", vertical)?.Trim().ToLowerInvariant() is "contain" or "none";
+
+    /// <summary>
+    /// Where <paramref name="scroller"/> is scrolled to on an axis once a turn has scrolled it by
+    /// <paramref name="distance"/> pixels of the window, as far as it goes.
+    /// </summary>
+    /// <remarks>
+    /// A <c>zoom</c> makes its own pixels bigger, and a transform does not count (both measured). Where it snaps, it goes on
+    /// to the next place that it can rest at (<see cref="ResolveScrollSnapPosition"/>).
+    /// </remarks>
+    private double OffsetAfterTurn(DomElement scroller, bool vertical, double distance)
+    {
+        var offset = GetElementScrollOffset(scroller, vertical);
+        if (distance == 0 || !IsScrolledByUser(scroller, vertical))
+            return offset;
+
+        var (min, max) = ScrollRangeOn(scroller, vertical);
+        return ResolveScrollSnapPosition(scroller, vertical, Math.Clamp(offset + distance / ScrollZoomOf(scroller), min, max), towards: Math.Sign(distance));
+    }
+
+    /// <summary>
+    /// The user has scrolled <paramref name="scroller"/>, a box or a frame, at once: its <c>scroll-behavior</c> is for
+    /// scripts, and a scroll of theirs that is still under way ends. Answers whether a script hears of it in the next frame.
+    /// </summary>
+    private bool ScrollByUserTo(DomElement scroller, double left, double top)
+    {
+        CancelSmoothScroll(scroller);
+        if (AreClose(left, GetElementScrollOffset(scroller, vertical: false)) && AreClose(top, GetElementScrollOffset(scroller, vertical: true)))
+            return false;
+
+        StoreScrollOffset(scroller, left, top);
+        if (!ScrollIsHeard(scroller))
+            return false;
+
+        PendScrollEvent(_pendingScrollTargets, scroller);
+        PendScrollEvent(_pendingScrollEndTargets, scroller);
+        return true;
+    }
+}
