@@ -705,7 +705,7 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Moves points, by document coordinates, to where the element's own transform and those of its ancestors draw
+    /// Moves points, by the coordinates of the layout, to where the element's own transform and those of its ancestors draw
     /// them. Answers false, and leaves them where they are, when there is none or when it can place none.
     /// </summary>
     private bool TryApplyTransformChain(DomElement element, Span<double> xs, Span<double> ys)
@@ -730,6 +730,9 @@ public sealed partial class DomBridge
             var transformValue = GetElementTransformValue(current);
             if (string.IsNullOrWhiteSpace(transformValue))
                 continue;
+
+            if (IsOutOf(current))
+                break;
 
             var (originX, originY) = GetTransformOriginDocumentSpace(current, out var boxWidth, out var boxHeight);
             var matrix = ParseTransformFunctions(transformValue, boxWidth, boxHeight);
@@ -771,6 +774,18 @@ public sealed partial class DomBridge
         }
 
         return true;
+
+        // What is in the top layer is drawn in the window, out of what is around it and its transforms (measured).
+        bool IsOutOf(DomElement ancestor)
+        {
+            for (var inside = element; inside is not null && !ReferenceEquals(inside, ancestor); inside = DrawnParentOf(inside))
+            {
+                if (IsInTopLayer(inside))
+                    return true;
+            }
+
+            return false;
+        }
     }
 
     /// <summary>The element's transform-origin in document space — its untransformed border-box

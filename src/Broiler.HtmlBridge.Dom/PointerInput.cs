@@ -29,10 +29,13 @@ public enum PointerInputKind
 /// <param name="Y">As <paramref name="X"/>, down the page's layout.</param>
 public readonly record struct PointerInput(PointerInputKind Kind, double X, double Y)
 {
-    /// <summary>How far the viewport is scrolled across, in CSS pixels; <c>clientX</c> is <see cref="X"/> less this.</summary>
+    /// <summary>
+    /// How far the viewport is scrolled across, in CSS pixels; <c>clientX</c> is <see cref="X"/> less this, and what is
+    /// fixed in the window is that much further across the page than it is laid out.
+    /// </summary>
     public double ScrollX { get; init; }
 
-    /// <summary>How far the viewport is scrolled down, in CSS pixels; <c>clientY</c> is <see cref="Y"/> less this.</summary>
+    /// <summary>As <see cref="ScrollX"/>, down the page.</summary>
     public double ScrollY { get; init; }
 
     /// <summary>The button that changed: 0 the main one, 1 the middle one, 2 the secondary one (<c>MouseEvent.button</c>).</summary>

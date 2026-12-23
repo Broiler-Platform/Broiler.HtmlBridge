@@ -16,14 +16,17 @@ internal static class LaidOutPage
     private const string PageUrl = "https://example.test/laid-out";
 
     // $('b') is the element with that id, at($('b')) where it is scrolled to, page() where the window is, and sizes(…)
-    // its scrollWidth,clientWidth/scrollHeight,clientHeight. each(answer, …) does one thing after the other, each on a
-    // page where nothing is scrolled or focused, and has what answer() says then between bars.
+    // its scrollWidth,clientWidth/scrollHeight,clientHeight. rect(…) is where it is, as left,top,width,height, and
+    // hit(x, y) the id of what is found there. each(answer, …) does one thing after the other, each on a page where
+    // nothing is scrolled or focused, and has what answer() says then between bars.
     private const string Helpers =
         "function $(id) { return document.getElementById(id); }" +
         "function pair(x, y) { return Math.round(x) + ',' + Math.round(y); }" +
         "function at(e) { return pair(e.scrollLeft, e.scrollTop); }" +
         "function page() { return pair(scrollX, scrollY); }" +
         "function sizes(e) { return pair(e.scrollWidth, e.clientWidth) + '/' + pair(e.scrollHeight, e.clientHeight); }" +
+        "function rect(e) { var r = e.getBoundingClientRect(); return pair(r.left, r.top) + ',' + pair(r.width, r.height); }" +
+        "function hit(x, y) { var e = document.elementFromPoint(x, y); return e ? e.id || e.nodeName.toLowerCase() : 'nothing'; }" +
         "function each(answer) { return [].slice.call(arguments, 1).map(function (step) {" +
         " document.activeElement.blur(); scrollTo(0, 0);" +
         " document.querySelectorAll('body, body *').forEach(function (e) { e.scrollTo(0, 0); });" +

@@ -48,7 +48,7 @@ public sealed partial class DomBridge
         {
             if (text.ParentElement is DomElement parent)
             {
-                var parentRects = GetClientRectsForDomElement(parent, isRoot: false);
+                var parentRects = ClientRectsOf(parent);
                 foreach (var r in parentRects)
                 {
                     if (!rects.Contains(r))
@@ -70,7 +70,7 @@ public sealed partial class DomBridge
             return;
         }
 
-        var clientRects = GetClientRectsForDomElement(element, isRoot: false);
+        var clientRects = ClientRectsOf(element);
         rects.AddRange(clientRects);
     }
 

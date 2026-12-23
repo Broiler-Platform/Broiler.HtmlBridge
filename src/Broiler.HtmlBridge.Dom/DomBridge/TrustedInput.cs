@@ -23,8 +23,9 @@ namespace Broiler.HtmlBridge;
 /// <para>
 /// <b>Coordinates.</b> The point is in the page's layout coordinates -- the coordinates the bridge's
 /// geometry snapshot is in, frames included, since a frame's document is laid out in place inside its
-/// element. <c>clientX</c>/<c>clientY</c> are relative to the viewport for an element of the page, and
-/// to the frame's content box for an element in a frame, which does not scroll.
+/// element. What is fixed in the window is drawn that much further on than the user has scrolled the page, and is
+/// hit there (DomBridge/ScrolledPositions.cs). <c>clientX</c>/<c>clientY</c> are relative to the viewport for an
+/// element of the page, and to the frame's content box for an element in a frame, which is drawn unscrolled.
 /// </para>
 /// <para>
 /// <b>Hover is a boundary per document.</b> Each document the pointer is in -- the page, and the frame
@@ -87,7 +88,7 @@ public sealed partial class DomBridge
         // The hit test is one geometry pass, in which no script may run; the window of each frame it
         // passes through is resolved after it, since building a frame's window can run the frame's
         // scripts.
-        var levels = WithLayoutGeometryCache(() => HitTestLevels(input.X, input.Y));
+        var levels = WithLayoutGeometryCache(() => HitTestLevels(input));
         for (var i = 0; i < levels.Count; i++)
             levels[i] = levels[i] with { Window = levels[i].Frame is { } frame ? _subWindows.GetOrCreate(frame) : WindowHandle };
 
@@ -96,13 +97,13 @@ public sealed partial class DomBridge
             // A captured pointer's events go to the element that captured it, wherever the pointer is
             // (DomBridge/PointerCapture.cs).
             ProcessPendingPointerCapture(input);
-            return MovePointer(input, CapturedLevels() ?? levels);
+            return MovePointer(input, CapturedLevels(input) ?? levels);
         }
 
         if (input.Kind == PointerInputKind.Up)
         {
             ProcessPendingPointerCapture(input);
-            levels = CapturedLevels() ?? levels;
+            levels = CapturedLevels(input) ?? levels;
         }
 
         var hit = levels[^1];
@@ -235,19 +236,20 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// The element at (<paramref name="x"/>, <paramref name="y"/>) in the page's layout coordinates in
-    /// each document the point is in: the page's, then the frame's it is over, and so on inward. The
-    /// last is where the pointer's events go.
+    /// The element that is drawn where <paramref name="input"/> is on the page, in each document that is in: the
+    /// page's, then the frame's it is over, and so on inward. The last is where the pointer's events go.
     /// </summary>
     /// <remarks>
     /// The same walk <c>elementFromPoint</c> makes, without its viewport bounds: a point further down
     /// than the viewport is tall is on the page once the page is scrolled. A point on no element is on
     /// the document's root element.
     /// </remarks>
-    private List<InputHit> HitTestLevels(double x, double y)
+    private List<InputHit> HitTestLevels(PointerInput input)
     {
+        var (x, y) = (input.X, input.Y);
+        var shifts = Shifts.AsDrawn(this, input.ScrollX, input.ScrollY);
         var levels = new List<InputHit>();
-        var target = TopmostElementAt(DocumentElement, x, y);
+        var target = TopmostElementAt(DocumentElement, x, y, shifts);
         DomElement? frame = null;
         double originX = 0, originY = 0;
 
@@ -255,7 +257,7 @@ public sealed partial class DomBridge
         {
             // A slot has no box. The text in it is drawn in the box of its host.
             var measured = IsSlot(target) && GetShadowHost(target) is { } host ? host : target;
-            var (left, top) = OffsetOriginOf(measured, originX, originY);
+            var (left, top) = OffsetOriginOf(measured, originX, originY, shifts);
             levels.Add(new InputHit(target, frame, originX, originY, left, top));
 
             if (depth >= MaxInputFrameDepth ||
@@ -268,13 +270,15 @@ public sealed partial class DomBridge
             }
 
             var box = geometry.ContentBox;
-            if (x < box.Left || y < box.Top || x >= box.Right || y >= box.Bottom)
+            var shift = shifts.Of(target);
+            var (startX, startY) = (box.Left + shift.X, box.Top + shift.Y);
+            if (x < startX || y < startY || x >= startX + box.Width || y >= startY + box.Height)
                 break;
 
             frame = target;
-            originX = box.Left;
-            originY = box.Top;
-            target = TopmostElementAt(frameRoot, x, y);
+            originX = startX;
+            originY = startY;
+            target = TopmostElementAt(frameRoot, x, y, shifts);
         }
 
         return levels;
@@ -285,13 +289,14 @@ public sealed partial class DomBridge
     /// corner of its border box. For an area of an image map, which has none, that is the corner of its document,
     /// at (<paramref name="documentX"/>, <paramref name="documentY"/>), and not that of the image (measured).
     /// </summary>
-    private (double Left, double Top) OffsetOriginOf(DomElement target, double documentX, double documentY)
+    private (double Left, double Top) OffsetOriginOf(DomElement target, double documentX, double documentY, Shifts shifts)
     {
         if (IsAreaElement(target) && !TryGetSharedLayoutGeometry(target, out _))
             return (documentX, documentY);
 
-        var (left, top, _, _) = GetBoundingClientRectForDomElement(target, isRoot: false);
-        return (left, top);
+        var (left, top, _, _) = DocumentRectOf(target);
+        var shift = shifts.Of(target);
+        return (left + shift.X, top + shift.Y);
     }
 
     /// <summary>
@@ -419,13 +424,13 @@ public sealed partial class DomBridge
         return ancestors;
     }
 
-    private DomElement TopmostElementAt(DomElement root, double x, double y)
+    private DomElement TopmostElementAt(DomElement root, double x, double y, Shifts shifts)
     {
-        foreach (var hit in HitTest(root, x, y))
+        foreach (var hit in HitTest(root, x, y, shifts))
         {
             // The root's own rectangle is its viewport, which inside a frame is not where the frame is.
             if (!ReferenceEquals(hit, root))
-                return TargetAt(hit, x, y);
+                return TargetAt(hit, x, y, shifts);
         }
 
         return root;
