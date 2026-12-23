@@ -92,6 +92,7 @@ public class ElementEventHandlerTests
         ["gotpointercapture"] = new(Div, CaptureOnPress, static session => Click(session)),
         ["lostpointercapture"] = new(Div, CaptureOnPress, static session => Click(session)),
         ["wheel"] = new(Div, Input: static session => session.DispatchWheel(new WheelInput(20, 20, 0, 60))),
+        ["mousewheel"] = new(Div, Input: static session => session.DispatchWheel(new WheelInput(20, 20, 0, 60))),
 
         ["scroll"] = new(Scroller, "t.scrollTop = 20;"),
         ["scrollend"] = new(Scroller, "t.scrollTop = 20;"),
@@ -186,6 +187,7 @@ public class ElementEventHandlerTests
     [InlineData("fullscreenchange")]
     [InlineData("gotpointercapture")]
     [InlineData("lostpointercapture")]
+    [InlineData("mousewheel")]
     [InlineData("wheel")]
     public void AnEventCallsAnSvgElementsHandler(string type)
     {
@@ -227,6 +229,7 @@ public class ElementEventHandlerTests
     [InlineData("reset")]
     [InlineData("select")]
     [InlineData("selectionchange")]
+    [InlineData("mousewheel")]
     [InlineData("wheel")]
     public void AnEventThatBubblesCallsTheDocumentsHandler(string type) =>
         Assert.Equal($"document {type} document", Fire(type, Events[type], "document"));
@@ -243,7 +246,7 @@ public class ElementEventHandlerTests
             "  mi: document.createElementNS('http://www.w3.org/1998/Math/MathML', 'mi')," +
             "  document: document, frame: document.getElementById('f').contentWindow.document, window: window," +
             "  HTMLElement: HTMLElement.prototype, SVGElement: SVGElement.prototype, Element: Element.prototype }, answers = {};" +
-            "'beforeinput beforetoggle cancel close contextmenu formdata gotpointercapture invalid lostpointercapture reset select selectionchange wheel '" +
+            "'beforeinput beforetoggle cancel close contextmenu formdata gotpointercapture invalid lostpointercapture mousewheel reset select selectionchange wheel '" +
             ".concat('fullscreenchange focusin focusout compositionstart compositionupdate compositionend DOMContentLoaded').split(' ').forEach(function (name) {" +
             "  var where = Object.keys(places).filter(function (place) { return ('on' + name) in places[place]; }).join(' ') || 'nowhere';" +
             "  answers[where] = (answers[where] || where + ':') + ' ' + name; });" +
@@ -251,7 +254,7 @@ public class ElementEventHandlerTests
 
         Assert.Equal(
             "div rect mi document frame window HTMLElement SVGElement: beforeinput beforetoggle cancel close contextmenu formdata " +
-            "gotpointercapture invalid lostpointercapture reset select selectionchange wheel|" +
+            "gotpointercapture invalid lostpointercapture mousewheel reset select selectionchange wheel|" +
             "div rect mi document frame HTMLElement SVGElement Element: fullscreenchange|" +
             "nowhere: focusin focusout compositionstart compositionupdate compositionend DOMContentLoaded", Out(session));
     }
@@ -261,7 +264,7 @@ public class ElementEventHandlerTests
     public void AHandlersPropertyIsNullUntilItIsSet()
     {
         using var session = Start(string.Empty,
-            "'beforeinput beforetoggle cancel close contextmenu formdata fullscreenchange gotpointercapture invalid lostpointercapture reset select selectionchange toggle wheel'" +
+            "'beforeinput beforetoggle cancel close contextmenu formdata fullscreenchange gotpointercapture invalid lostpointercapture mousewheel reset select selectionchange toggle wheel'" +
             ".split(' ').forEach(function (name) {" +
             "  [document.createElement('div'), document.createElementNS('http://www.w3.org/2000/svg', 'rect'), document].forEach(function (target) {" +
             "    var member = 'on' + name, handler = function () {}, seen = [target[member] === null];" +

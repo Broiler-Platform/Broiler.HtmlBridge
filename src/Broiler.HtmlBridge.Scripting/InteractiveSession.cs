@@ -131,9 +131,13 @@ public sealed class InteractiveSession : IDisposable
     /// </para>
     /// <para>
     /// A box or a frame that has scrolled is drawn from a new document: read it with <see cref="CurrentHtml"/> when
-    /// <see cref="RenderVersion"/> says so. Its scripts hear <c>scroll</c> and <c>scrollend</c> in a task the host's next
-    /// steps run, and what the listeners of <c>wheel</c> scheduled is due then, as after <see cref="DispatchPointer"/>. A
-    /// page that listens for none of these is given no task, and so no step.
+    /// <see cref="RenderVersion"/> says so. When all that changed is that what is in it moved,
+    /// <see cref="WheelInputResult.Scrolled"/> says by how much, and a host can move that on the screen instead.
+    /// </para>
+    /// <para>
+    /// Its scripts hear <c>scroll</c> and <c>scrollend</c> in a task the host's next steps run, and what the listeners of
+    /// <c>wheel</c> scheduled is due then, as after <see cref="DispatchPointer"/>. A page that listens for none of these is
+    /// given no task, and so no step.
     /// </para>
     /// </remarks>
     public WheelInputResult DispatchWheel(WheelInput input)
@@ -148,7 +152,10 @@ public sealed class InteractiveSession : IDisposable
         try
         {
             result = bridge.DispatchWheelInput(input, out isHeard);
+            var version = bridge.RenderVersion;
             _microTasks.Drain();
+            if (bridge.RenderVersion != version)
+                result = result with { Scrolled = null };
         }
         finally
         {

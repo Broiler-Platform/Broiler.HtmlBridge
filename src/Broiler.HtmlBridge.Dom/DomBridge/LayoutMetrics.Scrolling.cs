@@ -354,20 +354,9 @@ public sealed partial class DomBridge
     /// </remarks>
     private void DispatchScrollEvent(DomElement element, string eventType)
     {
-        if (element.ParentNode is DomDocument document)
-            DispatchAsScriptOfTarget(document, SimpleEvent(eventType, bubbles: true));
-        else
-            DispatchElementEvent(element, eventType);
-    }
-
-    private void DispatchElementEvent(DomElement element, string eventType)
-    {
-        var evt = Realm.NewObject();
-        Realm.DefineValue(evt, "type", JsValue.String(eventType));
-        Realm.DefineValue(evt, "bubbles", JsValue.False);
-        // The dispatcher takes the handle as it is, so the listeners see the object built here. (This
-        // said element dispatch had not migrated and the event crossed back as the engine's object.)
-        DispatchAsScriptOfTarget(element, evt);
+        DomNode target = element.ParentNode is DomDocument document ? document : element;
+        DispatchAsScriptOfTarget(target, NewTrustedEvent(Realm, eventType, bubbles: target is DomDocument, cancelable: false,
+            composed: false, InterfacePrototype(Realm, "Event")));
     }
 
     private string ResolveScrollBehavior(DomElement element, string? requestedBehavior)

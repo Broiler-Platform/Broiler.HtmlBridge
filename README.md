@@ -50,7 +50,7 @@ that send and keep no cookies.
 
 Every document shares one realm, so which document a script speaks for travels with it: a frame's
 microtasks, promise reactions, `await`s, timers and module scripts run as the frame, and are dropped
-once the frame has navigated to another document. So do the listeners, observers and custom element
+once the frame has navigated or left the page. So do the listeners, observers and custom element
 reactions the bridge calls, each as the document it belongs to, whichever document set it off; and
 what a frame's script makes — `new Image()`, the fragment of a range, a custom element — is its own
 document's, not the page's. An address goes by the document it is written in: a frame's link names a
