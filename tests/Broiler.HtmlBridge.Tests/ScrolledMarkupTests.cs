@@ -215,6 +215,44 @@ public class ScrolledMarkupTests
     }
 
     /// <summary>
+    /// What the engine does not place by its anchor, the page that is drawn does, in pixels: beside where the anchor is
+    /// scrolled to, and on the other side of it when there is no room there.
+    /// </summary>
+    [Theory]
+    [InlineData(300, "position-area: bottom span-right; position-try-fallbacks: flip-block", "320px 50px", "120px 20px")]
+    [InlineData(300, "top: calc(anchor(bottom) + 5px); left: anchor(left); position-try-fallbacks: flip-block", "calc(320px + 5px) 50px", "calc(120px + 5px) 20px")]
+    [InlineData(940, "top: anchor(bottom); left: anchor(left); position-try-fallbacks: --above", "960px 50px", "680px 20px")]
+    public void WhatThePageHasPlacedByAnAnchorGoesWithIt(int anchorTop, string placed, string atRest, string scrolled)
+    {
+        using var page = Page(
+            "<div id=\"b\" style=\"overflow: hidden; position: static\"><button id=\"a\" style=\"position: static; anchor-name: --a\">x</button><div id=\"fill\" style=\"position: static\"></div></div><div id=\"m\"></div>",
+            $"b 0,100,400,300 a 50,{anchorTop},100,20 fill 0,100,900,2000",
+            head: $"<style>#m {{ position: fixed; position-anchor: --a; width: 50px; height: 60px; {placed} }} @position-try --above {{ top: auto; bottom: anchor(top) }}</style>");
+        Assert.Equal(atRest, Place());
+
+        page.Do("$('b').scrollTo(30, 200)");
+
+        Assert.Equal(scrolled, Place());
+
+        string Place() => string.Join(' ', from side in (string[])["top", "left"] select Style(page, "m").Split("; ").Single(declaration => declaration.StartsWith($"{side}: ", StringComparison.Ordinal))[(side.Length + 2)..]);
+    }
+
+    /// <summary>The copy that a view transition animates of something in a scrolled box starts over that, where the user sees it, and so does that of what is anchored to it.</summary>
+    [Fact]
+    public void AViewTransitionStartsOverWhatIsScrolled()
+    {
+        using var page = Page(
+            "<div id=\"b\" style=\"overflow: hidden\"><button id=\"a\" style=\"anchor-name: --a; view-transition-name: a\">x</button><div id=\"fill\"></div></div>" +
+            "<div id=\"m\" style=\"position: fixed; position-anchor: --a; left: anchor(left); top: anchor(bottom); view-transition-name: m\"></div>",
+            "b 10,10,300,200 a 20,150,100,20 fill 10,10,300,900 m 20,170,100,60", head: "<style>::view-transition-group(*) { animation-duration: 300s }</style>");
+
+        page.Do("$('b').scrollTop = 100; document.startViewTransition(function () { })");
+
+        Assert.Equal(["translate(20px, 50px)", "translate(20px, 70px)"],
+            (string[])[.. from tag in Drawn(page).Split('<') let at = tag.IndexOf("translate(20px", StringComparison.Ordinal) where at >= 0 select tag[at..(tag.IndexOf(')', at) + 1)]]);
+    }
+
+    /// <summary>
     /// A box that is scrolled cuts off what it has moved out of it on both axes, however its <c>overflow</c> is written.
     /// The engine knows that as one keyword alone, and is given one.
     /// </summary>

@@ -485,6 +485,8 @@ public sealed partial class DomBridge
     private void TryApplyFallback(DomElement element, Dictionary<string, string> baseProps, Dictionary<string, AnchorInfo> anchorRegistry,
         Dictionary<string, IReadOnlyDictionary<string, string>> positionTryRules, string fallbackList)
     {
+        anchorRegistry = anchorRegistry.ToDictionary(anchor => anchor.Key, anchor => AsScrolledFor(element, anchor.Value), anchorRegistry.Comparer);
+
         // Get the containing block dimensions.
         double cbWidth = FindContainingBlockWidth(element);
         double cbHeight = FindContainingBlockHeight(element);
