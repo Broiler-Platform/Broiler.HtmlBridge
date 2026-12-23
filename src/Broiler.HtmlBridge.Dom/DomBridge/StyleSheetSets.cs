@@ -24,6 +24,9 @@ namespace Broiler.HtmlBridge;
 /// </remarks>
 public sealed partial class DomBridge
 {
+    // The node that moveBefore() is moving, which the DOM reports as if it was taken out and put back.
+    private DomNode? _movedNode;
+
     // The preferred set of each document that has one. It keeps it when the sheet that has named it goes.
     private readonly ConditionalWeakTable<DomDocument, string> _preferredSheetSets = [];
 
@@ -56,11 +59,15 @@ public sealed partial class DomBridge
     {
         if ((record.Type == DomMutationType.CharacterData ? record.Target.ParentNode : record.Target) is DomElement target)
             ForgetStyleSheet(target);
-        // One that is put elsewhere leaves the document and comes back. A clone comes with a copy of what is known of the original's.
+        // One that is put elsewhere leaves the document and comes back, but for a link that moveBefore() moves (Chromium, measured).
+        // A clone comes with a copy of what is known of the original's.
         foreach (var node in (IEnumerable<DomNode>)[.. record.RemovedNodes ?? [], .. record.AddedNodes ?? []])
         {
-            foreach (var element in node.InclusiveDescendants().OfType<DomElement>())
-                ForgetStyleSheet(element);
+            foreach (var element in ShadowIncludingElementsOf(node))
+            {
+                if (!ReferenceEquals(node, _movedNode) || !IsLink(element))
+                    ForgetStyleSheet(element);
+            }
         }
 
         NamePreferredSheetSet(record.AddedNodes ?? []);
@@ -136,6 +143,7 @@ public sealed partial class DomBridge
                 ForgetStyleSheet(element);
             if (isDisabled && !HasAttr(element, "disabled"))
                 StyleSheetStateFor(element).IsEnabledByScript = true;
+            QueueLinkLoad(element);
         }
 
         if (IsStyleSheetOwner(element) || IsDefaultStyle(element))

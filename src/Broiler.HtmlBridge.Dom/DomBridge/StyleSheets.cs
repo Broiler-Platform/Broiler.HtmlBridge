@@ -379,80 +379,6 @@ public sealed partial class DomBridge
         Csp == null || Csp.AllowsExternalStyle(url, _pageUrl, nonce);
 
     /// <summary>
-    /// Fires the <c>load</c> — or <c>error</c> — event on a <c>&lt;link rel="stylesheet"&gt;</c> whose
-    /// sheet has been fetched, per HTML §4.2.4 "link type stylesheet". Nothing dispatched these at
-    /// all, so a page that waits for <c>link.onload</c> before declaring itself ready never got the
-    /// callback (WPT issue #1497 problem 26,
-    /// <c>uievents/…/UIEvent.load.stylesheet</c>).
-    /// <para>
-    /// Only a link in <em>this bridge's page document</em> fetches, so a detached one stays silent until
-    /// it is inserted. That test is deliberately not <see cref="DomNode.IsConnected"/>, which is true in
-    /// any document: HTML fetches only once the link is <em>browsing-context connected</em>, which a
-    /// link in a <c>createHTMLDocument</c> document never is, and the base URL, CSP policy and cascade
-    /// the outcome is decided against below are all the page's. So a link in a frame's document fires
-    /// neither event here either, although a browser fetches it against the frame's own base URL and
-    /// fires one. The event fires once per <c>href</c>: re-pointing the link at a different sheet
-    /// is a new fetch and fires again, while re-inserting it, or writing the same href twice, does
-    /// not. Whether the fetch succeeded is decided the same way the cascade decides it — the CSP
-    /// gate, then the resource loader — so the event never disagrees with whether the sheet applied.
-    /// </para>
-    /// </summary>
-    private void FireStylesheetLinkLoad(DomElement element)
-    {
-        if (_realm is null || !IsExternalStylesheet(element))
-            return;
-        if (!ReferenceEquals(GetTreeRoot(element), _document))
-            return;
-        if (!TryGetAttribute(element, "href", out var href) || string.IsNullOrWhiteSpace(href))
-            return;
-
-        var state = StyleSheetStateFor(element);
-        if (string.Equals(state.LoadEventFiredForHref, href, StringComparison.Ordinal))
-            return;
-        state.LoadEventFiredForHref = href;
-
-        // The resource loader only takes absolute URLs, so the content attribute is resolved against
-        // the page URL first — the same rebasing the renderer does for a linked sheet. Skipping it
-        // made every relative href look like a failed fetch and dispatched `error` for a sheet that
-        // then applied perfectly well. A data: href is already its own absolute URL and carries the
-        // sheet in it, so it is read through the same seam the cascade uses rather than rebased and
-        // handed to the loader, which knows no data: scheme and reported the sheet as failed.
-        var loaded = IsExternalStyleAllowedByCsp(element, href) &&
-                     !string.IsNullOrEmpty(FetchStyleSheetText(LinkedStyleSheetUrl(element, href), LinkStyleSheetRequest(element)));
-
-        try
-        {
-            // The event object is built through the realm (JSEAL); the two members keep the
-            // enumerable/configurable data-property attributes they had, which is what
-            // JsPropertyFlags.Default spells. The dispatcher takes that handle as it is.
-            var evt = Realm.NewObject();
-            Realm.DefineValue(evt, "type", JsValue.String(loaded ? "load" : "error"));
-            Realm.DefineValue(evt, "bubbles", JsValue.False);
-            _eventDispatch.DispatchEventOnElement(element, evt);
-        }
-        catch (Exception ex)
-        {
-            RenderLogger.LogWarning(LogCategory.JavaScript, "DomBridge.FireStylesheetLinkLoad",
-                $"stylesheet load handler error for '{href}': {ex.Message}", ex);
-        }
-    }
-
-    /// <summary>Fires the stylesheet <c>load</c> event for <paramref name="element"/> and every
-    /// <c>&lt;link rel="stylesheet"&gt;</c> beneath it — the subtree counterpart used when a whole
-    /// fragment is inserted or the document finishes loading.</summary>
-    private void FireDescendantStylesheetLinkLoads(DomElement element)
-    {
-        FireStylesheetLinkLoad(element);
-        // Snapshot before iterating: a load handler can structurally mutate the tree mid-walk, the
-        // same hazard FireDescendantOnloads documents.
-        foreach (var child in SnapshotChildren(element))
-        {
-            if (child is DomElement childElement)
-                FireDescendantStylesheetLinkLoads(childElement);
-        }
-    }
-
-    /// <summary>
     /// Asks the loader to start fetching every external stylesheet in <paramref name="styleElements"/>
     /// that this document has not already fetched. Multithreading roadmap item #2.
     /// </summary>
@@ -470,7 +396,7 @@ public sealed partial class DomBridge
     /// the wire on its behalf, and the consuming path already refuses it.
     /// </para>
     /// </remarks>
-    private void PrefetchExternalStylesheets(List<DomElement> styleElements)
+    private void PrefetchExternalStylesheets(List<DomElement> styleElements, int minimumToOverlap = 2)
     {
         List<(string Url, StyleSheetRequest Request)>? requests = null;
 
@@ -500,7 +426,7 @@ public sealed partial class DomBridge
         }
 
         if (requests is not null)
-            _resources.Prefetch(requests);
+            _resources.Prefetch(requests, minimumToOverlap);
     }
 
     /// <summary>

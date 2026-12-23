@@ -264,10 +264,8 @@ public sealed partial class DomBridge
             else
                 _eventLoop.QueueTask(() => FireDescendantOnloads(insertedElement));
 
-            // A <link rel=stylesheet> only fetches once it is in the page's document, so insertion — not
-            // createElement — is when its load event becomes due (HTML §4.2.4). The page's, not any
-            // document's: FireStylesheetLinkLoad says why that is not isConnected.
-            FireDescendantStylesheetLinkLoads(insertedElement);
+            // As with frames (QueueFrameLoadsIn), for what comes into a shadow tree that was written in the page.
+            QueueLinkLoadsIn(insertedElement);
         }
     }
 
@@ -297,6 +295,9 @@ public sealed partial class DomBridge
         // Read before the move, which is when it stops being the *old* parent.
         var oldParent = node.ParentNode;
 
+        // What is moved can be a component, and its script moves another node meanwhile.
+        var movedNode = _movedNode;
+        _movedNode = node;
         try
         {
             parent.MoveBefore(node, reference);
@@ -304,6 +305,10 @@ public sealed partial class DomBridge
         catch (DomException ex)
         {
             ThrowDOMException(Realm, ex.Message, ex.Name);
+        }
+        finally
+        {
+            _movedNode = movedNode;
         }
 
         if (oldParent is DomElement oldParentElement && !ReferenceEquals(oldParent, parent))
