@@ -230,6 +230,11 @@ public sealed partial class DomBridge
         // still bakes.
         var previousNativeZoom = Broiler.Layout.Engine.NativeZoom.Enabled;
         Broiler.Layout.Engine.NativeZoom.Enabled = true;
+
+        // A document is laid out in the mode that this thread was in last, and a window draws its frames here: after one in
+        // quirks mode, which makes a document at least as high as the window, each frame of the page was that high.
+        var previousQuirksMode = Layout.DocumentModeContext.CurrentQuirksMode;
+        Layout.DocumentModeContext.CurrentQuirksMode = !SelectsStandardsMode();
         try
         {
             var projection = CreateRenderProjection(drawn: false);
@@ -287,6 +292,7 @@ public sealed partial class DomBridge
         }
         finally
         {
+            Layout.DocumentModeContext.CurrentQuirksMode = previousQuirksMode;
             Broiler.Layout.Engine.NativeZoom.Enabled = previousNativeZoom;
             // Projection preparation can populate computed-style caches for detached elements.
             // Drop them after the pass so the projection is not retained by the bridge.

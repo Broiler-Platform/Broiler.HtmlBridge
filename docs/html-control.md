@@ -287,8 +287,10 @@ and where the fix would go.
   drawn, what is placed absolutely and laid out outside of the box does not count, and the padding at the end of
   the box comes after its own content but not after what goes over from further in. Here the first counts by where
   it is laid out, the second counts, and the padding comes after all of it (`MeasureScrollExtent`,
-  `DomBridge/LayoutMetrics.cs`). And a page that got shorter answers its old `scrollY` until something on it is
-  measured: it is not laid out to say that.
+  `DomBridge/LayoutMetrics.cs`). A page that got shorter answers its old `scrollY` until something on it is
+  measured: it is not laid out to say that. And on a page in quirks mode Broiler.Layout has the root and the body of
+  a frame's document as high as the window of the page. A frame scrolls no further for that (`FillsWindow`), unless
+  there is text directly in its body, but a script that measures the two is told so.
 - **What is transformed otherwise.** The renderer draws nothing for the properties `translate`, `rotate` and
   `scale`, nor for the functions that turn something out of the plane, such as `rotateX()`; and it does not zoom
   the lengths in a `transform`, so that a `translate(30px)` moves by 30 pixels on a page with `zoom: 2`, and by 60

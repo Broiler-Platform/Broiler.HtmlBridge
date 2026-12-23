@@ -254,6 +254,52 @@ public class WheelScrollTests
         Assert.Equal(expected, Turns(page, "at('f')", 100, 200, (0, 60), (0, 60)));
     }
 
+    /// <summary>
+    /// On a page in quirks mode the layout has the root and the body of a frame's document as high as the window of the page,
+    /// when they are not higher and no height is set. The frame goes no further for that than what is in them.
+    /// </summary>
+    [Theory]
+    [InlineData("", "", "<div id='p' style='height: 230px'></div>", "0/30 | 60/30")]
+    [InlineData("", "", "", "60/0 | 120/0")]
+    [InlineData("height: 768px", "", "", "0/60 | 0/120")]
+    [InlineData("", "height: 768px", "", "0/60 | 0/120")]
+    public void AFrameOnAPageInQuirksModeGoesAsFarAsItsDocument(string root, string body, string inner, string expected)
+    {
+        using var page = new ComponentPage($"<iframe id=\"f\" srcdoc=\"<html id='in' style='{root}'><body id='all' style='margin: 0; {body}'>{inner}</body></html>\"></iframe>",
+            "f 20,100,300,200 in 20,100,300,768 all 20,100,300,768 p 20,100,300,230", size: "5000,5000", doctype: "");
+
+        Assert.Equal(expected, Turns(page, "at('f')", 100, 200, (0, 60), (0, 60)));
+    }
+
+    /// <summary>
+    /// A layout is in the mode of the page, not in that of what was laid out last on the thread: a window draws a frame there,
+    /// and after one in quirks mode each frame of a page was as high as the window.
+    /// </summary>
+    [Theory]
+    [InlineData("<!DOCTYPE html>", true)]
+    [InlineData("", false)]
+    public void TheLayoutIsInTheModeOfThePage(string doctype, bool other)
+    {
+        var modes = new List<bool>();
+        using var page = new ComponentPage(Frame(), FrameBoxes, size: "5000,5000", doctype: doctype,
+            laidOut: _ => modes.Add(Broiler.Layout.DocumentModeContext.CurrentQuirksMode));
+        var before = Broiler.Layout.DocumentModeContext.CurrentQuirksMode;
+        try
+        {
+            modes.Clear();
+            Broiler.Layout.DocumentModeContext.CurrentQuirksMode = other;
+            page.Do("document.body.appendChild(document.createElement('p'));").Wheel(100, 200, 0, 60);
+
+            Assert.NotEmpty(modes);
+            Assert.DoesNotContain(other, modes);
+            Assert.Equal(other, Broiler.Layout.DocumentModeContext.CurrentQuirksMode);
+        }
+        finally
+        {
+            Broiler.Layout.DocumentModeContext.CurrentQuirksMode = before;
+        }
+    }
+
     [Fact]
     public void AFrameInABoxIsScrolledAndThenTheBox()
     {

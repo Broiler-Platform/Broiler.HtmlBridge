@@ -64,8 +64,9 @@ internal sealed class ComponentPage : IDisposable
     /// <param name="head">What is in its head.</param>
     /// <param name="size">How big the page is, when it is bigger than its window: <c>width,height</c>.</param>
     /// <param name="laidOut">Called with each document that is laid out.</param>
+    /// <param name="doctype">Its doctype. Without one it is in quirks mode.</param>
     internal ComponentPage(string body, string boxes = "", string script = "", string head = "", string? size = null,
-        Action<Broiler.Dom.DomDocument>? laidOut = null)
+        Action<Broiler.Dom.DomDocument>? laidOut = null, string doctype = "<!DOCTYPE html>")
     {
         var declared = Boxes(size is null ? boxes : $"{boxes} root 0,0,{size}");
         var engine = new ScriptEngine(new DomBridgeFactory(new DomBridgeSessionOptions
@@ -84,7 +85,7 @@ internal sealed class ComponentPage : IDisposable
             FormattableString.Invariant($"['{box.Key}',{box.Value.X},{box.Value.Y},{box.Value.Width},{box.Value.Height}]")));
         var session = engine.ExecuteInteractive(
             [Helpers, script, $"place([{place}], '{(size is null ? "fixed" : "absolute")}');"], [],
-            $"<!DOCTYPE html><html{(size is null ? "" : " id=\"root\"")}><head>{head}</head><body style=\"margin:0\">{body}<div id=\"out\"></div></body></html>",
+            $"{doctype}<html{(size is null ? "" : " id=\"root\"")}><head>{head}</head><body style=\"margin:0\">{body}<div id=\"out\"></div></body></html>",
             PageUrl);
         Assert.NotNull(session);
         _session = session!;
