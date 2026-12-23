@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Globalization;
+using Broiler.CSS;
 using Broiler.Dom;
 using Broiler.Layout;
 using static Broiler.HtmlBridge.DomBridgeUtils;
@@ -186,6 +187,20 @@ public sealed partial class DomBridge
         return size / (float)PixelOf(box);
     }
 
+    /// <summary>
+    /// Whether the layout has <paramref name="box"/> between two insets on an axis: those that it has by itself, unless the
+    /// bridge had placed it there. Then it does not show how large the box is by itself.
+    /// </summary>
+    private bool IsStretchedInLayout(DomElement box, bool vertical)
+    {
+        if (PlacedInLayout is { } placed && placed.At.TryGetValue(ResolveRenderSource(box), out var given))
+            return vertical ? given is { Top: not null, Bottom: not null } : given is { Left: not null, Right: not null };
+
+        var (start, end) = vertical ? ("top", "bottom") : ("left", "right");
+        var style = GetSyncedScopedEngine(box).GetCascadedStyle(box, includeInlineStyle: true);
+        return !IsAutoInset(style.GetValueOrDefault(start)) && !IsAutoInset(style.GetValueOrDefault(end));
+    }
+
     /// <summary>The boxes that the bridge had placed in the layout that others are now placed by.</summary>
     private PlacedBoxes? PlacedInLayout => _placing is { } placing ? placing.Before : _retainedGeometry?.Placed;
 
@@ -210,13 +225,68 @@ public sealed partial class DomBridge
             return;
         }
 
-        var (props, withAnchor) = (GetComputedProps(source), _placedByAnchor.GetValueOrDefault(source));
+        if (SizeAtAnchor(box, given) is var size && size != default)
+            _sizesAtAnchor[source] = size;
+        else
+            _sizesAtAnchor.Remove(source);
+
+        var (props, withAnchor) = (GetComputedProps(source), ReferenceEquals(_followed.Box, source) ? _followed.By : default);
         _placedByAnchor[source] = new Shift(
             across * pixel ?? (FollowedAnchorOf(source, props, vertical: false) is null ? 0 : withAnchor.X),
             down * pixel ?? (FollowedAnchorOf(source, props, vertical: true) is null ? 0 : withAnchor.Y));
 
         static double? Between(double? startWas, double? endWas, double? start, double? end) =>
             (start is null ? endWas - end : start - startWas) is { } distance ? Math.Abs(distance) < 0.01 ? 0 : distance : null;
+    }
+
+    // The box that was last seen from, and how far an anchor that it follows has been scrolled (AnchorSeenFrom).
+    private (DomElement? Box, Shift By) _followed;
+
+    // How large a host draws the boxes that are not as large in the layout for scripts, in the pixels of that.
+    private readonly Dictionary<DomElement, (double? Width, double? Height)> _sizesAtAnchor = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// How large <paramref name="box"/> is drawn on each axis on which it is so by where it goes, when the layout for
+    /// scripts has it otherwise: a menu that ends at the edge of the window is higher the further up its button has been
+    /// scrolled, and one that is further down than the window is high has no height in that layout at all.
+    /// </summary>
+    private (double? Width, double? Height) SizeAtAnchor(DomElement box, Insets given)
+    {
+        if (!UseSharedLayoutGeometry || !TryGetSharedLayoutGeometry(box, out var geometry))
+            return default;
+
+        var (written, style, pixel) = (BakedInlineStyle(box), GetSyncedScopedEngine(box).GetCascadedStyle(box, includeInlineStyle: true), PixelOf(box));
+        var source = ResolveRenderSource(box);
+        var own = PlacedInLayout is { } known && known.Resized.Contains(source) ? known.Sizes.TryGetValue(source, out var before) ? before : SizeF.Empty : (SizeF?)null;
+        var (width, height) = ContainingBlockSizeOf(box);
+        return (
+            On("width", width, given.Left + given.Right, geometry.BorderBox.Width, own?.Width),
+            On("height", height, given.Top + given.Bottom, geometry.BorderBox.Height, own?.Height));
+
+        // What the layout has is not to be worked out here, as long as it is what is drawn, too.
+        double? On(string property, double available, double? insets, double laidOut, double? byItself)
+        {
+            var (margins, edges) = AroundSize(style, vertical: property == "height", width);
+            var declared = style.GetValueOrDefault(property);
+            var length = written.GetValueOrDefault(property) ?? declared;
+            double size;
+            if ((length != declared || byItself is not null) && TryEvaluateCssLengthWithViewport(length ?? "", box, forLineHeight: false, available, out var pixels))
+                size = pixels + edges;
+            else if (length != declared)
+                return null;
+            else if (insets is { } taken && IsAutoSize(box, style, property))
+                size = available - taken - margins;
+            else if (byItself is > 0 and var unplaced)
+                size = unplaced / pixel;
+            else
+                return null;
+
+            if (WithinLimits(box, name => written.GetValueOrDefault(name) ?? style.GetValueOrDefault(name), property, size, edges, available) is not { } limited)
+                return null;
+
+            size = Math.Max(0, limited) * pixel;
+            return Math.Abs(size - laidOut) < 0.5 ? null : size;
+        }
     }
 
     /// <summary>Notes that the bridge has given <paramref name="box"/> a size, by which the layout engine has to place it.</summary>
@@ -254,9 +324,15 @@ public sealed partial class DomBridge
     private Insets InsetsOf(DomElement box)
     {
         var (given, style) = (BakedInlineStyle(box), GetSyncedScopedEngine(box).GetCascadedStyle(box, includeInlineStyle: true));
-        double? Of(string side, string alignment) =>
-            (given.GetValueOrDefault(alignment) ?? AlignmentOf(style, alignment)) == "anchor-center" ? null : TryCalculatePx(given.GetValueOrDefault(side));
+
+        // The user agent's sheet has an inset of 0 on every side of a popover and of a modal dialog.
+        double? byUserAgent = HasAttr(box, "popover") || IsModalDialog(box) ? 0 : null;
         return new Insets(Of("left", "justify-self"), Of("top", "align-self"), Of("right", "justify-self"), Of("bottom", "align-self"));
+
+        double? Of(string side, string alignment) =>
+            (given.GetValueOrDefault(alignment) ?? AlignmentOf(style, alignment)) == "anchor-center" ? null
+            : (given.GetValueOrDefault(side) ?? style.GetValueOrDefault(side)) is { } inset ? TryCalculatePx(inset)
+            : byUserAgent;
     }
 
     /// <summary>

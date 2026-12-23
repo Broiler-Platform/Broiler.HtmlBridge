@@ -498,6 +498,7 @@ public sealed partial class DomBridge
         {
             _placedByAnchor.Clear();
             _sizedByAnchor.Clear();
+            _sizesAtAnchor.Clear();
         }
 
         var hasTopLayer = HasTopLayerElement(projectedRoot);

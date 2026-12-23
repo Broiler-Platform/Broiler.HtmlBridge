@@ -203,6 +203,8 @@ public class ScrolledMarkupTests
     [InlineData("top: anchor(bottom)", "top: anchor(bottom); margin-left: calc(0px + 50px) !important; margin-right: calc(0px + -50px) !important")]
     [InlineData("top: 0; bottom: 0; align-self: anchor-center; left: 20px", "top: 0; bottom: 0; align-self: anchor-center; left: calc(20px + 50px) !important")]
     [InlineData("position-area: bottom", "position-area: bottom")]
+    [InlineData("top: 0; bottom: 0; align-self: anchor-center; left: 20px; width: calc(anchor-size(width) + 9px)",
+        "top: 0; bottom: 0; align-self: anchor-center; left: calc(20px + 50px) !important; width: calc(100px + 9px)")]
     public void WhatAnAnchorPlacesIsLeftAlone(string placed, string expected)
     {
         const string by = "position: absolute; position-anchor: --a; ";

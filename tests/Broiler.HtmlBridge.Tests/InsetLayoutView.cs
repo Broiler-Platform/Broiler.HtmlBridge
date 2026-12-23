@@ -34,17 +34,24 @@ internal sealed class InsetLayoutView(ILayoutView declared) : ILayoutView
             var pixel = zoom * (Pixels(style, "zoom") ?? 1);
             if (geometry.TryGetValue(element, out var box))
             {
-                float? Length(string property) => Pixels(style, property) * pixel;
                 var position = style.GetValueOrDefault("position", "static");
+                var around = position == "fixed" ? window : container;
+                float? Length(string property) =>
+                    style.GetValueOrDefault(property) is { } value && value.EndsWith('%') && float.TryParse(value.TrimEnd('%'), CultureInfo.InvariantCulture, out var percent)
+                        ? percent / 100 * (property is "height" or "top" or "bottom" ? around.Height : around.Width)
+                        : Pixels(style, property) * pixel;
                 var at = box.BorderBox;
                 at.Offset(moved.Width, moved.Height);
                 if (!box.BorderBox.IsEmpty && position is "absolute" or "fixed")
                 {
-                    var around = position == "fixed" ? window : container;
-                    var (left, right, top, bottom) = (Length("left"), Length("right"), Length("top"), Length("bottom"));
-                    var content = element.ChildElements.Select(static child => Pixels(StyleOf(child), "width")).Max() * pixel ?? at.Width;
-                    at.Width = Length("width") ?? (left + right is { } across ? around.Width - across : Math.Min(content, around.Width - (left ?? 0)));
-                    at.Height = Length("height") ?? (top + bottom is { } down ? around.Height - down : at.Height);
+                    // The user agent's sheet has an inset of 0 on every side of a popover.
+                    float? Inset(string side) => element.GetAttributeByQualifiedName("popover") is not null && !style.ContainsKey(side) ? 0 : Length(side);
+                    var (left, right, top, bottom) = (Inset("left"), Inset("right"), Inset("top"), Inset("bottom"));
+                    var padding = style.GetValueOrDefault("box-sizing") == "content-box" ? 2 * Length("padding") ?? 0 : 0;
+                    var content = element.ChildElements.Select(static child => Pixels(StyleOf(child), "width")).Max() * pixel + padding ?? at.Width;
+                    at.Width = Length("width") + padding ?? (left + right is { } across ? Math.Max(0, around.Width - across) : Math.Min(content, around.Width - (left ?? 0)));
+                    at.Height = Length("height") + padding ?? (top + bottom is { } down ? Math.Max(0, around.Height - down) : at.Height);
+                    at.Height = Math.Min(at.Height, Length("max-height") + padding ?? at.Height);
                     float Margin(string side) => Length("margin-" + side) ?? Length("margin") ?? 0;
                     at.X = (left is not null ? around.Left + left + Margin("left") : right is not null ? around.Right - right - Margin("right") - at.Width : null) ?? at.X;
                     at.Y = (top is not null ? around.Top + top + Margin("top") : bottom is not null ? around.Bottom - bottom - Margin("bottom") - at.Height : null) ?? at.Y;

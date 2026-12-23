@@ -187,6 +187,15 @@ public sealed partial class DomBridge
         }
 
         /// <summary>
+        /// <paramref name="rect"/>, a box of <paramref name="element"/>, as large as that is shown: a host draws one that
+        /// ends at the edge of the window up to there, however far up its anchor has been scrolled (<see cref="SizeAtAnchor"/>).
+        /// </summary>
+        public (double Left, double Top, double Width, double Height) AsLargeAsShown(DomElement element, (double Left, double Top, double Width, double Height) rect) =>
+            Drawn && _bridge._sizesAtAnchor.TryGetValue(element, out var drawn)
+                ? (rect.Left, rect.Top, drawn.Width ?? rect.Width, drawn.Height ?? rect.Height)
+                : rect;
+
+        /// <summary>
         /// Whether a box can be at a point that the layout has at <paramref name="rect"/>. While the page alone is
         /// scrolled, for the user it is drawn there, or as much further on, or as far from there as a box is that the bridge
         /// places, which rules out nearly all of a page before <see cref="Of"/>.
@@ -691,7 +700,7 @@ public sealed partial class DomBridge
     // ── What goes with an anchor ─────────────────────────────────────────────
 
     // The boxes that the bridge places at their anchors on the page that a host draws, and not the layout engine, with how
-    // far each is drawn from where the layout for scripts has it (NoteWherePlaced).
+    // far each is drawn from where the layout for scripts has it (NotePlaced).
     private readonly Dictionary<DomElement, Shift> _placedByAnchor = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>

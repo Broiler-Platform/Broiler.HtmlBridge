@@ -545,196 +545,270 @@ public sealed partial class DomBridge
         var (cbWidth, cbHeight) = ContainingBlockSizeOf(element);
 
         // Check if the base style overflows the IMCB. The base insets are already baked
-        // to inline px here; the live read path (ResolvePositionTryForElement) resolves them
-        // fresh and calls the same ComputeFallbackPlacement core.
+        // to inline px here.
         double baseLeft = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("left")) ?? 0;
         double baseTop = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("top")) ?? 0;
         double baseRight = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("right")) ??
                            TryCalculatePx(baseProps.GetValueOrDefault("right")) ?? 0;
         double baseBottom = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("bottom")) ??
                             TryCalculatePx(baseProps.GetValueOrDefault("bottom")) ?? 0;
+        double? declaredWidth = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("width")) ??
+                                TryCalculatePx(baseProps.GetValueOrDefault("width"));
+        double? declaredHeight = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("height")) ??
+                                 TryCalculatePx(baseProps.GetValueOrDefault("height"));
+
         // One without a length is as large as its content, but between two insets as large as they leave it.
-        double baseWidth = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("width")) ??
-                           TryCalculatePx(baseProps.GetValueOrDefault("width")) ??
-                           (HasInset(baseProps, "left") && HasInset(baseProps, "right") ? 0 : SizeByItself(element)?.Width ?? 0);
-        double baseHeight = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("height")) ??
-                            TryCalculatePx(baseProps.GetValueOrDefault("height")) ??
-                            (HasInset(baseProps, "top") && HasInset(baseProps, "bottom") ? 0 : SizeByItself(element)?.Height ?? 0);
+        double Own(bool vertical) => SizeByItself(element) is { } own && !IsStretchedInLayout(element, vertical) ? vertical ? own.Height : own.Width : 0;
+        double baseWidth = declaredWidth ?? (HasInset(baseProps, "left") && HasInset(baseProps, "right") ? 0 : Own(vertical: false));
+        double baseHeight = declaredHeight ?? (HasInset(baseProps, "top") && HasInset(baseProps, "bottom") ? 0 : Own(vertical: true));
 
         // Estimate content width for min-content/max-content.
         string? widthVal = baseProps.GetValueOrDefault("width");
         bool hasAutoWidth = widthVal == "min-content" || widthVal == "max-content" ||
                             widthVal == "auto" || widthVal == "fit-content";
-        if (hasAutoWidth && baseWidth == 0)
-        {
-            // Estimate from child element widths.
-            baseWidth = EstimateMinContentWidth(element);
-        }
+        double estimatedWidth = hasAutoWidth && baseWidth == 0 ? EstimateMinContentWidth(element) : 0;
+        baseWidth = baseWidth == 0 ? estimatedWidth : baseWidth;
 
+        // An area has been written as insets by now. A fallback starts from what the box declares.
         var defaultAnchor = ResolveAnchorForElement(baseProps.GetValueOrDefault("position-anchor"), element, anchorRegistry);
-        AnchorInfo? AnchorNamed(string name) => ResolveAnchorForElement(name, element, anchorRegistry) is { } anchor
-            ? AnchorSeenFrom(element, anchor, defaultAnchor)
+        var style = GetSyncedScopedEngine(element).GetCascadedStyle(element, includeInlineStyle: true);
+        var inArea = AreaOf(style) is { } area && defaultAnchor is not null
+            ? FindPlaceInArea(element, defaultAnchor, area, ScrollContainerAround(element, defaultAnchor), style)
             : null;
-
-        if (ComputeFallbackPlacement(baseProps, AnchorNamed, positionTryRules, fallbackList,
-                baseLeft, baseTop, baseRight, baseBottom, baseWidth, baseHeight, cbWidth, cbHeight) is { } placed)
+        double Taken(double size, bool vertical, bool isLength)
         {
-            BakedInlineStyle(element)["left"] = $"{placed.left.ToString(CultureInfo.InvariantCulture)}px";
-            BakedInlineStyle(element)["top"] = $"{placed.top.ToString(CultureInfo.InvariantCulture)}px";
-
-            // It keeps the size that it has by itself.
-            if (placed.width != baseWidth)
-                Resize("width", placed.width);
-            if (placed.height != baseHeight)
-                Resize("height", placed.height);
-            BakedInlineStyle(element).Remove("right");
-            BakedInlineStyle(element).Remove("bottom");
-            BakedInlineStyle(element).Remove("inset");
-            NotePlaced(element);
+            // One that is not known takes no room.
+            var (margins, edges) = AroundSize(style, vertical, cbWidth);
+            return size == 0 ? 0 : size + margins + (isLength ? edges : 0);
         }
 
-        void Resize(string property, double pixels)
+        if (inArea?.Fits ?? !AnchorGeometry.Overflows(
+                baseLeft, baseTop, Taken(baseWidth, vertical: false, declaredWidth is not null), Taken(baseHeight, vertical: true, declaredHeight is not null),
+                cbWidth, cbHeight, cbWidth - baseLeft - baseRight, cbHeight - baseTop - baseBottom))
         {
-            BakedInlineStyle(element)[property] = $"{pixels.ToString(CultureInfo.InvariantCulture)}px";
-            _placing?.Resized.Add(ResolveRenderSource(element));
+            return;
         }
+
+        foreach (var name in PositionTryRule.ParseFallbackList(fallbackList))
+        {
+            if (!positionTryRules.TryGetValue(name, out var declared))
+                continue;
+
+            var anchorName = declared.GetValueOrDefault("position-anchor") ?? baseProps.GetValueOrDefault("position-anchor");
+            var anchor = ResolveAnchorForElement(anchorName, element, anchorRegistry);
+            var rule = DeclaredByFallback(element, declared, anchorName, anchorRegistry);
+            var with = new Dictionary<string, string>(style, StringComparer.OrdinalIgnoreCase);
+            foreach (var (property, value) in rule)
+                with[property] = value;
+
+            if (AreaOf(with) is { } tried)
+            {
+                // An anchor() counts from the area then, in which it has no room but by chance.
+                if (Sides.Any(side => with.GetValueOrDefault(side)?.Contains("anchor(", StringComparison.OrdinalIgnoreCase) == true) ||
+                    anchor is null || FindPlaceInArea(element, anchor, tried, ScrollContainerAround(element, anchor), with, rule) is not { Fits: true } place)
+                {
+                    continue;
+                }
+
+                WriteRestOf(with, rule);
+                WriteInArea(element, place, with);
+                return;
+            }
+
+            if (PlaceOn(vertical: false, declaredWidth, estimatedWidth) is { } across && PlaceOn(vertical: true, declaredHeight, 0) is { } down)
+            {
+                WriteRestOf(with, rule);
+                WriteByInsets(across, "width", "left", "right", "justify-self");
+                WriteByInsets(down, "height", "top", "bottom", "align-self");
+                BakedInlineStyle(element).Remove("inset");
+                NotePlaced(element);
+                return;
+            }
+
+            PlaceByInsets? PlaceOn(bool vertical, double? declaredLength, double estimated)
+            {
+                // A size of the fallback goes before that of the box, and what it says of its limits holds for that by its content.
+                var (size, available) = vertical ? ("height", cbHeight) : ("width", cbWidth);
+                var length = !rule.TryGetValue(size, out var given) ? declaredLength
+                    : TryEvaluateCssLengthWithViewport(given, element, forLineHeight: false, available, out var evaluated) ? evaluated : (double?)null;
+                double Content() => Own(vertical) is > 0 and var own
+                    ? WithinLimits(element, rule.GetValueOrDefault, size, own, AroundSize(with, vertical, cbWidth).Edges, available) ?? own
+                    : estimated;
+                return FindPlaceByInsets(element, with, vertical, anchor, anchorName, anchorRegistry, length, Content, (cbWidth, cbHeight));
+            }
+        }
+
+        // What else a fallback declares, and the size of the box where its area had given it another.
+        void WriteRestOf(IReadOnlyDictionary<string, string> with, IReadOnlyDictionary<string, string> rule)
+        {
+            foreach (var (size, inBase) in new[] { ("width", inArea?.Width), ("height", inArea?.Height) })
+            {
+                if (inBase is not null || rule.ContainsKey(size))
+                    BakedInlineStyle(element)[size] = with.GetValueOrDefault(size) ?? "auto";
+                foreach (var limit in new[] { "max-" + size, "min-" + size }.Where(rule.ContainsKey))
+                    BakedInlineStyle(element)[limit] = rule[limit];
+                if (rule.ContainsKey(size) || rule.ContainsKey("max-" + size) || rule.ContainsKey("min-" + size))
+                    _placing?.Resized.Add(ResolveRenderSource(element));
+            }
+
+            if (!BoxEdgeProperties.Take(4).Any(rule.ContainsKey))
+                return;
+
+            BakedInlineStyle(element).Remove("margin");
+            foreach (var margin in BoxEdgeProperties.Take(4))
+                BakedInlineStyle(element)[margin] = with.GetValueOrDefault(margin) ?? "0px";
+        }
+
+        // The other side is free, whatever the rules have for it.
+        void WriteByInsets(PlaceByInsets place, string size, string start, string end, string alignment)
+        {
+            Write(start, place.FromEnd is null ? place.At : null);
+            Write(end, place.FromEnd);
+            if (place.Length is { } length)
+            {
+                Write(size, length);
+                _placing?.Resized.Add(ResolveRenderSource(element));
+            }
+
+            // The renderer centers a box on its anchor by itself, wherever its insets have it.
+            if (place.IsCentered)
+                BakedInlineStyle(element)[alignment] = "auto";
+        }
+
+        void Write(string property, double? pixels) =>
+            BakedInlineStyle(element)[property] = pixels is { } value ? $"{value.ToString(CultureInfo.InvariantCulture)}px" : "auto";
+    }
+
+    /// <summary>The <c>position-area</c> of a box with <paramref name="style"/>, or null when it has none.</summary>
+    private static string? AreaOf(IReadOnlyDictionary<string, string> style) =>
+        style.GetValueOrDefault("position-area")?.Trim() is { Length: > 0 } area && !area.Equals("none", StringComparison.OrdinalIgnoreCase) ? area : null;
+
+    /// <summary>
+    /// What a <c>@position-try</c> rule declares for <paramref name="box"/>, by the longhand names and with its lengths in
+    /// pixels. An <c>anchor()</c> and a percentage are left, as they count from where the box goes.
+    /// </summary>
+    private Dictionary<string, string> DeclaredByFallback(
+        DomElement box, IReadOnlyDictionary<string, string> rule, string? positionAnchor, Dictionary<string, AnchorInfo> anchorRegistry)
+    {
+        var declared = new Dictionary<string, string>(rule, StringComparer.OrdinalIgnoreCase);
+        ExpandCssShorthands(declared);
+        foreach (var alignment in new[] { "align-self", "justify-self" })
+        {
+            if (AlignmentOf(declared, alignment) is { } aligned)
+                declared[alignment] = aligned;
+        }
+
+        foreach (var (property, value) in declared.ToArray())
+        {
+            var text = ResolveAnchorSizes(value, box, positionAnchor, anchorRegistry);
+            declared[property] = !HasPercent(text) && TryEvaluateCssLengthWithViewport(text, box, forLineHeight: false, percentageBasis: null, out var pixels)
+                ? $"{pixels.ToString(CultureInfo.InvariantCulture)}px"
+                : text;
+        }
+
+        return declared;
     }
 
     /// <summary>
-    /// The pure <c>@position-try</c> fallback algorithm shared by the render bake
-    /// (<see cref="TryApplyFallback"/>) and the live read path
-    /// (the position-try live read path): given the base placement geometry, tests
-    /// whether it overflows and, if so, returns the first fallback whose resolved placement fits
-    /// (or <c>null</c> when the base fits or none fits). Reposition + resize; <c>anchor()</c> insets
-    /// in a fallback resolve through <see cref="AnchorGeometry"/>, matching the base.
+    /// How much a box with <paramref name="style"/> has around it on an axis: its margins, and the paddings and borders that
+    /// a length for its size does not include.
     /// </summary>
-    private (double left, double top, double width, double height)? ComputeFallbackPlacement(
-        Dictionary<string, string> baseProps, Func<string, AnchorInfo?> anchorNamed,
-        Dictionary<string, IReadOnlyDictionary<string, string>> positionTryRules, string fallbackList,
-        double baseLeft, double baseTop, double baseRight, double baseBottom,
-        double baseWidth, double baseHeight, double cbWidth, double cbHeight)
+    private static (double Margins, double Edges) AroundSize(IReadOnlyDictionary<string, string> style, bool vertical, double basis)
     {
-        double imcbWidth = cbWidth - baseLeft - baseRight;
-        double imcbHeight = cbHeight - baseTop - baseBottom;
+        var (start, end) = vertical ? ("top", "bottom") : ("left", "right");
+        double Length(string property) => ResolvePctOrPx(style.GetValueOrDefault(property), basis);
+        double Edge(string side) => CssBorderWidth.Resolve(style, $"border-{side}-width", "border") + Length("padding-" + side);
 
-        bool baseOverflows = AnchorGeometry.Overflows(
-            baseLeft, baseTop, baseWidth, baseHeight, cbWidth, cbHeight, imcbWidth, imcbHeight);
+        var isBorderBox = "border-box".Equals(style.GetValueOrDefault("box-sizing")?.Trim(), StringComparison.OrdinalIgnoreCase);
+        return (Length("margin-" + start) + Length("margin-" + end), isBorderBox ? 0 : Edge(start) + Edge(end));
+    }
 
-        if (!baseOverflows)
-            return null; // Base style fits; no fallback needed.
-
-        // Parse the fallback list (comma-separated @position-try names).
-        var names = PositionTryRule.ParseFallbackList(fallbackList);
-
-        // Get implicit anchor name from position-anchor.
-        string? implicitAnchor = baseProps.GetValueOrDefault("position-anchor");
-
-        foreach (var name in names)
+    /// <summary>
+    /// <paramref name="size"/>, that of the border box of <paramref name="box"/>, within what is <paramref name="declared"/>
+    /// as its <c>max-</c> and <c>min-</c>, or null when one of them cannot be told.
+    /// </summary>
+    private double? WithinLimits(DomElement box, Func<string, string?> declared, string property, double size, double edges, double available)
+    {
+        foreach (var limit in new[] { "max-", "min-" })
         {
-            if (!positionTryRules.TryGetValue(name, out var tryProps))
+            if (declared(limit + property)?.Trim() is not { } text || text is "" or "none" or "auto")
                 continue;
-
-            // Compute the element position/size with this fallback applied.
-            // Start with the base properties, then overlay the try properties.
-            var merged = new Dictionary<string, string>(baseProps, StringComparer.OrdinalIgnoreCase);
-            foreach (var kv in tryProps)
-                merged[kv.Key] = kv.Value;
-
-            // Handle "inset: auto" — reset all inset properties so the
-            // base style's insets don't leak through to the fallback.
-            if (merged.TryGetValue("inset", out var insetVal) &&
-                insetVal.Trim() == "auto")
-            {
-                if (!tryProps.ContainsKey("left"))
-                    merged["left"] = "auto";
-                if (!tryProps.ContainsKey("right"))
-                    merged["right"] = "auto";
-                if (!tryProps.ContainsKey("top"))
-                    merged["top"] = "auto";
-                if (!tryProps.ContainsKey("bottom"))
-                    merged["bottom"] = "auto";
-            }
-
-            // Resolve explicit width/height first so that subsequent
-            // left-from-right and top-from-bottom calculations use
-            // the correct element dimensions.
-            double tryWidth = baseWidth, tryHeight = baseHeight;
-
-            if (merged.TryGetValue("width", out var wv))
-            {
-                var w = TryCalculatePx(wv);
-                if (w.HasValue) tryWidth = w.Value;
-            }
-            if (merged.TryGetValue("height", out var hv))
-            {
-                var h = TryCalculatePx(hv);
-                if (h.HasValue) tryHeight = h.Value;
-            }
-
-            // Resolve any anchor() references in the try properties.
-            double tryLeft = 0, tryTop = 0;
-
-            if (merged.TryGetValue("left", out var lv) && lv != "auto")
-            {
-                var resolvedL = AnchorFunction.Rewrite(lv, r =>
-                    ResolveAnchorEdge(r, anchorNamed, "left", cbWidth, cbHeight, implicitAnchor));
-                tryLeft = TryCalculatePx(resolvedL) ?? 0;
-            }
-
-            if (merged.TryGetValue("right", out var rv) && rv != "auto")
-            {
-                var resolvedR = AnchorFunction.Rewrite(rv, r =>
-                    ResolveAnchorEdge(r, anchorNamed, "right", cbWidth, cbHeight, implicitAnchor));
-                var rightPx = TryCalculatePx(resolvedR);
-                if (rightPx.HasValue)
-                {
-                    if (!merged.TryGetValue("left", out var leftV) ||
-                        leftV == "auto" || string.IsNullOrEmpty(leftV))
-                    {
-                        // No left specified; compute left from right + width.
-                        tryLeft = cbWidth - rightPx.Value - tryWidth;
-                    }
-                    else
-                    {
-                        // Both left and right specified; compute width.
-                        tryWidth = cbWidth - tryLeft - rightPx.Value;
-                    }
-                }
-            }
-
-            if (merged.TryGetValue("top", out var tv) && tv != "auto")
-            {
-                var resolvedT = AnchorFunction.Rewrite(tv, r =>
-                    ResolveAnchorEdge(r, anchorNamed, "top", cbWidth, cbHeight, implicitAnchor));
-                tryTop = TryCalculatePx(resolvedT) ?? 0;
-            }
-
-            if (merged.TryGetValue("bottom", out var bv) && bv != "auto")
-            {
-                var resolvedB = AnchorFunction.Rewrite(bv, r =>
-                    ResolveAnchorEdge(r, anchorNamed, "bottom", cbWidth, cbHeight, implicitAnchor));
-                var bottomPx = TryCalculatePx(resolvedB);
-                if (bottomPx.HasValue)
-                {
-                    if (!merged.TryGetValue("top", out var topV) ||
-                        topV == "auto" || string.IsNullOrEmpty(topV))
-                    {
-                        tryTop = cbHeight - bottomPx.Value - tryHeight;
-                    }
-                    else
-                    {
-                        tryHeight = cbHeight - tryTop - bottomPx.Value;
-                    }
-                }
-            }
-
-            bool fits = AnchorGeometry.Fits(tryLeft, tryTop, tryWidth, tryHeight, cbWidth, cbHeight);
-
-            if (fits)
-                return (tryLeft, tryTop, tryWidth, tryHeight);
+            if (!TryEvaluateCssLengthWithViewport(text, box, forLineHeight: false, available, out var length))
+                return null;
+            size = limit == "max-" ? Math.Min(size, length + edges) : Math.Max(size, length + edges);
         }
 
-        return null;
+        return size;
+    }
+
+    /// <summary>Where a box goes on one axis by its insets, in its own pixels.</summary>
+    /// <param name="At">The inset that has it there at its start.</param>
+    /// <param name="FromEnd">The inset of its end, when it is there however large its content is, or null.</param>
+    /// <param name="Length">The length that it gets between two insets, or null when it has one of its own.</param>
+    /// <param name="IsCentered">Whether it is centered on its anchor.</param>
+    private readonly record struct PlaceByInsets(double At, double? FromEnd, double? Length, bool IsCentered);
+
+    /// <summary>Finds where <paramref name="element"/> goes on one axis by its insets, or null when there is no room for it.</summary>
+    /// <param name="element">The box.</param>
+    /// <param name="style">What it is with a fallback, by the longhand names.</param>
+    /// <param name="vertical">The axis.</param>
+    /// <param name="anchor">Its anchor.</param>
+    /// <param name="anchorName">The name of that, which an <c>anchor()</c> without one is of.</param>
+    /// <param name="anchorRegistry">The anchors of the page.</param>
+    /// <param name="length">The length that it has, or null for one that goes by its content.</param>
+    /// <param name="content">How long it is by its content.</param>
+    /// <param name="container">The size of what contains it.</param>
+    private PlaceByInsets? FindPlaceByInsets(
+        DomElement element, IReadOnlyDictionary<string, string> style, bool vertical, AnchorInfo? anchor, string? anchorName,
+        Dictionary<string, AnchorInfo> anchorRegistry, double? length, Func<double> content, (double Width, double Height) container)
+    {
+        var (size, start, end, alignment) = vertical ? ("height", "top", "bottom", "align-self") : ("width", "left", "right", "justify-self");
+        var available = vertical ? container.Height : container.Width;
+        if (!TryInset(start, out var from) || !TryInset(end, out var to))
+            return null;
+
+        var room = available - (from ?? 0) - (to ?? 0);
+        var (margins, edges) = AroundSize(style, vertical, container.Width);
+        var aligned = AlignmentOf(style, alignment);
+        var isBetween = from is not null && to is not null;
+        if (length is null && isBetween && aligned is null or "auto" or "normal" or "stretch" && IsAutoSize(element, style, size))
+            return room >= margins ? new PlaceByInsets(from!.Value, FromEnd: null, Math.Max(0, room - margins - edges), IsCentered: false) : null;
+
+        var taken = margins + (length + edges ?? content());
+        if (taken >= room + 0.5 || from < 0 || to < 0)
+            return null;
+
+        var (atStart, atEnd) = (from ?? 0, available - (to ?? 0) - taken);
+        double? onAnchor = null;
+        if (aligned == "anchor-center" && anchor is not null)
+        {
+            var seen = AnchorSeenFrom(element, anchor, defaultAnchor: anchor);
+            onAnchor = (vertical ? seen.Top + seen.Bottom - taken : seen.Left + seen.Right - taken) / 2;
+        }
+
+        if (onAnchor is null && from is null && to is not null)
+            return new PlaceByInsets(atEnd, length is null ? to : null, Length: null, IsCentered: false);
+
+        // An alignment counts between two insets, and that to the anchor in any case.
+        var at = onAnchor is not null || isBetween ? AlignedInArea(style, alignment, start, end, atStart, atStart, atEnd, onAnchor) : atStart;
+        return new PlaceByInsets(at, FromEnd: null, Length: null, IsCentered: onAnchor is not null);
+
+        // One that is not known has the box nowhere.
+        bool TryInset(string side, out double? inset)
+        {
+            inset = null;
+            if (style.GetValueOrDefault(side) is not { } declared || IsAutoInset(declared))
+                return true;
+
+            var text = AnchorFunction.Rewrite(declared, reference => ResolveAnchorEdge(reference, AnchorNamed, side, container.Width, container.Height, anchorName));
+            if (!TryEvaluateCssLengthWithViewport(text, element, forLineHeight: false, available, out var pixels))
+                return false;
+            inset = pixels;
+            return true;
+        }
+
+        AnchorInfo? AnchorNamed(string name) =>
+            ResolveAnchorForElement(name, element, anchorRegistry) is { } named ? AnchorSeenFrom(element, named, defaultAnchor: anchor) : null;
     }
 
     /// <summary>

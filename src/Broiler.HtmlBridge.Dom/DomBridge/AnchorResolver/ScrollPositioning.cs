@@ -366,8 +366,7 @@ public sealed partial class DomBridge
         {
             var (x, y) = ScrolledAway(source, box);
             anchor = anchor.MovedBy(-x, -y);
-            if (_placing is null)
-                _placedByAnchor[ResolveRenderSource(box)] = new Shift(-x, -y);
+            _followed = (ResolveRenderSource(box), new Shift(-x, -y));
         }
 
         var measuredFrom = FindGeometryContainingBlockAncestor(source);

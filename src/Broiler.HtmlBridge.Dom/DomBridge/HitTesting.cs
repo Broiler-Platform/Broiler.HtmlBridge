@@ -148,7 +148,7 @@ public sealed partial class DomBridge
             return false;
 
         // Every element of the page comes this far with every move of the pointer, and few of them can be at the point.
-        var rect = GetHitTestRectForElement(element);
+        var rect = shifts.AsLargeAsShown(element, GetHitTestRectForElement(element));
         if (rect.Width <= 0 || rect.Height <= 0 || !shifts.CanCover(rect, x, y))
             return false;
 
@@ -216,7 +216,7 @@ public sealed partial class DomBridge
                 continue;
 
             var shift = shifts.Of(box);
-            if (!IsInsideOverflowClip(box, props, x - shift.X, y - shift.Y))
+            if (!IsInsideOverflowClip(box, props, x - shift.X, y - shift.Y, shifts))
                 return true;
         }
 
@@ -317,7 +317,7 @@ public sealed partial class DomBridge
     /// Whether (<paramref name="x"/>, <paramref name="y"/>) is inside what <paramref name="ancestor"/> shows of
     /// its content: on each axis its overflow clips, inside its padding box as it is drawn.
     /// </summary>
-    private bool IsInsideOverflowClip(DomElement ancestor, Dictionary<string, string> props, double x, double y)
+    private bool IsInsideOverflowClip(DomElement ancestor, Dictionary<string, string> props, double x, double y, Shifts shifts)
     {
         var (clipsX, clipsY) = OverflowClipAxes(ancestor, props);
         if (!clipsX && !clipsY)
@@ -331,7 +331,9 @@ public sealed partial class DomBridge
             return true;
 
         var padding = geometry.PaddingBox;
-        var (left, top, width, height) = ApplyTransformChain(ancestor, (padding.Left, padding.Top, padding.Width, padding.Height));
+        var (_, _, across, down) = shifts.AsLargeAsShown(ancestor, (0, 0, geometry.BorderBox.Width, geometry.BorderBox.Height));
+        var (left, top, width, height) = ApplyTransformChain(ancestor,
+            (padding.Left, padding.Top, padding.Width + across - geometry.BorderBox.Width, padding.Height + down - geometry.BorderBox.Height));
         return (!clipsX || x >= left && x < left + width) &&
                (!clipsY || y >= top && y < top + height);
     }

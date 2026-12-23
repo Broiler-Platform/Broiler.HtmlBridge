@@ -329,6 +329,8 @@ public class AnchoredBoxContainerTests
     [InlineData("left: 0", "top: 170px; left: 0px; right: auto; bottom: auto")]
     [InlineData("align-self: end", "top: 748px; left: 130px; right: auto; bottom: auto")]
     [InlineData("place-self: start center", "top: 170px; left: 482px; right: auto; bottom: auto")]
+    [InlineData("position-area: bottom right; height: 50%", "top: 170px; left: 200px; height: 299px; right: auto")]
+    [InlineData("position-area: bottom right; width: 50%", "top: 170px; left: 200px; width: 412px; bottom: auto")]
     public void ABoxThatIsNotRightNextToItsAnchor(string declarations, string expected)
     {
         foreach (var position in new[] { "fixed", "absolute" })

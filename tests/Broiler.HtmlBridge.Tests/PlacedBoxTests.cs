@@ -179,10 +179,10 @@ public class PlacedBoxTests
 
     /// <summary>A menu with no room below its button is above that, as large as it is by itself, and can be pressed there. It had no width.</summary>
     [Theory]
-    [InlineData("", "400,632,100,60")]
-    [InlineData("height: 80px;", "400,612,100,80")]
-    [InlineData("top: 5px; bottom: auto;", "400,5,100,60")]
-    public void AFallbackIsAsLargeAsTheMenu(string fallback, string at)
+    [InlineData("", "400,632,100,60", "top: 632px")]
+    [InlineData("height: 80px;", "400,612,100,80", "top: 612px")]
+    [InlineData("top: 5px; bottom: auto;", "400,5,100,60", "top: 5px")]
+    public void AFallbackIsAsLargeAsTheMenu(string fallback, string at, string drawn)
     {
         using var page = Page(Button + Menu(Below + "; position-try-fallbacks: --up"), "a 400,700,100,40",
             $"@position-try --up {{ inset: auto; bottom: calc(anchor(top) + 8px); left: anchor(left); {fallback} }}");
@@ -192,9 +192,176 @@ public class PlacedBoxTests
         for (var i = 0; i < 2; i++)
         {
             Assert.Equal(at, page.Ask("told('k')"));
-            Assert.Matches($"<div id=\"k\"[^>]* left: 400px; top: {top}px", page.Rendered);
+            Assert.Matches($"<div id=\"k\"[^>]* left: 400px;[^>]* {drawn}", page.Rendered);
             Assert.Equal("k 5,55", page.Click(405, top + 55).Notes());
         }
+    }
+
+    /// <summary>
+    /// A fallback has the menu in another area, with the margins of its own that it has, or by insets that count from the
+    /// window. Those of one that leaves the menu in its area count from that. It was in the corner of the window.
+    /// </summary>
+    [Theory]
+    [InlineData("position-area: bottom", "position-area: top", "400,640,100,60")]
+    [InlineData("position-area: bottom; margin-top: 8px", "position-area: top; margin: 0 0 12px", "400,628,100,60")]
+    [InlineData("position-area: bottom right; width: 50%", "position-area: none; bottom: calc(anchor(top) + 8px); left: anchor(left)", "400,632,512,60")]
+    [InlineData("position-area: bottom", "position-area: top; align-self: start", "400,0,100,60")]
+    [InlineData("position-area: bottom", "position-area: left; height: 30px", "300,705,100,30")]
+    [InlineData("position-area: bottom", "height: 20px", "400,740,100,20")]
+    [InlineData("top: calc(anchor(bottom) + 8px); left: anchor(left)", "inset: 5px 30px auto 20px", "20,5,100,60")]
+    [InlineData("position-area: bottom", "position-area: none; bottom: calc(anchor(top) + 8px); left: anchor(left)", "400,632,100,60")]
+    [InlineData("position-area: bottom", "bottom: calc(anchor(top) + 8px); left: anchor(left)", "400,740,100,60")]
+    [InlineData("top: calc(anchor(bottom) + 8px); left: anchor(left)", "inset: auto; position-area: top; margin-bottom: 4px", "400,636,100,60")]
+    [InlineData("top: calc(anchor(bottom) + 8px); left: anchor(left)", "bottom: calc(anchor(top) + 8px); top: auto; margin-bottom: 4px", "400,628,100,60")]
+    [InlineData("top: calc(anchor(bottom) + 8px); left: anchor(left); margin-top: 6px; box-sizing: content-box; padding: 3px", "bottom: calc(anchor(top) + 8px); top: auto", "400,626,106,66")]
+    [InlineData("top: calc(anchor(bottom) + 8px); left: anchor(left)", "bottom: calc(anchor(top) + 8px); top: 20px; margin: 5px 0", "400,25,100,60")]
+    [InlineData("position-area: bottom", "position-area: none; bottom: calc(anchor(top) + 10px); justify-self: anchor-center; width: 60px", "420,630,60,60")]
+    [InlineData("position-area: bottom", "position-area: none; left: calc(anchor(right) + 10px); align-self: anchor-center; width: 100px", "510,690,100,60")]
+    [InlineData("position-area: bottom", "position-area: top; width: calc(anchor-size(width) / 2); height: 2em", "425,668,50,32")]
+    [InlineData("position-area: bottom", "position-area: top; max-height: 40px", "400,660,100,40")]
+    [InlineData(Below, "top: auto; bottom: calc(anchor(top) + 8px); left: calc(anchor(left) + 50px); width: calc(anchor-size(width) * 2); height: 48px", "450,644,200,48")]
+    public void AFallbackInAnotherArea(string placed, string fallback, string at)
+    {
+        using var page = Page(Button + Menu(placed + "; position-try-fallbacks: --t"), "a 400,700,100,40", $"@position-try --t {{ {fallback} }}");
+        Assert.Equal(at, page.Ask("told('k')"));
+        var (left, top) = (int.Parse(at.Split(',')[0]), int.Parse(at.Split(',')[1]));
+        Assert.EndsWith(" 5,3", page.Click(left + 5, top + 3).Notes(), StringComparison.Ordinal);
+
+        // It is drawn there.
+        page.Do("$('k').remove()");
+        Assert.StartsWith("page", page.Click(left + 5, top + 3).Notes(), StringComparison.Ordinal);
+    }
+
+    /// <summary>Between two insets it is as high as they leave it, or goes to the side that it is aligned to.</summary>
+    [Theory]
+    [InlineData("top: 20px; bottom: calc(anchor(top) + 8px)", "400,20,100,672")]
+    [InlineData("top: 20px; bottom: calc(anchor(top) + 8px); align-self: end", "400,632,100,60")]
+    [InlineData("top: 20px; bottom: calc(anchor(top) + 8px); place-self: center start", "400,326,100,60")]
+    [InlineData("top: 660px; bottom: calc(anchor(top) + 8px); align-self: end", "400,748,100,60")]
+    [InlineData("top: auto; bottom: calc(anchor(top) + 8px); left: auto; right: calc(anchor(right) - 50px); width: max-content", "450,632,100,60")]
+    [InlineData("top: auto; bottom: calc(anchor(top) + 8px); max-height: 40px", "400,646,100,46")]
+    [InlineData("inset: auto; position-area: top; max-height: 40px", "400,654,100,46")]
+    public void AFallbackBetweenTwoInsets(string fallback, string at)
+    {
+        using var page = Page(
+            Button + "<div id=\"k\" style=\"position: fixed; position-anchor: --a; " + Below + "; position-try-fallbacks: --t; width: auto; height: auto; box-sizing: content-box; padding: 3px\">" +
+                "<div id=\"i\" style=\"position: static; width: 94px; height: 54px\"></div></div>",
+            "a 400,700,100,40 i 3,3,94,54", $"@position-try --t {{ {fallback} }}");
+
+        Assert.Equal(at, page.Ask("told('k')"));
+        var (left, top) = (int.Parse(at.Split(',')[0]), int.Parse(at.Split(',')[1]));
+        Assert.Matches("^[ki] ", page.Click(left + 5, top + 5).Notes());
+        Assert.StartsWith("page", page.Click(left + 5, top - 3).Notes(), StringComparison.Ordinal);
+    }
+
+    /// <summary>One that is too wide for its place beside the button falls back to the other side of it.</summary>
+    [Theory]
+    [InlineData(800, "908,700,100,60")]
+    [InlineData(900, "792,700,100,60")]
+    public void AFallbackToTheOtherSide(int button, string at)
+    {
+        using var page = Page(Button + Menu("top: anchor(top); left: calc(anchor(right) + 8px); position-try-fallbacks: --t"), $"a {button},700,100,40",
+            "@position-try --t { left: auto; right: calc(anchor(left) + 8px) }");
+
+        Assert.Equal(at, page.Ask("told('k')"));
+        Assert.Equal("k 95,55", page.Click(int.Parse(at[..3]) + 95, 755).Notes());
+    }
+
+    /// <summary>A fallback that has made the menu as high as there is room does not count for how high it is, once it has room at its button again.</summary>
+    [Fact]
+    public void AFallbackThatIsNoLongerNeeded()
+    {
+        using var page = Page(
+            Button + $"<div id=\"k\" style=\"position: fixed; position-anchor: --a; width: auto; height: auto; {Below}; position-try-fallbacks: --t, --u\"><div id=\"i\" style=\"position: static; width: 100px; height: 60px\"></div></div>",
+            "a 400,727,100,40 i 0,0,100,60", "@position-try --t { top: 5px; bottom: calc(anchor(top) + 8px) } @position-try --u { top: 0; left: 600px }");
+        Assert.Equal("400,5,100,714", page.Ask("told('k')"));
+
+        // How high it is by itself shows in a layout without that.
+        var layouts = page.Layouts;
+        page.Do("$('a').title = 1; window.at = told('k')");
+        Assert.Equal(layouts + 2, page.Layouts);
+        Assert.Equal("400,5,100,714", page.Ask("window.at"));
+
+        page.Do("$('a').style.top = '10px'");
+
+        Assert.Equal("400,58,100,60", page.Ask("told('k')"));
+        Assert.Equal("i 5,55", page.Click(405, 113).Notes());
+        Assert.StartsWith("page", page.Click(405, 123).Notes(), StringComparison.Ordinal);
+    }
+
+    /// <summary>What a <c>var()</c> in a rule comes to is not known. The menu is at its button then, and not in the corner of the window.</summary>
+    [Fact]
+    public void AFallbackWithAVariable()
+    {
+        using var page = Page(Button + Menu(Below + "; --gap: 8px; position-try-fallbacks: --t"), "a 400,700,100,40", "@position-try --t { top: auto; bottom: calc(anchor(top) + var(--gap)) }");
+
+        Assert.Contains(page.Ask("told('k')"), (string[])["400,632,100,60", "400,748,100,60"]);
+    }
+
+    /// <summary>With a fallback the insets that the box has from elsewhere do not count, nor does how large it is between them.</summary>
+    [Theory]
+    [InlineData("top: calc(anchor(bottom) + 40px); left: anchor(left)", "right: 7px; bottom: 7px", 700, "400,632,100,60")]
+    [InlineData("position-area: bottom", "top: 5px; bottom: 7px; left: 5px; right: 7px", 500, "400,545,100,60")]
+    [InlineData("position-area: bottom", "top: 5px; bottom: 7px; left: 5px; right: 7px", 700, "400,745,100,60")]
+    public void AFallbackOfABoxBetweenItsInsets(string placed, string insets, int button, string at)
+    {
+        using var page = Page(
+            Button + "<div id=\"k\" style=\"position: fixed; width: auto; height: auto\"><div id=\"i\" style=\"position: static; height: 60px\"></div></div>",
+            $"a 400,{button},100,40 i 0,0,100,60",
+            $"#k {{ position-anchor: --a; {placed}; {insets}; position-try-fallbacks: --up }} @position-try --up {{ inset: auto; bottom: calc(anchor(top) + 8px); left: anchor(left) }}");
+        page.Do("$('k').style.removeProperty('left'); $('k').style.removeProperty('top')");
+
+        Assert.Equal(at, page.Ask("told('k')"));
+        Assert.Equal("i 5,5", page.Click(405, int.Parse(at.Split(',')[1]) + 5).Notes());
+    }
+
+    /// <summary>
+    /// A menu that ends at the edge of the window is as high as there is room for it where its button has been scrolled to.
+    /// In the layout, of a page that is not scrolled, that is a long way down, and the menu has no height.
+    /// </summary>
+    [Theory]
+    [InlineData("top: calc(anchor(bottom) + 8px); bottom: 8px; left: anchor(left)", 548, 760)]
+    [InlineData("bottom: calc(anchor(top) + 8px); top: 8px; left: anchor(left)", 8, 492)]
+    [InlineData("top: calc(anchor(bottom) + 8px); bottom: 8px; left: anchor(left); max-height: 100px", 548, 648)]
+    [InlineData("top: calc(anchor(bottom) + 8px); bottom: 8px; left: anchor(left); max-height: 10vh", 548, 624)]
+    [InlineData("position-area: bottom; align-self: stretch; margin-top: 8px", 548, 768)]
+    public void AMenuToTheEdgeOfTheWindow(string placed, int top, int end)
+    {
+        using var page = Page(Button + Menu(placed + "; height: auto; overflow: auto"), "a 400,2000,100,40");
+        page.Do("scrollTo(0, 1500)");
+        _ = page.Rendered;
+
+        Assert.Equal("i 5,5", page.Click(405, 1500 + top + 15).Notes());
+        Assert.Equal($"k 5,{end - top - 5}", page.Click(405, 1500 + end - 5).Notes());
+        Assert.DoesNotContain("k", page.Click(405, 1500 + end + 3).Notes(), StringComparison.Ordinal);
+    }
+
+    /// <summary>So is one for which another fallback fits than on a page that is not scrolled, which has another size.</summary>
+    [Theory]
+    [InlineData("height: 300px", 300)]
+    [InlineData("height: auto", 60)]
+    public void AMenuThatHasAnotherHeightThere(string height, int drawn)
+    {
+        using var page = Page(Button + Menu($"top: calc(anchor(bottom) + 8px); left: anchor(left); {height}; position-try-fallbacks: --up; display: none", inside: "<div id=\"i\" style=\"position: static; height: 60px\"></div>"),
+            "a 400,700,100,40 i 0,0,100,60", "@position-try --up { inset: auto; bottom: calc(anchor(top) + 8px); left: anchor(left); height: 200px }");
+        Assert.Equal("400,492,100,200", page.Do("$('k').style.display = 'block'").Ask("told('k')"));
+
+        // Chromium keeps to a fallback that still fits, until it has drawn the page without the menu.
+        page.Do("$('k').style.display = 'none'").Do("scrollTo(0, 400); $('k').style.display = 'block'");
+        _ = page.Rendered;
+        Assert.Equal(drawn > 60 ? $"k 5,{drawn - 5}" : "i 5,55", page.Click(405, 400 + 348 + drawn - 5).Notes());
+        Assert.Matches("^page", page.Click(405, 400 + 348 + drawn + 3).Notes());
+    }
+
+    /// <summary>A popover has an inset of 0 on every side from the user agent, so one that says only where it ends starts at the edge of the window.</summary>
+    [Fact]
+    public void APopoverWithTheInsetsOfTheUserAgent()
+    {
+        using var page = Page(Button + "<div id=\"k\" popover=\"manual\" style=\"position: fixed; left: anchor(left); bottom: calc(anchor(top) + 8px); position-anchor: --a\"></div>");
+        page.Do("$('k').style.removeProperty('top'); scrollTo(0, 300); $('k').showPopover()");
+        _ = page.Rendered;
+
+        Assert.Equal("k 5,5", page.Click(405, 305).Notes());
     }
 
     /// <summary>A menu that opens on a scrolled page has room below its button where it had none before. A press finds it there.</summary>
@@ -213,9 +380,11 @@ public class PlacedBoxTests
     [Theory]
     [InlineData("top: anchor(bottom); bottom: 0; left: anchor(left)", 540)]
     [InlineData("top: 20px; bottom: anchor(top); left: anchor(left)", 320)]
+    [InlineData("position-area: right; align-self: end; margin-left: -100px", 1008)]
+    [InlineData("position-area: right; align-self: end; margin-left: -100px; position-try-fallbacks: --t", 1008)]
     public void ABoxThatDoesNotGoAlongWithItsAnchor(string placed, int top)
     {
-        using var page = Page(Button + Menu(placed, inside: ""));
+        using var page = Page(Button + Menu(placed, inside: ""), css: "@position-try --t { position-area: left }");
         page.Do("scrollTo(0, 300)");
         _ = page.Rendered;
 
