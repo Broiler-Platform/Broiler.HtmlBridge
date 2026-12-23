@@ -408,10 +408,11 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Restores the radio invariant after <paramref name="inserted"/> (or a descendant of it) joins
+    /// Restores the radio invariant after <paramref name="inserted"/> (or descendants of them) join
     /// the tree. An already-checked radio that is appended into a group with a checked member left
     /// two checked, which is a state a browser never shows and a state no user interaction can
-    /// produce — a form serialized in it submits two values for one field.
+    /// produce — a form serialized in it submits two values for one field. Of several checked ones
+    /// that come at once, the last one stays checked (measured).
     /// </summary>
     /// <remarks>
     /// This runs on every element insertion, so its cost matters. It is a walk of the inserted
@@ -422,18 +423,21 @@ public sealed partial class DomBridge
     /// checked radio does the walk and nothing else; there is no cheaper signal, because whether a
     /// radio is checked is exactly what has to be looked at.
     /// </remarks>
-    private void EnforceRadioGroupExclusivityForInsertion(DomElement inserted)
+    private void EnforceRadioGroupExclusivityForInsertion(IReadOnlyList<DomElement> inserted)
     {
-        foreach (var element in inserted.InclusiveDescendants().OfType<DomElement>())
+        var radios = inserted.SelectMany(static root => root.InclusiveDescendants()).OfType<DomElement>()
+            .Where(element => Broiler.Dom.Html.HtmlFormQueries.IsRadioInput(element) && _formState.GetEffectiveChecked(element));
+        foreach (var element in radios.Reverse())
         {
-            if (Broiler.Dom.Html.HtmlFormQueries.IsRadioInput(element) && _formState.GetEffectiveChecked(element))
+            // One after it in its group is checked, too, and has unchecked it.
+            if (!_formState.GetEffectiveChecked(element))
+                continue;
+
+            var group = Broiler.Dom.Html.HtmlFormQueries.GetRadioGroupElements(element);
+            foreach (var sibling in group)
             {
-                var group = Broiler.Dom.Html.HtmlFormQueries.GetRadioGroupElements(element);
-                foreach (var sibling in group)
-                {
-                    if (!ReferenceEquals(sibling, element))
-                        _formState.SetDirtyChecked(sibling, false);
-                }
+                if (!ReferenceEquals(sibling, element))
+                    _formState.SetDirtyChecked(sibling, false);
             }
         }
     }

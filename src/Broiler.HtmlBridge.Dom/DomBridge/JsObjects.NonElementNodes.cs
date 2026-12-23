@@ -487,6 +487,8 @@ public sealed partial class DomBridge
                 InsertNodeAt(fragment, child, insertIndex++);
             return JsValue.Undefined;
         });
+        Realm.DefineMethod(handle, "replaceChildren", 0,
+            (in call) => Dom.Features.TreeMutationBinding.ReplaceChildren(this, fragment, in call));
 
         // -- Query --
         // The first one with the id in this tree alone. What is in the shadow tree of something in it, or in the content of a

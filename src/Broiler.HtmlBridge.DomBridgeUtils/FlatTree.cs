@@ -136,4 +136,16 @@ public static partial class DomBridgeUtils
 
         return false;
     }
+
+    /// <summary>
+    /// Whether <paramref name="node"/> is <paramref name="parent"/>, or that is in it, in a shadow tree in it or in the
+    /// content of a template in it (DOM §4.2.3, "host-including inclusive ancestor"), and so can't become its child.
+    /// </summary>
+    internal static bool IsHostIncludingAncestor(DomNode node, DomNode parent) =>
+        IsInTreeOf(parent, node) ||
+        // The content of a template does not know its template, which is looked for from above.
+        parent.GetRootNode(composed: true) is DomDocumentFragment top &&
+        node.InclusiveDescendants().OfType<DomElement>().Any(element =>
+            element.TemplateContents is { } content && IsHostIncludingAncestor(content, top) ||
+            element.InternalShadowRoot is { } tree && IsHostIncludingAncestor(tree, top));
 }
