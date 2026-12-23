@@ -12,7 +12,8 @@ namespace Broiler.HtmlBridge;
 /// a details that comes, or whose <c>open</c> or <c>name</c> changes (DomBridge/Details.cs); an element with an
 /// <c>autofocus</c> attribute that comes into the page (DomBridge/Autofocus.cs); and options added to or taken
 /// out of a select, or their <c>selected</c> attribute, or the select's <c>multiple</c>, which change which of
-/// them are selected (DomBridge/SelectState.cs).
+/// them are selected (DomBridge/SelectState.cs); and an attribute of a style sheet's element, which can turn the
+/// sheet on or off (DomBridge/StyleSheetSets.cs).
 /// </summary>
 public sealed partial class DomBridge
 {
@@ -50,6 +51,7 @@ public sealed partial class DomBridge
                     UpdateImage(element);
                 if (IsDetails(element))
                     OnDetailsAttributeChanged(element, name, record.OldValue);
+                OnStyleSheetAttributeMutation(element, name);
                 if (name.Equals("popover", StringComparison.OrdinalIgnoreCase))
                     OnPopoverAttributeChanged(element, record.OldValue);
                 else

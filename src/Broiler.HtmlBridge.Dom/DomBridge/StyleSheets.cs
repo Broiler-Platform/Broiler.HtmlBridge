@@ -38,47 +38,45 @@ public sealed partial class DomBridge
     /// the same tree answered two different things depending on which document was asked.
     /// <para>
     /// A disabled <c>&lt;link&gt;</c> has no associated sheet, so it is absent (HTML §4.2.4
-    /// <c>&lt;link disabled&gt;</c>). A <c>&lt;style&gt;</c> whose sheet was disabled through CSSOM
+    /// <c>&lt;link disabled&gt;</c>). A sheet that was disabled through CSSOM
     /// (<c>CSSStyleSheet.disabled</c>) still appears — only its rules stop applying — so it is not
-    /// filtered here.
+    /// filtered here. That of a <c>&lt;link&gt;</c> used to be, and no script could find it to turn
+    /// it on again.
     /// </para>
     /// </remarks>
     private bool HasAssociatedStyleSheet(DomElement element)
     {
         bool isStyle = string.Equals(element.TagName, "style", StringComparison.OrdinalIgnoreCase);
-        if (!isStyle && !IsExternalStylesheet(element))
-            return false;
-
-        return !(!isStyle && IsStyleSheetDisabled(element));
+        return isStyle || (IsExternalStylesheet(element) && !HasAttr(element, "disabled"));
     }
 
     /// <summary>
     /// The effective CSSOM <c>disabled</c> state of a <c>&lt;style&gt;</c>/<c>&lt;link&gt;</c>
-    /// stylesheet: the script-set <c>CSSStyleSheet.disabled</c> flag when present, otherwise
-    /// the element's <c>disabled</c> content attribute (only a <c>&lt;link&gt;</c> carries one —
-    /// <c>HTMLLinkElement.disabled</c> reflects it). A disabled sheet does not apply to the
-    /// cascade (CSSOM §2.3).
+    /// stylesheet: the element's <c>disabled</c> content attribute (only a <c>&lt;link&gt;</c>
+    /// carries one — <c>HTMLLinkElement.disabled</c> reflects it), or the script-set
+    /// <c>CSSStyleSheet.disabled</c> flag. A disabled sheet does not apply to the cascade
+    /// (CSSOM §2.3). A link with the attribute has no sheet, so what a script says to the one it had
+    /// before does not turn it on.
     /// </summary>
-    private bool IsStyleSheetDisabled(DomElement element)
-    {
-        var state = StyleSheetStateFor(element);
-        if (state.DisabledOverride is bool overridden)
-            return overridden;
-
-        return string.Equals(element.TagName, "link", StringComparison.OrdinalIgnoreCase)
-            && HasAttr(element, "disabled");
-    }
+    private bool IsStyleSheetDisabled(DomElement element) =>
+        (IsLink(element) && HasAttr(element, "disabled")) || StyleSheetStateFor(element).DisabledFlag;
 
     /// <summary>
     /// Sets the script-driven <c>CSSStyleSheet.disabled</c> flag on a stylesheet element and
     /// re-runs the cascade so a newly (un)disabled sheet (dis)appears from computed style.
     /// Does not touch the <c>disabled</c> content attribute — that is only reflected by
-    /// <c>HTMLLinkElement.disabled</c>, not by <c>CSSStyleSheet.disabled</c>.
+    /// <c>HTMLLinkElement.disabled</c>, not by <c>CSSStyleSheet.disabled</c>. The renderer is told of it
+    /// by the render projection (<see cref="ProjectStyleSheet"/>). An element that is in no document has
+    /// no sheet, and gets one without the flag when it comes into one.
     /// </summary>
     private void SetStyleSheetDisabledFlag(DomElement element, bool value)
     {
-        StyleSheetStateFor(element).DisabledOverride = value;
+        if (!element.IsConnected)
+            return;
+
+        StyleSheetStateFor(element).DisabledFlag = value;
         InvalidateStyleScope(element);
+        NoteRenderStateChange();
     }
 
     /// <summary>
