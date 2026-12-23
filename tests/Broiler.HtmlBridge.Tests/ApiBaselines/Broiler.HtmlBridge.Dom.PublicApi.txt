@@ -190,6 +190,7 @@ TYPE Broiler.HtmlBridge.PointerInput : System.IEquatable<Broiler.HtmlBridge.Poin
   property System.Int32 ClickCount { get; set; }
 TYPE Broiler.HtmlBridge.PointerInputKind : System.IComparable, System.IConvertible, System.IFormattable, System.ISpanFormattable
   field System.Int32 value__
+  field const Broiler.HtmlBridge.PointerInputKind ContentMoved
   field const Broiler.HtmlBridge.PointerInputKind Down
   field const Broiler.HtmlBridge.PointerInputKind Leave
   field const Broiler.HtmlBridge.PointerInputKind Move

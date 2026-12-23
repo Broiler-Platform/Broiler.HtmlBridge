@@ -133,4 +133,32 @@ public class WheelRunTests
 
         Assert.Equal(["33", "67", "100"], new[] { false, true, true }.Select(goesOn => page.Wheel(50, 50, 0, 33.3, goesOn: goesOn).Ask("$('b').scrollTop")));
     }
+
+    /// <summary>
+    /// What is under the pointer once the wheel has come to rest hears so, though the pointer has not moved, and nothing hears
+    /// that it has. When it has left the page, nothing is under it.
+    /// </summary>
+    [Fact]
+    public void WhatCameUnderThePointerHearsIt()
+    {
+        using var page = Rows("listen('mouseover mouseout mousemove pointerover pointermove', 'b');");
+        page.Move(50, 50).Notes();
+
+        Assert.Equal("", page.Wheel(50, 50, 0, 120).Notes());
+        Assert.Equal("pointerover b:r4<r1, mouseout b:r1<r4, mouseover b:r4<r1", page.Rest(50, 50).Notes());
+        Assert.Equal("", page.Rest(50, 50).Notes());
+
+        page.Leave().Wheel(50, 50, 0, -120).Notes();
+        Assert.Equal("", page.Rest(50, 50).Notes());
+    }
+
+    /// <summary>An element that has captured the pointer keeps it, whatever comes under that.</summary>
+    [Fact]
+    public void ACapturedPointerStaysWhereItIs()
+    {
+        using var page = Rows("$('r1').addEventListener('pointerdown', function (e) { this.setPointerCapture(e.pointerId); }); listen('mouseover mouseout', 'b');");
+        page.Move(50, 50).Press(50, 50).Wheel(50, 50, 0, 120).Notes();
+
+        Assert.Equal("", page.Rest(50, 50).Notes());
+    }
 }
