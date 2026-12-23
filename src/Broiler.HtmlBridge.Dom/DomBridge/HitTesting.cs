@@ -22,10 +22,11 @@ public sealed partial class DomBridge
         _documentRuntimeStates.GetValue(node, static _ => new DocumentRuntimeState());
 
     /// <summary>
-    /// What <paramref name="hitTest"/> answers for the root element of the document that <paramref name="scope"/>
-    /// is, or is in, or null where that has no such point.
+    /// What <paramref name="hitTest"/> answers for a point that a script names in the viewport of the document that
+    /// <paramref name="scope"/> is, or is in, or null where that has no such point. It is given the root element, the
+    /// point in the coordinates of the layout, and how far everything is from where the layout has it.
     /// </summary>
-    private T? HitTestDocumentPoint<T>(DomNode scope, double x, double y, Func<DomElement, T?> hitTest)
+    private T? HitTestDocumentPoint<T>(DomNode scope, double x, double y, Func<DomElement, double, double, Shifts, T?> hitTest)
         where T : class
     {
         if (!double.IsFinite(x) || !double.IsFinite(y))
@@ -43,11 +44,6 @@ public sealed partial class DomBridge
             return null;
 
         if (!DocumentHasViewport(documentElement))
-            return null;
-
-        var viewportWidth = GetViewportReferenceLength(documentElement, vertical: false);
-        var viewportHeight = GetViewportReferenceLength(documentElement, vertical: true);
-        if (viewportWidth <= 0 || viewportHeight <= 0 || x < 0 || y < 0 || x >= viewportWidth || y >= viewportHeight)
             return null;
 
         // One geometry pass for the whole walk, not one per element. CollectHitTestMatches asks
@@ -69,7 +65,13 @@ public sealed partial class DomBridge
         // Nested calls already share the outermost pass, so every inner read now reuses this one
         // snapshot. Wrapping the private method covers both public entries (ISubDocumentHost and
         // IHitTestHost), which delegate here.
-        return WithLayoutGeometryCache(() => hitTest(documentElement));
+        return WithLayoutGeometryCache(() =>
+        {
+            var viewport = ViewportOf(documentElement);
+            return x < 0 || y < 0 || x >= viewport.Width || y >= viewport.Height
+                ? null
+                : hitTest(documentElement, viewport.Left + x * viewport.Zoom, viewport.Top + y * viewport.Zoom, Shifts.ForScripts(this));
+        });
     }
 
     /// <summary>
@@ -78,7 +80,7 @@ public sealed partial class DomBridge
     /// </summary>
     private IReadOnlyList<DomElement> ElementsAt(DomNode scope, double x, double y) =>
     [
-        .. (HitTestDocumentPoint(scope, x, y, root => HitTest(root, x, y)) ?? [])
+        .. (HitTestDocumentPoint(scope, x, y, HitTest) ?? [])
             .Select(hit => Retarget(hit, scope)).OfType<DomElement>().Distinct(),
     ];
 
@@ -87,7 +89,7 @@ public sealed partial class DomBridge
     /// to, as it is seen from there. It is the topmost one, or an area of its map (DomBridge/ImageMaps.cs).
     /// </summary>
     private DomElement? ElementAt(DomNode scope, double x, double y) =>
-        HitTestDocumentPoint(scope, x, y, root => TargetAt(HitTest(root, x, y)[0], x, y)) is { } target
+        HitTestDocumentPoint(scope, x, y, (root, atX, atY, shifts) => TargetAt(HitTest(root, atX, atY, shifts)[0], atX, atY, shifts)) is { } target
             ? Retarget(target, scope) as DomElement
             : null;
 
@@ -100,10 +102,11 @@ public sealed partial class DomBridge
     /// component was pressed, its host was hit, and no button in one could be clicked. It goes by what is drawn
     /// now. Where the renderer draws the text of a host in place of the slot that shows it, the slot is hit.
     /// </remarks>
-    private List<DomElement> HitTest(DomElement root, double x, double y)
+    /// <param name="shifts">How far everything is from where the layout has it, for whoever asks.</param>
+    private List<DomElement> HitTest(DomElement root, double x, double y, Shifts shifts)
     {
         var hits = new List<DomElement>();
-        CollectHitTestMatches(root, Shown.Visible, x, y, hits);
+        CollectHitTestMatches(root, Shown.Visible, x, y, shifts, hits);
 
         // The root is hit where nothing else is, also when it is hidden or takes no pointer events (measured).
         if (!hits.Contains(root))
@@ -117,7 +120,7 @@ public sealed partial class DomBridge
     }
 
     /// <param name="around">How the element that <paramref name="element"/> is drawn in is shown.</param>
-    private void CollectHitTestMatches(DomElement element, Shown around, double x, double y, List<DomElement> hits)
+    private void CollectHitTestMatches(DomElement element, Shown around, double x, double y, Shifts shifts, List<DomElement> hits)
     {
         var shown = ShownIn(around, element);
         var content = DrawnContentOf(element);
@@ -125,14 +128,14 @@ public sealed partial class DomBridge
         {
             // Only element children are hit-test candidates (skip text/comment).
             if (ChildAt(content, i) is DomElement child && !child.TagName.StartsWith('#'))
-                CollectHitTestMatches(child, shown, x, y, hits);
+                CollectHitTestMatches(child, shown, x, y, shifts, hits);
         }
 
-        if (IsElementHitTestCandidate(element, shown, x, y))
+        if (IsElementHitTestCandidate(element, shown, x, y, shifts))
             hits.Add(element);
     }
 
-    private bool IsElementHitTestCandidate(DomElement element, Shown shown, double x, double y)
+    private bool IsElementHitTestCandidate(DomElement element, Shown shown, double x, double y, Shifts shifts)
     {
         if (shown != Shown.Visible)
             return false;
@@ -143,20 +146,22 @@ public sealed partial class DomBridge
         if (OwnPointerEvents(element) == false)
             return false;
 
+        // Every element of the page comes this far with every move of the pointer, and few of them can be at the point.
         var rect = GetHitTestRectForElement(element);
-        if (rect.Width <= 0 || rect.Height <= 0)
+        if (rect.Width <= 0 || rect.Height <= 0 || !shifts.CanCover(rect, x, y))
             return false;
 
-        if (!IsPointInsideRoundedHitRect(element, rect, x, y))
-            return false;
-
-        // Every element of the page comes this far with every move of the pointer. The two that climb come last,
-        // for the few that are at the point.
-        return x >= rect.Left && x < rect.Left + rect.Width &&
-               y >= rect.Top && y < rect.Top + rect.Height &&
-               !IsClippedAwayAt(element, x, y) &&
+        // The two that climb come last, for those that are.
+        var shift = shifts.Of(element);
+        rect = (rect.Left + shift.X, rect.Top + shift.Y, rect.Width, rect.Height);
+        return Covers(rect, x, y) &&
+               IsPointInsideRoundedHitRect(element, rect, x, y) &&
+               !IsClippedAwayAt(element, x, y, shifts) &&
                TakesPointerEvents(element);
     }
+
+    private static bool Covers((double Left, double Top, double Width, double Height) rect, double x, double y) =>
+        x >= rect.Left && x < rect.Left + rect.Width && y >= rect.Top && y < rect.Top + rect.Height;
 
     /// <summary>How a box's containing block is found, which decides the ancestors whose clips it escapes.</summary>
     private enum ClipEscape
@@ -202,11 +207,15 @@ public sealed partial class DomBridge
     /// the padding box's rectangle.
     /// </para>
     /// </remarks>
-    private bool IsClippedAwayAt(DomElement element, double x, double y)
+    private bool IsClippedAwayAt(DomElement element, double x, double y, Shifts shifts)
     {
         foreach (var (box, props) in BoxesAround(element))
         {
-            if (!IsDocumentElement(box) && OverflowAppliesTo(box, props) && !IsInsideOverflowClip(box, props, x, y))
+            if (IsDocumentElement(box) || !OverflowAppliesTo(box, props))
+                continue;
+
+            var shift = shifts.Of(box);
+            if (!IsInsideOverflowClip(box, props, x - shift.X, y - shift.Y))
                 return true;
         }
 
@@ -379,7 +388,7 @@ public sealed partial class DomBridge
     private (double Left, double Top, double Width, double Height) GetHitTestRectForElement(DomElement element)
     {
         if (IsDocumentElement(element))
-            return GetBoundingClientRectForDomElement(element, isRoot: true);
+            return ViewportRectOf(element);
 
         if (TryGetListItemMarkerHitTestRect(element, out var listItemRect))
             return listItemRect;
@@ -403,8 +412,7 @@ public sealed partial class DomBridge
             return svgTextChildrenRect;
         }
 
-        var rect = GetBoundingClientRectForDomElement(element, isRoot: false);
-        return rect;
+        return DocumentRectOf(element);
     }
 
     private bool TryGetListItemMarkerHitTestRect(DomElement element,
@@ -415,7 +423,7 @@ public sealed partial class DomBridge
         if (!IsOutsideListItemMarkerCandidate(element, props))
             return false;
 
-        var (Left, Top, Width, Height) = GetBoundingClientRectForDomElement(element, isRoot: false);
+        var (Left, Top, Width, Height) = DocumentRectOf(element);
         if (Width <= 0 || Height <= 0)
             return false;
 

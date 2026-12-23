@@ -47,6 +47,9 @@ public class NonFiniteValueSurfaceTests
         ["t"] = new System.Drawing.RectangleF(0, 0, 100, 50),
         ["v"] = new System.Drawing.RectangleF(0, 0, 200, 100),
         ["z"] = new System.Drawing.RectangleF(10, 20, 100, 50),
+        ["tall"] = new System.Drawing.RectangleF(0, 0, 100, 1000),
+        ["before"] = new System.Drawing.RectangleF(0, 0, 100, 300),
+        ["bar"] = new System.Drawing.RectangleF(0, 70, 100, 30),
     };
 
     private static string Render(string page, IReadOnlyList<string> scripts)
@@ -91,6 +94,15 @@ public class NonFiniteValueSurfaceTests
     private static string FramePage(string frameAttributes, string frameHead = "") =>
         Body("<iframe id=\"f\" " + frameAttributes + " srcdoc=\"<!DOCTYPE html><html><head>" +
              frameHead + "</head><body><div id='w'></div></body></html>\"></iframe>");
+
+    /// <summary>A scrolling box 100 pixels high, with a bar in it that sticks to its bottom edge, after 300 pixels of something else.</summary>
+    private static string StickyPage(string barStyle, string beforeStyle = "", string blockStyle = "") =>
+        Body($"<div id=\"v\" style=\"overflow: auto\"><div id=\"tall\" style=\"{blockStyle}\"><div id=\"before\" style=\"{beforeStyle}\"></div>" +
+             $"<div id=\"bar\" style=\"position: sticky; {barStyle}\"></div></div></div>");
+
+    /// <summary>Where that bar is once the box is scrolled, and how far down its block it says it is.</summary>
+    private static readonly string StickyProbe =
+        $"(document.getElementById('v').scrollTop = 40, {RectProbe("bar")} + ',' + document.getElementById('bar').offsetTop)";
 
     /// <summary><c>#t</c>'s or another element's client rect as <c>left,top,width,height</c>.</summary>
     private static string RectProbe(string id) =>
@@ -159,6 +171,13 @@ public class NonFiniteValueSurfaceTests
         ["used-zoom-roundtrip-nan-rect"] =
             (Body("<div id=\"z\" style=\"zoom: 1e400\">z</div>"),
              RectProbe("z") + " + ',' + document.getElementById('z').offsetWidth"),
+
+        // -- what sticks in a box that scrolls, closed in DomBridge/ScrolledPositions.cs: each
+        //    length is representable, and it is not once it is multiplied by the zoom --------
+        ["sticky-inset-zoom-overflow"] =
+            (StickyPage("zoom: 2; bottom: 1e308px; margin-top: -1e308px"), StickyProbe),
+        ["sticky-sibling-margin-zoom-overflow"] =
+            (StickyPage("bottom: 0", "zoom: 2; margin-bottom: -1e308px", "display: flex; flex-direction: column"), StickyProbe),
 
         // -- the image dimension getters, closed in Features/ComputedStyleBinding.cs --------
         ["img-used-dimension-css-length"] =
@@ -361,13 +380,13 @@ public class NonFiniteValueSurfaceTests
     /// The roster is the point of the class, so it is asserted rather than left to drift. It
     /// carried twenty-three routes — sixteen assigned across four audits and the rest found while
     /// closing them — and the adversarial review of those fixes found five more, which is exactly
-    /// the recurrence this class was written to expect. A twenty-ninth belongs here, which is what
-    /// this fails to say.
+    /// the recurrence this class was written to expect. Counting what sticks in the positions a
+    /// script is told brought two. A thirty-first belongs here, which is what this fails to say.
     /// </summary>
     [Fact]
     public void TheRosterCoversEveryRouteThatWasFound() =>
         Assert.Equal(
-            "numeric=22 exact=2 markup=4 total=28",
+            "numeric=24 exact=2 markup=4 total=30",
             $"numeric={NumericProbes.Count}" +
             $" exact={ExactProbes.Count}" +
             $" markup={MarkupProbes.Count}" +

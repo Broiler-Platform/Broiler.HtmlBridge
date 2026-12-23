@@ -690,7 +690,12 @@ public sealed partial class DomBridge
         var type = field.TagName.Equals("textarea", StringComparison.OrdinalIgnoreCase)
             ? "textarea"
             : TryGetAttribute(field, "type", out var declared) && declared.Trim().Length > 0 ? declared.Trim().ToLowerInvariant() : "text";
-        var (left, top, width, height) = WithLayoutGeometryCache(() => GetBoundingClientRectForDomElement(field, isRoot: false));
+        var (left, top, width, height) = WithLayoutGeometryCache(() =>
+        {
+            var drawn = DocumentRectOf(field);
+            var shift = Shifts.AsDrawn(this, ViewportScroll.X, ViewportScroll.Y).Of(field);
+            return (drawn.Left + shift.X, drawn.Top + shift.Y, drawn.Width, drawn.Height);
+        });
         var inFrame = GetFrameForContentDocument(GetOwningDocument(field)) is not null;
         var selection = SelectionOf(field);
         return new FocusedTextField(type, _formState.GetEffectiveValue(field), inFrame)

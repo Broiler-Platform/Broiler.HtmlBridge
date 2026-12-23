@@ -1,11 +1,9 @@
-using System.Collections.Concurrent;
 using System.Drawing;
 using System.Net;
-using System.Text;
 
 using Broiler.HtmlBridge;
-using Broiler.HtmlBridge.Dom;
-using Broiler.Net.Http;
+
+using static Broiler.HtmlBridge.Tests.FrameScene;
 
 namespace Broiler.HtmlBridge.Tests;
 
@@ -27,105 +25,9 @@ namespace Broiler.HtmlBridge.Tests;
 /// </remarks>
 public class FrameBaseUrlTests
 {
-    private const string PageUrl = "https://bank.test/account/4711?token=abc";
-
-    private const string SameOrigin = "of the page's origin";
-    private const string OtherOrigin = "of another origin";
-    private const string Srcdoc = "srcdoc";
-    private const string SandboxedSrcdoc = "sandboxed srcdoc";
-    private const string Data = "data:";
-    private const string SandboxedData = "sandboxed data:";
-
-    /// <summary>The helpers of the page and of each frame. <c>link</c> is what a link to an address says it names.</summary>
-    private const string Helpers =
-        "function say(text) { top.postMessage(String(text), '*'); }" +
-        "function make(tag, attribute, value) { var e = document.createElement(tag); e.setAttribute(attribute, value); return e; }" +
-        "function link(address, d) { var a = (d || document).createElement('a'); a.setAttribute('href', address); return a.href; }" +
-        "function attempt(call) { try { return call(); } catch (e) { return 'threw ' + e.name; } }";
-
-    private static string Attributes(string kind, string html) => kind switch
-    {
-        SameOrigin => "src=\"/frames/inner.html?f\"",
-        OtherOrigin => "src=\"https://other.test/frames/inner.html?f\"",
-        Srcdoc => $"srcdoc=\"{WebUtility.HtmlEncode(html)}\"",
-        SandboxedSrcdoc => $"sandbox=\"allow-scripts\" srcdoc=\"{WebUtility.HtmlEncode(html)}\"",
-        Data => $"src=\"data:text/html,{Uri.EscapeDataString(html)}\"",
-        SandboxedData => $"sandbox=\"allow-scripts\" src=\"data:text/html,{Uri.EscapeDataString(html)}\"",
-        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
-    };
-
-    /// <summary>A document whose script has the <see cref="Helpers"/>.</summary>
-    private static string Document(string script, string head = "", string body = "") =>
-        $"<!DOCTYPE html><html><head>{head}</head><body>{body}<script>(function () {{{Helpers}{script}}})();</script></body></html>";
-
-    /// <summary>
-    /// A page at <see cref="PageUrl"/> with a frame of <paramref name="kind"/> that shows <paramref name="frame"/>, on
-    /// a network that answers everything and notes what it was asked for.
-    /// </summary>
-    private sealed class Scene : IDisposable
-    {
-        private readonly Site _site;
-        private readonly BrowserNetworkSession _network;
-
-        public Scene(string kind, string frame, string pageHead = "", string pageBody = "", string pageScript = ";", Dictionary<string, RectangleF>? boxes = null)
-        {
-            _site = new Site(frame);
-            _network = new BrowserNetworkSession(new() { Handler = _site });
-            var page = $"<!DOCTYPE html><html><head>{pageHead}</head><body><div id=\"out\"></div>{pageBody}" +
-                       $"<iframe id=\"frame\" {Attributes(kind, frame)}></iframe></body></html>";
-            const string listen =
-                "var heard = []; addEventListener('message', function (e) { heard.push(e.data); document.getElementById('out').textContent = heard.join('\\n'); });";
-            // The page's own modules, which give it, and with it the frame, a module loader.
-            var modules = ScriptExtractionService.ExtractAll(page, PageUrl).ModuleRoots;
-            Session = new ScriptEngine(new DomBridgeFactory(new DomBridgeSessionOptions
-            {
-                Network = _network,
-                Cookies = _network,
-                LayoutViewFactory = boxes is null ? null : () => new DeclaredFrameLayoutView(boxes),
-            })).ExecuteInteractive([listen + Helpers, "document.getElementById('frame').contentWindow;", pageScript], [], page, PageUrl, modules)!;
-            Said = PageProbe.OutOf(Session.SettleLoadWindow(), decode: true);
-        }
-
-        public InteractiveSession Session { get; }
-
-        /// <summary>What was said, a line for each message.</summary>
-        public string Said { get; }
-
-        /// <summary>What the network was asked for besides the frame's own document, in order.</summary>
-        public string[] Asked => [.. _site.Asked.Where(url => !url.EndsWith("/frames/inner.html?f", StringComparison.Ordinal))];
-
-        public void Dispose()
-        {
-            Session.Dispose();
-            _network.Dispose();
-            _site.Dispose();
-        }
-    }
-
-    private sealed class Site(string frame) : HttpMessageHandler
-    {
-        public ConcurrentQueue<string> Asked { get; } = new();
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            Asked.Enqueue(request.RequestUri!.AbsoluteUri);
-            var path = request.RequestUri.AbsolutePath;
-            var (body, type) = path switch
-            {
-                "/frames/inner.html" => (frame, "text/html"),
-                _ when path.EndsWith(".css", StringComparison.Ordinal) => ("p { color: rgb(1, 2, 3) }", "text/css"),
-                _ when path.EndsWith(".js", StringComparison.Ordinal) => ("top.postMessage('ran " + path + "', '*');", "text/javascript"),
-                _ => ("<p>another document</p>", "text/html"),
-            };
-            var response = new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = request, Content = new StringContent(body, Encoding.UTF8, type) };
-            response.Headers.TryAddWithoutValidation("Access-Control-Allow-Origin", "*");
-            return Task.FromResult(response);
-        }
-    }
-
     private static string Said(string kind, string script, string head = "", string body = "", string pageHead = "", string pageScript = ";")
     {
-        using var scene = new Scene(kind, Document(script, head, body), pageHead, pageScript: pageScript);
+        using var scene = new FrameScene(kind, Document(script, head, body), pageHead, pageScript: pageScript);
         return scene.Said;
     }
 
@@ -248,7 +150,7 @@ public class FrameBaseUrlTests
     [InlineData(OtherOrigin, "<base href=\"about:blank\">", "", null)]
     public void WhatAFrameAsksForIsBesideItsDocument(string kind, string head, string pageHead, string? folder)
     {
-        using var scene = new Scene(
+        using var scene = new FrameScene(
             kind,
             Document(
                 AskForEverything,
@@ -287,7 +189,7 @@ public class FrameBaseUrlTests
     [Fact]
     public void AFrameThatLaysThePageOutDoesNotMoveItsSheets()
     {
-        using var scene = new Scene(
+        using var scene = new FrameScene(
             SameOrigin,
             Document(
                 "var link = parent.document.createElement('link'); link.rel = 'stylesheet'; link.setAttribute('href', 'page.css'); parent.document.head.appendChild(link);" +
@@ -305,7 +207,7 @@ public class FrameBaseUrlTests
     [Fact]
     public void TheRendererIsToldWhereTheFramesDocumentIs()
     {
-        using var scene = new Scene(
+        using var scene = new FrameScene(
             SameOrigin,
             Document("history.pushState(null, '', '/moved/here'); document.body.append('changed');", "<base href=\"sub/\">"));
 
@@ -334,7 +236,7 @@ public class FrameBaseUrlTests
             "say(location.href);" +
             "say(link('x', parent.document));";
 
-        using var scene = new Scene(SameOrigin, Document(script));
+        using var scene = new FrameScene(SameOrigin, Document(script));
 
         Assert.Equal(
             "https://bank.test/moved/x\nhttps://bank.test/moved/x\nhttps://bank.test/moved/deep/x\nhttps://bank.test/moved/x\n" +
@@ -446,7 +348,7 @@ public class FrameBaseUrlTests
             "<meta http-equiv=\"Content-Security-Policy\" content=\"style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; worker-src 'self'\">";
         string[] Asked(string pageBase, string frameBase)
         {
-            using var scene = new Scene(
+            using var scene = new FrameScene(
                 Srcdoc, Document(script, frameBase + head),
                 policy + pageBase, "<script type=\"module\">0;</script>");
             return [.. scene.Asked.Order(StringComparer.Ordinal)];
@@ -464,7 +366,7 @@ public class FrameBaseUrlTests
     [Fact]
     public void ABaseOnASiteThePolicyNamesIsAllowed()
     {
-        using var scene = new Scene(
+        using var scene = new FrameScene(
             Srcdoc,
             Document(
                 "getComputedStyle(document.body).color;",
@@ -484,10 +386,10 @@ public class FrameBaseUrlTests
         const string elsewhere = "<base href=\"https://cdn.test/\">", start = "new Worker('https://bank.test/w.js');";
         const string policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"worker-src 'self'\">";
 
-        using (var page = new Scene(Srcdoc, Document(";"), elsewhere + policy, pageScript: start))
+        using (var page = new FrameScene(Srcdoc, Document(";"), elsewhere + policy, pageScript: start))
             Assert.Equal(["https://bank.test/w.js"], page.Asked);
 
-        using (var frame = new Scene(Srcdoc, Document(start, elsewhere), policy))
+        using (var frame = new FrameScene(Srcdoc, Document(start, elsewhere), policy))
             Assert.Equal(["https://bank.test/w.js"], frame.Asked);
     }
 
@@ -524,7 +426,7 @@ public class FrameBaseUrlTests
     [InlineData(OtherOrigin, "<base href=\"/dir/\">", "if (!name) { name = 'once'; document.body.appendChild(make('form', 'action', '')).submit(); }", "https://other.test/frames/inner.html?")]
     public void AFrameNavigatesFromWhereItIs(string kind, string head, string navigate, string expected)
     {
-        using var scene = new Scene(kind, Document("setTimeout(function () { " + navigate + "; }, 0);", head));
+        using var scene = new FrameScene(kind, Document("setTimeout(function () { " + navigate + "; }, 0);", head));
 
         Assert.Equal([expected], scene.Asked);
         Assert.Null(scene.Session.TakePendingNavigation());
@@ -537,10 +439,10 @@ public class FrameBaseUrlTests
     [Fact]
     public void ANavigationGoesByTheDocumentThatStartsIt()
     {
-        using (var scene = new Scene(SameOrigin, Document(";"), pageScript: "document.getElementById('frame').contentWindow.location = 'next.html';"))
+        using (var scene = new FrameScene(SameOrigin, Document(";"), pageScript: "document.getElementById('frame').contentWindow.location = 'next.html';"))
             Assert.Equal(["https://bank.test/account/next.html"], scene.Asked);
 
-        using (var scene = new Scene(SameOrigin, Document("top.location = 'next.html';")))
+        using (var scene = new FrameScene(SameOrigin, Document("top.location = 'next.html';")))
             Assert.Equal("https://bank.test/frames/next.html", scene.Session.TakePendingNavigation()?.Url);
     }
 
@@ -553,7 +455,7 @@ public class FrameBaseUrlTests
     [InlineData(SandboxedData)]
     public void ALinkToAFragmentStaysInTheFrame(string kind)
     {
-        using var scene = new Scene(kind, Document(
+        using var scene = new FrameScene(kind, Document(
             "addEventListener('hashchange', function () { say('at ' + location.hash); });" +
             "setTimeout(function () { document.body.appendChild(make('a', 'href', '#here')).click(); }, 0);"));
 
@@ -571,7 +473,7 @@ public class FrameBaseUrlTests
     [InlineData(SameOrigin, "<base href=\"/dir/\">", "location = '#here'", "https://bank.test/frames/inner.html?f#here")]
     public void AScriptsFragmentIsTheDocumentsInHand(string kind, string head, string navigate, string expected)
     {
-        using var scene = new Scene(kind, Document(
+        using var scene = new FrameScene(kind, Document(
             "addEventListener('hashchange', function () { say(location.href); }); setTimeout(function () { " + navigate + "; }, 0);", head));
 
         Assert.Equal(expected, scene.Said);
@@ -592,7 +494,7 @@ public class FrameBaseUrlTests
     [InlineData("import('./x.js').catch(function () { })")]
     public void AnAddressThatNamesNothingGoesNowhere(string navigate)
     {
-        using var scene = new Scene(Data, Document(
+        using var scene = new FrameScene(Data, Document(
             "setTimeout(function () { " + navigate + "; setTimeout(function () { say('still here'); }, 10); }, 0);"));
 
         Assert.Equal("still here", scene.Said);
@@ -625,10 +527,10 @@ public class FrameBaseUrlTests
             "if (!top.once) { top.once = true; setTimeout(function () { " + move + "; location.reload(); }, 0); }",
             body: "<p>x</p>");
 
-        using (var scene = new Scene(Srcdoc, Reloading("location.hash = 'here'")))
+        using (var scene = new FrameScene(Srcdoc, Reloading("location.hash = 'here'")))
             Assert.Equal("about:srcdoc 1\nabout:srcdoc#here 1", scene.Said);
 
-        using (var scene = new Scene(SameOrigin, Reloading("history.pushState(null, '', '/moved/here')")))
+        using (var scene = new FrameScene(SameOrigin, Reloading("history.pushState(null, '', '/moved/here')")))
             Assert.Equal(["https://bank.test/moved/here"], scene.Asked);
     }
 }

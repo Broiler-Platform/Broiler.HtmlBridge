@@ -317,6 +317,10 @@ public sealed partial class DomBridge
         var executeHtmlScripts = false;
         string? htmlToExecute = null;
 
+        // An XML document's scripts, if it is one, and every policy they are checked against.
+        IReadOnlyList<string>? xmlScripts = null;
+        ContentSecurityPolicySet xmlPolicies = default;
+
         // The policy this frame is bound by IN ADDITION to any it declares in its own markup.
         //
         // A document with a local scheme -- about:srcdoc, about:blank, data:, blob: -- has no
@@ -411,7 +415,8 @@ public sealed partial class DomBridge
                     IsXmlContentType(contentType))
                 {
                     // XML/SVG/XHTML content → parse with XML parser
-                    docRoot = BuildSubDocumentFromXml(fetchedContent, contentType, containerElement, deliveredPolicy);
+                    docRoot = BuildSubDocumentFromXml(fetchedContent, contentType, containerElement, out xmlScripts);
+                    xmlPolicies = new ContentSecurityPolicySet(deliveredPolicy, ContentSecurityPolicy.FromHtml(fetchedContent));
                 }
                 else if (!string.IsNullOrEmpty(fetchedContent) &&
                     (contentType.Contains("html", StringComparison.OrdinalIgnoreCase) ||
@@ -466,6 +471,8 @@ public sealed partial class DomBridge
         _browsingContexts.SetSubDocument(containerElement, doc);
         if (executeHtmlScripts && !string.IsNullOrEmpty(htmlToExecute))
             ExecuteSubDocumentScripts(containerElement, htmlToExecute, deliveredPolicy, inheritedPolicies);
+        else if (xmlScripts is not null)
+            ExecuteXmlSubDocumentScripts(containerElement, xmlScripts, xmlPolicies);
 
         CompleteFrameDocumentLoad(containerElement, docRoot);
         return doc;
@@ -549,19 +556,11 @@ public sealed partial class DomBridge
             extraction.ModuleRoots.Count == 0)
             return;
 
-        var subWindow = _subWindows.GetOrCreate(containerElement);
-
-        // What the frame's scripts declare has to end up on the frame's own window, so a parent page
-        // can reach it as frames[0].window.foo. They are evaluated in the shared context, so the
-        // globals they add are identified by diffing against this snapshot.
-        // See DomBridge/SubDocuments.Loading.cs.
-        var globalsBefore = GlobalOwnPropertyNames();
-
         // Non-null: the early return above established it, and the loops below run inside a lambda
         // that would otherwise re-test a field it cannot see change.
         var realm = Realm;
 
-        RunWithWindowContext(subWindow, () =>
+        RunAsFramesScripts(containerElement, subWindow =>
         {
             // The three buckets run in three passes rather than in document order, and each pass
             // numbers its own scripts from zero -- see RunSubDocumentScripts for what the label says.
@@ -583,6 +582,27 @@ public sealed partial class DomBridge
             {
                 QueueSubDocumentModuleRoots(containerElement, subWindow, subModuleContext, extraction.ModuleRoots);
             }
+        });
+    }
+
+    /// <summary>
+    /// Runs <paramref name="scripts"/>, which evaluates the scripts of the document that
+    /// <paramref name="containerElement"/> shows and is handed the frame's window, as that document's script:
+    /// with the frame's <c>document</c>, <c>window</c> and <c>location</c>, of its origin.
+    /// </summary>
+    private void RunAsFramesScripts(DomElement containerElement, Action<JsValue> scripts)
+    {
+        var subWindow = _subWindows.GetOrCreate(containerElement);
+
+        // What the frame's scripts declare has to end up on the frame's own window, so a parent page
+        // can reach it as frames[0].window.foo. They are evaluated in the shared context, so the
+        // globals they add are identified by diffing against this snapshot.
+        // See DomBridge/SubDocuments.Loading.cs.
+        var globalsBefore = GlobalOwnPropertyNames();
+
+        RunWithWindowContext(subWindow, () =>
+        {
+            scripts(subWindow);
 
             // Recorded, not published: the window these scripts ran against was built before they
             // ran, and the outer GetOrCreate publishes them on it. See DomBridge/SubDocuments.Loading.cs.

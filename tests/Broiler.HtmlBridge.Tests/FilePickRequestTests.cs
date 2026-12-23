@@ -520,16 +520,20 @@ public class FilePickRequestTests
     /// the answer as the page's script.
     /// </summary>
     [Theory]
-    [InlineData("document.createElement('input')", true)]
-    [InlineData("document.createRange().createContextualFragment('<input>').firstChild", true)]
-    [InlineData("thePages", false)]
-    public void AFrameOfAnotherOriginAsksForItsOwnInputsOnly(string made, bool asks)
+    [InlineData(FrameScene.SandboxedSrcdoc, "document.createElement('input')", true)]
+    [InlineData(FrameScene.SandboxedSrcdoc, "document.createRange().createContextualFragment('<input>').firstChild", true)]
+    [InlineData(FrameScene.SandboxedSrcdoc, "thePages", false)]
+    [InlineData(FrameScene.Data, "document.createElement('input')", true)]
+    [InlineData(FrameScene.Data, "thePages", false)] // the page may read the frame, and not the frame the page
+    public void AFrameOfAnotherOriginAsksForItsOwnInputsOnly(string kind, string made, bool asks)
     {
-        using var session = Start(
-            "<iframe id=\"frame\" sandbox=\"allow-scripts\" srcdoc=\"<body><button id=inframe>Upload</button><script>" +
+        var frame =
+            "<body><button id=inframe>Upload</button><script>" +
             $"document.getElementById('inframe').addEventListener('click', function () {{ var made = {made}; made.type = 'file';" +
             " made.addEventListener('change', function () { note(window === window.parent ? 'as the page' : 'as the frame'); }); note('clicking'); made.click(); });" +
-            "</script></body>\"></iframe>",
+            "</script></body>";
+        using var session = Start(
+            $"<iframe id=\"frame\" {FrameScene.Attributes(kind, frame)}></iframe>",
             "var thePages = document.createElement('input'); $('frame').contentWindow;");
 
         Click(session, "inframe");

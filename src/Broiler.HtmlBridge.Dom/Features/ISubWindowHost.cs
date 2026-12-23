@@ -52,8 +52,11 @@ internal interface ISubWindowHost : IRealmHost, ISubDocumentFactoryHost
     /// </summary>
     JsValue FrameStorage(DomElement container, bool session, IJsRealm realm);
 
-    /// <summary>Whether the document <paramref name="window"/> shows has a different origin from the top-level document.</summary>
-    bool IsWindowCrossOriginToTop(JsValue window);
+    /// <summary>
+    /// Whether the top-level document has another origin for the script of the document <paramref name="window"/>
+    /// shows. A page may read its <c>data:</c> frames, and no <c>data:</c> frame its page.
+    /// </summary>
+    bool IsTopCrossOriginTo(JsValue window);
 
     /// <summary>
     /// Whether the script now running may navigate the top-level window: the page's own script, a
@@ -62,9 +65,8 @@ internal interface ISubWindowHost : IRealmHost, ISubDocumentFactoryHost
     bool MayNavigateTop();
 
     /// <summary>
-    /// Whether the document <paramref name="window"/> shows has a different origin from the document
-    /// whose script is running, judged from the documents' request contexts. The caller loads the
-    /// window's document first.
+    /// Whether the document <paramref name="window"/> shows has another origin for the script that is
+    /// running, judged from the documents' request contexts. The caller loads the window's document first.
     /// </summary>
     bool IsWindowCrossOriginToCurrentScript(JsValue window);
 

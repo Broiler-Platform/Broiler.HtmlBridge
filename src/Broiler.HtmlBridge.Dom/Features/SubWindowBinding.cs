@@ -891,7 +891,7 @@ internal sealed class SubWindowBinding(
         if (!window.IsObject || !_browsingContexts.IsSubWindow(window))
             return _host.MainWindow;
 
-        var view = _host.IsWindowCrossOriginToTop(window) ? CrossOriginTopView() : SameOriginTopView();
+        var view = _host.IsTopCrossOriginTo(window) ? CrossOriginTopView() : SameOriginTopView();
         return view.IsObject ? view : _host.MainWindow;
     }
 

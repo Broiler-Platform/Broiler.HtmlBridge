@@ -97,6 +97,9 @@ internal sealed class ComponentPage : IDisposable
     /// <summary>Where the host shows the page, as the page has scrolled itself.</summary>
     internal (double X, double Y) Scrolled => _session.ViewportScroll;
 
+    /// <summary>The text field with the focus, as a host is told of it.</summary>
+    internal FocusedTextField? Field => _session.FocusedTextField;
+
     /// <summary>Gives the page's window another size.</summary>
     internal ComponentPage Resize(int width, int height)
     {
