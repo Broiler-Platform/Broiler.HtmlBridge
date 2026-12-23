@@ -103,6 +103,14 @@ public sealed partial class DomBridge
             return MovePointer(input, CapturedLevels(input) ?? levels);
         }
 
+        if (input.Kind == PointerInputKind.ContentMoved)
+        {
+            // Not for a pointer that is not on the page, or that an element holds, or will from the next event on.
+            if (_hoverLevels.Count > 0 && _pointerCaptureTarget is null && _pendingPointerCapture is null)
+                UpdateHover(levels, input);
+            return new PointerInputResult(true, false);
+        }
+
         if (input.Kind == PointerInputKind.Up)
         {
             ProcessPendingPointerCapture(input);

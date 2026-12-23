@@ -193,7 +193,7 @@ public class WheelScrollTests
             "<!DOCTYPE html><html id=\"root\" style=\"overflow: hidden\"><body id=\"body\" style=\"overflow: auto\"><div id=\"c\"></div><div id=\"out\"></div></body></html>", "https://example.test/")!;
         session.SettleLoadWindow();
 
-        Assert.Equal(new WheelInputResult(true, false), session.DispatchWheel(new WheelInput(60, 100, 0, 60)));
+        Assert.Equal(new WheelInputResult(true, false), session.DispatchWheel(new WheelInput(60, 100, 0, 60)) with { Scrolled = null });
         Assert.Equal("0/60", PageProbe.OutOf(session.SettleLoadWindow()));
     }
 
@@ -540,6 +540,24 @@ public class WheelScrollTests
         Assert.False(page.TurnLeftWork);
         Assert.Equal(version, page.RenderVersion);
         Assert.Equal((0d, 120d), page.Scrolled);
+    }
+
+    /// <summary>
+    /// What listens for <c>mousewheel</c>, as the event was called once, hears the turn by that name where nothing listens
+    /// for <c>wheel</c>, and can cancel it. An event of a script's own has the name that it has.
+    /// </summary>
+    [Fact]
+    public void TheTurnIsHeardByItsOldName()
+    {
+        using var page = Page("<div id=\"o\"><div id=\"b\" style=\"overflow: auto\"><div id=\"c\"></div></div></div>", "o 20,100,300,200 b 20,100,300,200 c 20,100,900,900",
+            "function hears(target, type) { target.addEventListener(type, function (e) { note(nameOf(this) + ' ' + e.type + ' ' + e.wheelDelta); if (window.held) e.preventDefault(); }); }" +
+            "hears($('b'), 'mousewheel'); hears($('o'), 'wheel'); hears($('o'), 'mousewheel'); document.onmousewheel = function (e) { note('document ' + e.type); }; hears(window, 'wheel');");
+
+        Assert.Equal("b mousewheel -72, o wheel -72, document mousewheel, window wheel -72, 0/60", page.Wheel(100, 200, 0, 60).Ask("at('b')"));
+        Assert.Equal("o wheel undefined, window wheel undefined", page.Do("$('b').dispatchEvent(new Event('wheel', { bubbles: true }))").Notes());
+
+        page.Do("held = true").Wheel(100, 200, 0, 60);
+        Assert.True(page.Turned.DefaultPrevented);
     }
 
     // ── Where a box comes to rest ────────────────────────────────────────────

@@ -135,6 +135,12 @@ internal sealed class ComponentPage : IDisposable
 
     internal ComponentPage Click(double x, double y) => Press(x, y).Release(x, y);
 
+    /// <summary>Moves the pointer off the page.</summary>
+    internal ComponentPage Leave() => Point(new PointerInput(PointerInputKind.Leave, 0, 0));
+
+    /// <summary>Tells the page that something else may be under the pointer by now, which has not moved.</summary>
+    internal ComponentPage Rest(double x, double y) => Point(new PointerInput(PointerInputKind.ContentMoved, x, y));
+
     /// <summary>Presses a key, with a letter's text.</summary>
     internal ComponentPage Key(string key, bool shift = false)
     {
@@ -165,13 +171,15 @@ internal sealed class ComponentPage : IDisposable
     /// does, by what is left to that.
     /// </summary>
     /// <param name="key">The key that is held: <c>Control</c>, <c>Shift</c>, <c>Alt</c> or <c>Meta</c>.</param>
-    internal ComponentPage Wheel(double x, double y, double deltaX, double deltaY, string key = "")
+    /// <param name="goesOn">Whether it goes on with the turn before, as one run of the wheel.</param>
+    internal ComponentPage Wheel(double x, double y, double deltaX, double deltaY, string key = "", bool goesOn = false)
     {
         var (scrollX, scrollY) = Scrolled;
         Turned = _session.DispatchWheel(new WheelInput(x + scrollX, y + scrollY, deltaX, deltaY)
         {
             ScrollX = scrollX,
             ScrollY = scrollY,
+            Continues = goesOn,
             CtrlKey = key == "Control",
             ShiftKey = key == "Shift",
             AltKey = key == "Alt",

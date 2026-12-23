@@ -22,13 +22,44 @@ namespace Broiler.HtmlBridge;
 /// and down at once scrolls one box on both axes, or on the one that it has.
 /// </para>
 /// <para>
-/// <b>What is not modelled:</b> with a wheel that is turned by hand, Chromium has all the turns with less than about half a
-/// second between them scroll the box that the first of them did, so that a list which comes to its end does not take the
-/// page along at once. Here each one is looked at by itself, as those of <c>page.mouse.wheel</c> are.
+/// <b>A run of turns stays with what it began with</b>, as with a wheel that is turned by hand in Chromium, where the host
+/// says that a turn goes on with the last (<see cref="WheelInput.Continues"/>): what scrolls, and what hears it, whatever is
+/// under the pointer by then. Its turns add up before that is snapped to anything. Only the first of them can be cancelled,
+/// unless it was. Then nothing scrolls for it, and each turn after it is looked at by itself and can be cancelled as well,
+/// for a page that takes the wheel for something of its own.
 /// </para>
 /// </remarks>
 public sealed partial class DomBridge
 {
+    /// <summary>A run of turns: the element that hears them, and what scrolls for them.</summary>
+    private sealed class WheelRun(DomElement target, DomElement scroller)
+    {
+        public DomElement Target { get; set; } = target;
+
+        public DomElement Scroller { get; } = scroller;
+
+        /// <summary>
+        /// How far the turns have come on each axis, to a fraction of a pixel and without snapping, and where that left the
+        /// scroller. When it is somewhere else by now, a script has scrolled it since.
+        /// </summary>
+        public (double Reached, double Offset)? Across { get; set; }
+
+        /// <inheritdoc cref="Across"/>
+        public (double Reached, double Offset)? Down { get; set; }
+
+        /// <summary>
+        /// Where a host draws what the scroller moves (<see cref="FindPartMovedBy"/>), with the <see cref="RenderVersion"/>
+        /// of the page and the scroll of its viewport that this is of.
+        /// </summary>
+        public ((double Left, double Top, double Width, double Height)? Place, long Version, double ScrollX, double ScrollY)? Part { get; set; }
+    }
+
+    // The run of the last turn; null when that was cancelled or had nothing to scroll.
+    private WheelRun? _wheelRun;
+
+    // Whether a turn was cancelled since the wheel was at rest.
+    private bool _wheelWasKept;
+
     /// <summary>
     /// Delivers a turn of the wheel to the page's scripts, and scrolls what it is for unless they cancelled it. Answers
     /// whether they did, and how far that leaves the host to scroll the page.
@@ -55,8 +86,92 @@ public sealed partial class DomBridge
             MetaKey = input.MetaKey,
         };
 
+        var version = RenderVersion;
+        var run = input.Continues ? _wheelRun : null;
+        _wheelWasKept &= input.Continues;
+        _wheelRun = null;
+
         // No script may run in a geometry pass, so there is one for the event and one for the scroll. They share a layout
-        // when nothing has changed in between.
+        // when nothing has changed in between. A run is not looked for again, unless what heard it is gone.
+        var levels = run is { Target.IsConnected: true } ? null : LevelsTurnedOver(pointer, ref isHeard);
+        var target = levels is null ? run!.Target : levels[^1].Target;
+        if (IsWheelHeard(target))
+        {
+            isHeard = true;
+            levels ??= LevelsFor(target, pointer);
+            var hit = levels[^1] with { Window = levels[^1].Frame is { } frame ? _subWindows.GetOrCreate(frame) : WindowHandle };
+
+            // It says that it can be cancelled when a listener can: one here, or around the frame that it is in (measured).
+            var cancelable = (run is null || _wheelWasKept) &&
+                levels.Exists(level => IsWheelHeard(level.Target, canCancel: true));
+            if (!FireWheelEvent(hit, pointer, input, cancelable))
+            {
+                _wheelWasKept = true;
+                return new WheelInputResult(true, true);
+            }
+        }
+
+        if (run is null)
+        {
+            // On the page as its listeners have left it.
+            var scroller = WithLayoutGeometryCache(() => ScrolledByTurn(target.IsConnected ? target : HitTestLevels(pointer)[^1].Target, x, y));
+            if (scroller is null)
+                return new WheelInputResult(true, false);
+
+            run = new WheelRun(target, scroller);
+        }
+
+        run.Target = target;
+        _wheelRun = run;
+        if (IsRootOfPage(run.Scroller))
+        {
+            return new WheelInputResult(true, false)
+            {
+                PageDeltaX = IsScrolledByUser(run.Scroller, vertical: false) ? x : 0,
+                PageDeltaY = IsScrolledByUser(run.Scroller, vertical: true) ? y : 0,
+            };
+        }
+
+        // What is gone by now, or is not shown any more, scrolls no more, and nothing does in its place until the run ends
+        // (measured).
+        return run.Scroller.IsConnected && HasBoxToScroll(run.Scroller)
+            ? new WheelInputResult(true, false) { Scrolled = ScrollFor(run, pointer, x, y, version, ref isHeard) }
+            : new WheelInputResult(true, false);
+    }
+
+    /// <summary>
+    /// Scrolls the box or the frame of <paramref name="run"/> by a turn. Answers what part of the page that has moved, when
+    /// nothing else has changed since <paramref name="version"/>.
+    /// </summary>
+    private ScrolledPart? ScrollFor(WheelRun run, PointerInput pointer, double x, double y, long version, ref bool isHeard)
+    {
+        var scroller = run.Scroller;
+        var isAllThatChanges = RenderVersion == version;
+        if (isAllThatChanges && !(run.Part is { } known && known.Version == version && known.ScrollX == pointer.ScrollX && known.ScrollY == pointer.ScrollY))
+            run.Part = (WithLayoutGeometryCache(() => FindPartMovedBy(scroller, pointer)), version, pointer.ScrollX, pointer.ScrollY);
+
+        var (left, top, byX, byY) = WithLayoutGeometryCache(() =>
+        {
+            var (fromLeft, fromTop) = (GetElementScrollOffset(scroller, vertical: false), GetElementScrollOffset(scroller, vertical: true));
+            var (toLeft, toTop) = (OffsetAfterTurn(run, vertical: false, x), OffsetAfterTurn(run, vertical: true, y));
+            var zoom = ScrollZoomOf(scroller);
+            return (toLeft, toTop, (fromLeft - toLeft) * zoom, (fromTop - toTop) * zoom);
+        });
+
+        isHeard |= ScrollByUserTo(scroller, left, top);
+        if (!isAllThatChanges || run.Part is not { } part)
+            return null;
+
+        run.Part = part with { Version = RenderVersion };
+        return part.Place is { } place && (byX != 0 || byY != 0)
+            ? new ScrolledPart(place.Left, place.Top, place.Width, place.Height, byX, byY, IsDocumentElement(scroller))
+            : null;
+    }
+
+    /// <summary>What is under <paramref name="pointer"/>, with the documents of the frames that it is over loaded.</summary>
+    /// <param name="isHeard">Set when one was, whose scripts have run.</param>
+    private List<InputHit> LevelsTurnedOver(PointerInput pointer, ref bool isHeard)
+    {
         var levels = WithLayoutGeometryCache(() => HitTestLevels(pointer));
         for (var loaded = 0; loaded < MaxInputFrameDepth && LoadFrameTurnedOver(levels[^1].Target); loaded++)
         {
@@ -64,41 +179,7 @@ public sealed partial class DomBridge
             levels = WithLayoutGeometryCache(() => HitTestLevels(pointer));
         }
 
-        var target = levels[^1].Target;
-        if (_eventDispatch.IsHeard(target, "wheel", bubbles: true, composed: true))
-        {
-            isHeard = true;
-            var hit = levels[^1] with { Window = levels[^1].Frame is { } frame ? _subWindows.GetOrCreate(frame) : WindowHandle };
-
-            // It says that it can be cancelled when a listener can: one here, or around the frame that it is in (measured).
-            var cancelable = levels.Exists(level => _eventDispatch.IsHeard(level.Target, "wheel", bubbles: true, composed: true, canCancel: true));
-            if (!FireWheelEvent(hit, pointer, input, cancelable))
-                return new WheelInputResult(true, true);
-        }
-
-        // On the page as its listeners have left it.
-        var (scroller, left, top) = WithLayoutGeometryCache(() =>
-        {
-            var found = ScrolledByTurn(target.IsConnected ? target : HitTestLevels(pointer)[^1].Target, x, y);
-            return found is null || IsRootOfPage(found)
-                ? (found, 0, 0)
-                : (found, OffsetAfterTurn(found, vertical: false, x), OffsetAfterTurn(found, vertical: true, y));
-        });
-
-        if (scroller is null)
-            return new WheelInputResult(true, false);
-
-        if (!IsRootOfPage(scroller))
-        {
-            isHeard |= ScrollByUserTo(scroller, left, top);
-            return new WheelInputResult(true, false);
-        }
-
-        return new WheelInputResult(true, false)
-        {
-            PageDeltaX = IsScrolledByUser(scroller, vertical: false) ? x : 0,
-            PageDeltaY = IsScrolledByUser(scroller, vertical: true) ? y : 0,
-        };
+        return levels;
     }
 
     /// <summary>
@@ -113,6 +194,13 @@ public sealed partial class DomBridge
         FireSubDocumentOnload(target);
         return GetContentDocument(target) is not null;
     }
+
+    private static readonly string[] WheelEventTypes = ["wheel", Dom.Features.EventDispatchBinding.LegacyWheelType];
+
+    /// <summary>Whether a turn over <paramref name="target"/> is heard, by either name.</summary>
+    /// <param name="canCancel">Whether only what can cancel it counts.</param>
+    private bool IsWheelHeard(DomElement target, bool canCancel = false) =>
+        WheelEventTypes.Any(type => _eventDispatch.IsHeard(target, type, bubbles: true, composed: true, canCancel));
 
     /// <summary>A trusted <c>wheel</c> at <paramref name="hit"/>'s target. Answers whether it was not cancelled.</summary>
     private bool FireWheelEvent(InputHit hit, PointerInput pointer, WheelInput input, bool cancelable)
@@ -254,21 +342,32 @@ public sealed partial class DomBridge
         GetAxisValue(GetComputedProps(scroller), "overscroll-behavior", vertical)?.Trim().ToLowerInvariant() is "contain" or "none";
 
     /// <summary>
-    /// Where <paramref name="scroller"/> is scrolled to on an axis once a turn has scrolled it by
+    /// Where what <paramref name="run"/> scrolls is scrolled to on an axis once a turn has scrolled it by
     /// <paramref name="distance"/> pixels of the window, as far as it goes.
     /// </summary>
     /// <remarks>
-    /// A <c>zoom</c> makes its own pixels bigger, and a transform does not count (both measured). Where it snaps, it goes on
-    /// to the next place that it can rest at (<see cref="ResolveScrollSnapPosition"/>).
+    /// A <c>zoom</c> makes its own pixels bigger, and a transform does not count (both measured). It comes to rest on a whole
+    /// pixel of the page, and the turns after it go on from where this one really came to. Where it snaps, it goes on to the
+    /// next place that it can rest at (<see cref="ResolveScrollSnapPosition"/>).
     /// </remarks>
-    private double OffsetAfterTurn(DomElement scroller, bool vertical, double distance)
+    private double OffsetAfterTurn(WheelRun run, bool vertical, double distance)
     {
+        var scroller = run.Scroller;
         var offset = GetElementScrollOffset(scroller, vertical);
         if (distance == 0 || !IsScrolledByUser(scroller, vertical))
             return offset;
 
         var (min, max) = ScrollRangeOn(scroller, vertical);
-        return ResolveScrollSnapPosition(scroller, vertical, Math.Clamp(offset + distance / ScrollZoomOf(scroller), min, max), towards: Math.Sign(distance));
+        var zoom = ScrollZoomOf(scroller);
+        var from = (vertical ? run.Down : run.Across) is { } last && AreClose(last.Offset, offset) ? last.Reached : offset;
+        var reached = Math.Clamp(from + distance / zoom, min, max);
+        var whole = Math.Clamp(Math.Round(reached * zoom, MidpointRounding.AwayFromZero) / zoom, min, max);
+        offset = ResolveScrollSnapPosition(scroller, vertical, whole, towards: Math.Sign(distance));
+        if (vertical)
+            run.Down = (reached, offset);
+        else
+            run.Across = (reached, offset);
+        return offset;
     }
 
     /// <summary>

@@ -54,8 +54,8 @@ public static partial class DomBridgeUtils
     /// <c>compositionend</c> have neither.
     /// </remarks>
     internal static readonly string[] InlineEventNames = [.. SvgWrapperEventNames, "beforeinput", "beforetoggle",
-        "cancel", "close", "contextmenu", "formdata", "gotpointercapture", "invalid", "lostpointercapture", "reset",
-        "select", "selectionchange", "slotchange", "wheel"];
+        "cancel", "close", "contextmenu", "formdata", "gotpointercapture", "invalid", "lostpointercapture", "mousewheel",
+        "reset", "select", "selectionchange", "slotchange", "wheel"];
 
     /// <summary>The events whose <c>on…</c> attribute in an element's markup is compiled into a handler.</summary>
     /// <remarks>
