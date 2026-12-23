@@ -326,22 +326,32 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// The size of what contains <paramref name="box"/>, an anchored box: what <c>right</c> and <c>bottom</c> count
-    /// from, and what the box has to fit in.
+    /// from, and what the box has to fit in. It is in the pixels of the box (<see cref="PixelOf"/>).
     /// </summary>
     private (double Width, double Height) ContainingBlockSizeOf(DomElement box)
     {
+        var pixel = PixelOf(box);
         if (FindContainingBlockElement(box) is not { } container)
-            return (_viewportWidth, _viewportHeight);
+            return (WindowInLayout.Width / pixel, WindowInLayout.Height / pixel);
 
         return TryGetBoxToPlaceBy(container, out var geometry)
-            ? (geometry.PaddingBox.Width, geometry.PaddingBox.Height)
+            ? (geometry.PaddingBox.Width / pixel, geometry.PaddingBox.Height / pixel)
             : (FindContainingBlockWidth(box), FindContainingBlockHeight(box));
     }
 
+    /// <summary>How large the window is in the layout, which has all of the page larger while the user has pinched it so.</summary>
+    private System.Drawing.SizeF WindowInLayout => new System.Drawing.SizeF(_viewportWidth, _viewportHeight) * (float)RootUsedZoomBase();
+
     /// <summary>
-    /// <paramref name="anchor"/> as <paramref name="box"/> has to count it: from the box's containing block. The
-    /// registry has it from the positioned ancestor of the anchor, which is something else for a fixed box, and
-    /// for a box further out. Such a box was off by as much as the one is from the other.
+    /// How large a pixel of <paramref name="box"/> is in the layout: a <c>zoom</c> makes it larger. An anchored box is
+    /// placed in its own, as its lengths are in these, and what is written for it is zoomed like those.
+    /// </summary>
+    private double PixelOf(DomElement box) => GetUsedZoomForElement(box) is > 0.0001 and var zoom ? zoom : 1;
+
+    /// <summary>
+    /// <paramref name="anchor"/> as <paramref name="box"/> has to count it: from the box's containing block, and in
+    /// the pixels of the box. The registry has it from the positioned ancestor of the anchor, which is something else for
+    /// a fixed box, and for a box further out. Such a box was off by as much as the one is from the other.
     /// </summary>
     /// <param name="box">The anchored box.</param>
     /// <param name="anchor">The anchor, as the registry has it.</param>
@@ -363,11 +373,11 @@ public sealed partial class DomBridge
         var measuredFrom = FindGeometryContainingBlockAncestor(source);
         var containingBlock = FindContainingBlockElement(box);
         if (ReferenceEquals(measuredFrom, containingBlock))
-            return anchor;
+            return anchor.InPixelsOf(PixelOf(box));
 
         var from = PaddingBoxOriginOf(measuredFrom);
         var to = PaddingBoxOriginOf(containingBlock);
-        return anchor.MovedBy(from.Left - to.Left, from.Top - to.Top);
+        return anchor.MovedBy(from.Left - to.Left, from.Top - to.Top).InPixelsOf(PixelOf(box));
     }
 
     /// <summary>The box that scrolls <paramref name="element"/>, the root element for the page, or null for one that is fixed in the window.</summary>

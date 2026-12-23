@@ -70,6 +70,34 @@ public class PlacedBoxTests
     }
 
     /// <summary>
+    /// A menu that is zoomed is at its button all the same, and its gap to that is zoomed with it: by itself, or with a card
+    /// that both are in.
+    /// </summary>
+    [Theory]
+    [InlineData("zoom: 2; line-height: 1.5", "", "400,556,200,120", "top: 256px; left: 100px; width: 200px; line-height: 1.5")]
+    [InlineData("", "zoom: 2", "400,556,200,120", "top: 256px; left: 100px; width: 200px")]
+    [InlineData("zoom: 2; bottom: calc(anchor(top) + 8px); top: auto", "", "400,364,200,120", "bottom: 584px; left: 100px")]
+    [InlineData("zoom: 2; top: auto; left: auto; position-area: bottom; margin-top: 8px", "", "350,556,200,120", "top: 240px; margin-top: 16px; left: 50px")]
+    [InlineData("zoom: 2; width: anchor-size(width)", "", "400,556,100,120", "top: 256px; left: 100px; width: 100px")]
+    [InlineData("zoom: 2; justify-self: anchor-center; left: 0; right: 0", "", "350,556,200,120", "top: 256px; left: 50px", false)]
+    public void AZoomedMenu(string placed, string card, string at, string drawn, bool isPlaced = true)
+    {
+        using var page = Page(Button + $"<div style=\"{card}\">{Menu(Below + "; " + placed, inside: "")}</div>");
+        var (left, top) = (int.Parse(at.Split(',')[0]), int.Parse(at.Split(',')[1]));
+
+        // The engine centers a box where nothing is scrolled.
+        if (isPlaced)
+        {
+            Assert.Equal(at, page.Ask("told('k')"));
+            Assert.Equal("k 10,10", page.Click(left + 10, top + 10).Notes());
+        }
+
+        page.Do("scrollTo(300, 300)");
+        AnchoredBoxVariableTests.AssertDrawn(drawn, System.Text.RegularExpressions.Regex.Match(page.Rendered, "<div id=\"k\"[^>]* style=\"([^\"]*)").Groups[1].Value);
+        Assert.Equal("k 10,10", page.Click(left + 10, top + 10).Notes());
+    }
+
+    /// <summary>
     /// The menu of an item is at that, in a menu that the bridge has placed as well, however deep they are. It takes no
     /// more layouts than one menu: what is in a box goes along with it.
     /// </summary>

@@ -165,16 +165,16 @@ public sealed partial class DomBridge
 
         var away = ScrolledAway(source, element);
         (across, down) = (across && away.X != 0, down && away.Y != 0);
-        if (!across && !down || !UseSharedLayoutGeometry || !TryGetSharedLayoutGeometry(element, out var laidOut))
+        if (!across && !down || SizeByItself(element) is not { } laidOut)
             return;
 
         var seen = AnchorSeenFrom(element, anchor, defaultAnchor: anchor);
         var style = GetSyncedScopedEngine(element).GetCascadedStyle(element, includeInlineStyle: true);
         var (width, height) = ContainingBlockSizeOf(element);
         if (across)
-            Center("justify-self", "left", "right", (seen.Left + seen.Right) / 2, laidOut.BorderBox.Width, width);
+            Center("justify-self", "left", "right", (seen.Left + seen.Right) / 2, laidOut.Width, width);
         if (down)
-            Center("align-self", "top", "bottom", (seen.Top + seen.Bottom) / 2, laidOut.BorderBox.Height, height);
+            Center("align-self", "top", "bottom", (seen.Top + seen.Bottom) / 2, laidOut.Height, height);
         NotePlaced(element);
 
         void Center(string alignment, string start, string end, double center, double size, double available)

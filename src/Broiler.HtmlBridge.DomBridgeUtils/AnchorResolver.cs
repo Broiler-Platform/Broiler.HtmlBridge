@@ -31,6 +31,9 @@ internal sealed class AnchorInfo(DomElement source, Func<(double Top, double Lef
 
     /// <summary>The same anchor for a box that sees it as much further on.</summary>
     public AnchorInfo MovedBy(double x, double y) => new(source, () => Box with { Left = Left + x, Top = Top + y });
+
+    /// <summary>The same anchor in the pixels of a box of which one is <paramref name="size"/> of these.</summary>
+    public AnchorInfo InPixelsOf(double size) => size == 1 ? this : new(source, () => (Top / size, Left / size, Width / size, Height / size));
 }
 
 public static partial class DomBridgeUtils

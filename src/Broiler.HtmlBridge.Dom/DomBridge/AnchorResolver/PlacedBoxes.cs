@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Globalization;
 using Broiler.Dom;
 using Broiler.Layout;
 using static Broiler.HtmlBridge.DomBridgeUtils;
@@ -166,7 +167,10 @@ public sealed partial class DomBridge
         return default;
     }
 
-    /// <summary>How large <paramref name="box"/>, which the bridge places, is laid out where nothing gives it another size.</summary>
+    /// <summary>
+    /// How large <paramref name="box"/>, which the bridge places, is laid out where nothing gives it another size, in its
+    /// own pixels.
+    /// </summary>
     private SizeF? SizeByItself(DomElement box)
     {
         if (!UseSharedLayoutGeometry || !TryGetSharedLayoutGeometry(box, out var geometry))
@@ -179,7 +183,7 @@ public sealed partial class DomBridge
             : geometry.BorderBox.Size;
         if (_placing is not null)
             _placing.Sizes[source] = size;
-        return size;
+        return size / (float)PixelOf(box);
     }
 
     /// <summary>The boxes that the bridge had placed in the layout that others are now placed by.</summary>
@@ -198,24 +202,53 @@ public sealed partial class DomBridge
         var source = ResolveRenderSource(box);
         var (given, laidOut) = (InsetsOf(box), InsetsInLayout(box));
         var (across, down) = (Between(laidOut.Left, laidOut.Right, given.Left, given.Right), Between(laidOut.Top, laidOut.Bottom, given.Top, given.Bottom));
+        var pixel = PixelOf(box);
         if (_placing is { } placing)
         {
             placing.At[source] = given;
-            placing.Moved[source] = new Shift(across ?? 0, down ?? 0) + MovedWithPlaced(FindContainingBlockElement(box), placing);
+            placing.Moved[source] = new Shift(across * pixel ?? 0, down * pixel ?? 0) + MovedWithPlaced(FindContainingBlockElement(box), placing);
             return;
         }
 
         var (props, withAnchor) = (GetComputedProps(source), _placedByAnchor.GetValueOrDefault(source));
         _placedByAnchor[source] = new Shift(
-            across ?? (FollowedAnchorOf(source, props, vertical: false) is null ? 0 : withAnchor.X),
-            down ?? (FollowedAnchorOf(source, props, vertical: true) is null ? 0 : withAnchor.Y));
+            across * pixel ?? (FollowedAnchorOf(source, props, vertical: false) is null ? 0 : withAnchor.X),
+            down * pixel ?? (FollowedAnchorOf(source, props, vertical: true) is null ? 0 : withAnchor.Y));
 
         static double? Between(double? startWas, double? endWas, double? start, double? end) =>
             (start is null ? endWas - end : start - startWas) is { } distance ? Math.Abs(distance) < 0.01 ? 0 : distance : null;
     }
 
     /// <summary>Notes that the bridge has given <paramref name="box"/> a size, by which the layout engine has to place it.</summary>
-    private void NoteSized(DomElement box) => _placing?.At.TryAdd(ResolveRenderSource(box), default);
+    private void NoteSized(DomElement box)
+    {
+        if (_placing is { } placing)
+            placing.At.TryAdd(ResolveRenderSource(box), default);
+        else
+            _sizedByAnchor.Add(ResolveRenderSource(box));
+    }
+
+    // The boxes that have only a size from the bridge on the page that a host draws.
+    private readonly HashSet<DomElement> _sizedByAnchor = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// What the bridge has written for <paramref name="property"/> of <paramref name="box"/>, of what a host draws, to have
+    /// it at its anchor. It is in the pixels of the box, so a <c>zoom</c> is still to be applied, as to what a box declares.
+    /// </summary>
+    private bool TryGetWrittenForAnchor(DomElement box, string property, out string value)
+    {
+        value = string.Empty;
+        var source = ResolveRenderSource(box);
+        if (!_placedByAnchor.ContainsKey(source) && !_sizedByAnchor.Contains(source) || !AnchoredBoxProperties.Contains(property) ||
+            !BakedInlineStyle(box).TryGetValue(property, out var written))
+        {
+            return false;
+        }
+
+        // A gap to the anchor is a calc(), which cannot be made larger as it is.
+        value = written.Contains('(') && TryCalculatePx(written) is { } pixels ? $"{pixels.ToString(CultureInfo.InvariantCulture)}px" : written;
+        return true;
+    }
 
     /// <summary>The insets that <paramref name="box"/> has been given, on each axis on which they are what places it.</summary>
     private Insets InsetsOf(DomElement box)
@@ -238,15 +271,15 @@ public sealed partial class DomBridge
 
         var container = FindContainingBlockElement(box) is { } around && TryGetSharedLayoutGeometry(around, out var outer)
             ? outer.PaddingBox
-            : new RectangleF(0, 0, _viewportWidth, _viewportHeight);
+            : new RectangleF(default, WindowInLayout);
         var style = GetSyncedScopedEngine(box).GetCascadedStyle(box, includeInlineStyle: true);
-        double Margin(string side) => ResolvePctOrPx(style.GetValueOrDefault("margin-" + side), container.Width);
+        var (border, pixel) = (geometry.BorderBox, PixelOf(box));
+        double Inset(string side, float distance) => distance / pixel - ResolvePctOrPx(style.GetValueOrDefault("margin-" + side), container.Width / pixel);
 
-        var border = geometry.BorderBox;
         return new Insets(
-            given.Left ?? border.Left - container.Left - Margin("left"),
-            given.Top ?? border.Top - container.Top - Margin("top"),
-            given.Right ?? container.Right - border.Right - Margin("right"),
-            given.Bottom ?? container.Bottom - border.Bottom - Margin("bottom"));
+            given.Left ?? Inset("left", border.Left - container.Left),
+            given.Top ?? Inset("top", border.Top - container.Top),
+            given.Right ?? Inset("right", container.Right - border.Right),
+            given.Bottom ?? Inset("bottom", container.Bottom - border.Bottom));
     }
 }

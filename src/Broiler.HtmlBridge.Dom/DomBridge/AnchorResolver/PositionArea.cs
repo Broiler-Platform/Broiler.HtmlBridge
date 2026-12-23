@@ -520,10 +520,11 @@ public sealed partial class DomBridge
 
             // Compute anchor position relative to the scroll container.
             var anchorRelPos = ComputeAnchorRelativeToContainer(anchor, scrollContainer);
-            anchorLeft = anchorRelPos.Left;
-            anchorRight = anchorRelPos.Left + anchor.Width;
-            anchorTop = anchorRelPos.Top;
-            anchorBottom = anchorRelPos.Top + anchor.Height;
+            var pixel = PixelOf(element);
+            anchorLeft = anchorRelPos.Left / pixel;
+            anchorRight = (anchorRelPos.Left + anchor.Width) / pixel;
+            anchorTop = anchorRelPos.Top / pixel;
+            anchorBottom = (anchorRelPos.Top + anchor.Height) / pixel;
 
             // Use scroll content dimensions for the grid edges.
             cbWidth = scrollContentWidth;

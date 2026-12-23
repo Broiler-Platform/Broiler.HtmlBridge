@@ -495,7 +495,10 @@ public sealed partial class DomBridge
 
         var drawn = !_layoutGeometryPassActive;
         if (drawn)
+        {
             _placedByAnchor.Clear();
+            _sizedByAnchor.Clear();
+        }
 
         var hasTopLayer = HasTopLayerElement(projectedRoot);
         var usesAnchors = UsesAnchorPositioning(projectedRoot);
