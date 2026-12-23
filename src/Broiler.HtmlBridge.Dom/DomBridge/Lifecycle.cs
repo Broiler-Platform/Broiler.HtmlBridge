@@ -115,6 +115,7 @@ public sealed partial class DomBridge : IDisposable
         ResetPopovers();
         ResetInertness();
         ResetAutofocus();
+        _preferredSheetSets.Clear();
         ResetScrollSteps();
         ForgetScrolledBoxes();
         ResetSessionHistories();

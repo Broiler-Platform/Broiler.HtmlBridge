@@ -586,6 +586,9 @@ public sealed partial class DomBridge
         // by itself. `null` means no script has chosen, and the authored attribute stands.
         var scriptSetSelected = ScriptChosenOptionSelected(element);
 
+        // And for a sheet of a frame, which is on or off as the page's projection says it of its own (ProjectStyleSheet).
+        bool? isSheetOn = _stampUserActionInMarkup && IsStyleSheetOwner(element) ? IsStyleSheetOn(element) : null;
+
         var serializedSrcDoc = TrySerializeCurrentSrcDoc(element, sourceElement);
         foreach (var attribute in element.Attributes.Values)
         {
@@ -604,6 +607,14 @@ public sealed partial class DomBridge
             if (scriptSetSelected is not null && name.Equals("selected", StringComparison.OrdinalIgnoreCase))
                 continue;
 
+            if (isSheetOn is true)
+            {
+                if (name.Equals("title", StringComparison.OrdinalIgnoreCase) || name.Equals("disabled", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (name.Equals("rel", StringComparison.OrdinalIgnoreCase) && LinkRelIsAlternate(element))
+                    value = "stylesheet";
+            }
+
             if (_stampUserActionInMarkup &&
                 (name.Equals(CssUserActionStateMarkup.AttributeName, StringComparison.OrdinalIgnoreCase) ||
                  name.Equals(CssElementStateMarkup.AttributeName, StringComparison.OrdinalIgnoreCase) ||
@@ -620,6 +631,10 @@ public sealed partial class DomBridge
 
         if (scriptSetValue is not null)
             yield return new("value", scriptSetValue);
+
+        // One that a script has put there stays as it is. With it, the frame differs from its resource.
+        if (isSheetOn is false && !HasAttr(element, "disabled"))
+            yield return new("disabled", string.Empty);
 
         // A frame's live document, serialized for the renderer, carries what the user is doing to its
         // elements as the page's projection does (StampUserActionState); a script's outerHTML does not.
