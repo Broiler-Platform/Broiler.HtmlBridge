@@ -356,8 +356,8 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// The <c>overflow</c> of <paramref name="element"/> on each axis as Chromium uses it. Whether a box clips,
-    /// whether it scrolls and what it lets out of it all go by this.
+    /// The <c>overflow</c> of <paramref name="element"/> on each axis as Chromium computes it. Whether a box clips,
+    /// whether it scrolls, what it lets out of it and what <c>getComputedStyle()</c> says of it all go by this.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -366,20 +366,34 @@ public sealed partial class DomBridge
     /// axis alone (measured; the specification has it <c>hidden</c>).
     /// </para>
     /// <para>
-    /// The bridge's styles leave out what the user agent's sheet gives a modal dialog, a popover and a text area,
-    /// which is <c>auto</c> until the page says otherwise.
+    /// The style engine leaves this to the bridge, as its styles have nothing of the user agent's sheet, which counts
+    /// on an axis the page says nothing of: a modal dialog, a popover and a text area are <c>auto</c>, and a list box
+    /// is <c>scroll</c> on the axis its rows follow each other on and <c>hidden</c> on the other. A text area is never
+    /// <c>visible</c>, even where the page says so (measured).
+    /// </para>
+    /// <para>
+    /// A table does not scroll. It is <c>hidden</c> when that is what it has on both axes, and <c>visible</c> with
+    /// anything else that would make it scroll on one (measured).
     /// </para>
     /// </remarks>
     private (string X, string Y) UsedOverflowOf(DomElement element, Dictionary<string, string> props)
     {
-        var x = Keyword(GetOverflowAxisValue(props, vertical: false));
-        var y = Keyword(GetOverflowAxisValue(props, vertical: true));
-        return (x == "visible" && Scrolls(y) ? "auto" : x, y == "visible" && Scrolls(x) ? "auto" : y);
+        var isTextArea = element.TagName.Equals("textarea", StringComparison.OrdinalIgnoreCase);
+        var (defaultX, defaultY) =
+            isTextArea || HasAttr(element, "popover") || IsModalDialog(element) ? ("auto", "auto")
+            : !IsSelectListBox(element) ? ("visible", "visible")
+            : CssWritingMode.IsVertical(props.GetValueOrDefault("writing-mode")) ? ("scroll", "hidden")
+            : ("hidden", "scroll");
 
-        string Keyword(string? declared) =>
-            !string.IsNullOrWhiteSpace(declared) ? declared.Trim().ToLowerInvariant()
-            : HasAttr(element, "popover") || IsModalDialog(element) || element.TagName.Equals("textarea", StringComparison.OrdinalIgnoreCase) ? "auto"
-            : "visible";
+        var x = Keyword(GetOverflowAxisValue(props, vertical: false), defaultX);
+        var y = Keyword(GetOverflowAxisValue(props, vertical: true), defaultY);
+        if (DisplayOf(props) is "table" or "inline-table" && (Scrolls(x) || Scrolls(y)))
+            return (x, y) is ("hidden", "hidden") ? (x, y) : ("visible", "visible");
+
+        return (x == "visible" && (isTextArea || Scrolls(y)) ? "auto" : x, y == "visible" && (isTextArea || Scrolls(x)) ? "auto" : y);
+
+        static string Keyword(string? declared, string byDefault) =>
+            string.IsNullOrWhiteSpace(declared) ? byDefault : declared.Trim().ToLowerInvariant();
     }
 
     /// <summary>Whether a box with <paramref name="overflow"/> on an axis scrolls there: by the user, or by a script alone when it is <c>hidden</c>.</summary>
