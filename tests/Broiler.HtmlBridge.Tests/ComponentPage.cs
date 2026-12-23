@@ -55,7 +55,6 @@ internal sealed class ComponentPage : IDisposable
         "function focused() { var e = document.activeElement, path = nameOf(e); while (e && e.shadowRoot && e.shadowRoot.activeElement) { e = e.shadowRoot.activeElement; path += '>' + nameOf(e); } return path; }";
 
     private readonly InteractiveSession _session;
-    private readonly RectangleF _size;
     private int _read;
     private int _buttons;
 
@@ -65,11 +64,11 @@ internal sealed class ComponentPage : IDisposable
     /// <param name="head">What is in its head.</param>
     /// <param name="size">How big the page is, when it is bigger than its window: <c>width,height</c>.</param>
     /// <param name="laidOut">Called with each document that is laid out.</param>
+    /// <param name="doctype">Its doctype. Without one it is in quirks mode.</param>
     internal ComponentPage(string body, string boxes = "", string script = "", string head = "", string? size = null,
-        Action<Broiler.Dom.DomDocument>? laidOut = null)
+        Action<Broiler.Dom.DomDocument>? laidOut = null, string doctype = "<!DOCTYPE html>")
     {
         var declared = Boxes(size is null ? boxes : $"{boxes} root 0,0,{size}");
-        _size = declared.GetValueOrDefault("root");
         var engine = new ScriptEngine(new DomBridgeFactory(new DomBridgeSessionOptions
         {
             LayoutViewFactory = () => new DeclaredFrameLayoutView(declared)
@@ -86,7 +85,7 @@ internal sealed class ComponentPage : IDisposable
             FormattableString.Invariant($"['{box.Key}',{box.Value.X},{box.Value.Y},{box.Value.Width},{box.Value.Height}]")));
         var session = engine.ExecuteInteractive(
             [Helpers, script, $"place([{place}], '{(size is null ? "fixed" : "absolute")}');"], [],
-            $"<!DOCTYPE html><html{(size is null ? "" : " id=\"root\"")}><head>{head}</head><body style=\"margin:0\">{body}<div id=\"out\"></div></body></html>",
+            $"{doctype}<html{(size is null ? "" : " id=\"root\"")}><head>{head}</head><body style=\"margin:0\">{body}<div id=\"out\"></div></body></html>",
             PageUrl);
         Assert.NotNull(session);
         _session = session!;
@@ -136,34 +135,6 @@ internal sealed class ComponentPage : IDisposable
 
     internal ComponentPage Click(double x, double y) => Press(x, y).Release(x, y);
 
-    /// <summary>What the host was told of the last turn of the wheel.</summary>
-    internal WheelInputResult Wheel { get; private set; }
-
-    /// <summary>
-    /// Turns the wheel over a point of the page, and scrolls the page by what that leaves, as far as it goes, as a host
-    /// does.
-    /// </summary>
-    internal ComponentPage Turn(double x, double y, double down, double across = 0, bool shift = false, bool goesOn = false)
-    {
-        var (left, top) = Scrolled;
-        Wheel = _session.DispatchWheel(new WheelInput(x, y, across, down) { ScrollX = left, ScrollY = top, ShiftKey = shift, Continues = goesOn });
-        if (Wheel.PageDeltaX != 0 || Wheel.PageDeltaY != 0)
-        {
-            _session.ScrollViewportTo(
-                Math.Clamp(left + Wheel.PageDeltaX, 0, Math.Max(0, _size.Width - 1024)),
-                Math.Clamp(top + Wheel.PageDeltaY, 0, Math.Max(0, _size.Height - 768)));
-        }
-
-        Settle();
-        return this;
-    }
-
-    /// <summary>Moves the pointer off the page.</summary>
-    internal ComponentPage Leave() => Point(new PointerInput(PointerInputKind.Leave, 0, 0));
-
-    /// <summary>Tells the page that something else is under the pointer now, which has not moved.</summary>
-    internal ComponentPage Rest(double x, double y) => Point(new PointerInput(PointerInputKind.ContentMoved, x, y));
-
     /// <summary>Presses a key, with a letter's text.</summary>
     internal ComponentPage Key(string key, bool shift = false)
     {
@@ -179,6 +150,36 @@ internal sealed class ComponentPage : IDisposable
         if (key.Length == 1 && key != " ")
             _session.DispatchText(new TextInput(key));
         _session.DispatchKey(new KeyboardInput(KeyboardInputKind.Up, key, code) { KeyCode = keyCode, ShiftKey = shift });
+        Settle();
+        return this;
+    }
+
+    /// <summary>What the host was told of the last turn of the wheel.</summary>
+    internal WheelInputResult Turned { get; private set; }
+
+    /// <summary>Whether that left the page something to do.</summary>
+    internal bool TurnLeftWork { get; private set; }
+
+    /// <summary>
+    /// Turns the wheel over a point of the window, by so many pixels across and down, and scrolls the page as its host
+    /// does, by what is left to that.
+    /// </summary>
+    /// <param name="key">The key that is held: <c>Control</c>, <c>Shift</c>, <c>Alt</c> or <c>Meta</c>.</param>
+    internal ComponentPage Wheel(double x, double y, double deltaX, double deltaY, string key = "")
+    {
+        var (scrollX, scrollY) = Scrolled;
+        Turned = _session.DispatchWheel(new WheelInput(x + scrollX, y + scrollY, deltaX, deltaY)
+        {
+            ScrollX = scrollX,
+            ScrollY = scrollY,
+            CtrlKey = key == "Control",
+            ShiftKey = key == "Shift",
+            AltKey = key == "Alt",
+            MetaKey = key == "Meta",
+        });
+        TurnLeftWork = _session.HasWorkDueInLoadWindow;
+        if (Turned is not { PageDeltaX: 0, PageDeltaY: 0 })
+            _session.ScrollViewportTo(Math.Max(0, scrollX + Turned.PageDeltaX), Math.Max(0, scrollY + Turned.PageDeltaY));
         Settle();
         return this;
     }

@@ -14,13 +14,6 @@ public enum PointerInputKind
 
     /// <summary>The pointer left the page: the host's view of it, or the host's window.</summary>
     Leave,
-
-    /// <summary>
-    /// The pointer stayed where it is, and something else may be under it: the page scrolled, or a box on it did. What it
-    /// is not over any more and what it is over now hear so, and nothing hears of a move. A host says it once a scroll
-    /// has come to rest, as Chromium does (measured).
-    /// </summary>
-    ContentMoved,
 }
 
 /// <summary>

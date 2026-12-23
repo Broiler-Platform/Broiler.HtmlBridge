@@ -50,13 +50,28 @@ internal static class EventListenerBinding
     /// registration (same listener and capture flag) already exists -- DOM <c>addEventListener</c>.
     /// The caller has already resolved (and, if needed, created) the per-type list.
     /// </summary>
+    /// <param name="passiveByDefault">Whether the listener is passive when it does not say (<see cref="IsPassiveByDefault"/>).</param>
     internal static void AddListener(
-        IJsRealm realm, List<EventListenerRegistration> listeners, JsValue listener, JsValue options)
+        IJsRealm realm, List<EventListenerRegistration> listeners, JsValue listener, JsValue options, bool passiveByDefault = false)
     {
-        var registration = CreateEventListenerRegistration(realm, listener, options);
+        var registration = CreateEventListenerRegistration(realm, listener, options, passiveByDefault);
         if (!HasMatchingEventListener(listeners, registration))
             listeners.Add(registration);
     }
+
+    /// <summary>
+    /// Whether a listener for events of <paramref name="type"/> at <paramref name="target"/>, or at a window when that is
+    /// null, is passive unless it says otherwise, and so cancels nothing (DOM §2.7, the "default passive value"): for
+    /// what scrolls, at the window, the document, its root element and its body.
+    /// </summary>
+    /// <remarks>
+    /// As the element is when the listener is added, measured: one that is made the body later cancels the wheel.
+    /// </remarks>
+    internal static bool IsPassiveByDefault(string type, DomNode? target) =>
+        type is "wheel" or "mousewheel" or "touchstart" or "touchmove" &&
+        (target is null or DomDocument ||
+         DomBridgeUtils.GetOwningDocument(target) is var document &&
+         (ReferenceEquals(target, document.DocumentElement) || ReferenceEquals(target, document.Body)));
 
     /// <summary>
     /// Removes the first registration matching <paramref name="listener"/> and the capture flag from
@@ -92,8 +107,9 @@ internal static class EventListenerBinding
     /// and no list is filed for that type either. An unsupplied third argument is
     /// <see cref="JsValue.Undefined"/>, which the option parsing reads as capture-false.
     /// </remarks>
+    /// <param name="target">The node whose store it is.</param>
     internal static JsValue AddTo(
-        Dictionary<string, List<EventListenerRegistration>> byType, in JsCall call)
+        Dictionary<string, List<EventListenerRegistration>> byType, DomNode target, in JsCall call)
     {
         if (call.Length < 2)
             return JsValue.Undefined;
@@ -105,7 +121,7 @@ internal static class EventListenerBinding
             byType[type] = listeners;
         }
 
-        AddListener(call.Realm, listeners, call[1], call.Length > 2 ? call[2] : JsValue.Undefined);
+        AddListener(call.Realm, listeners, call[1], call.Length > 2 ? call[2] : JsValue.Undefined, IsPassiveByDefault(type, target));
         return JsValue.Undefined;
     }
 
@@ -138,10 +154,9 @@ internal static class EventListenerBinding
     /// — the default, and what the document, form-submission and message-port callers pass — every
     /// registration fires regardless of its capture flag.
     /// </param>
-    /// <param name="passiveByDefault">Whether a listener that does not say so is passive (<see cref="IsPassiveByDefault"/>).</param>
     internal static void InvokeListeners(
         List<EventListenerRegistration> listeners, Action<JsValue> invoke,
-        ref bool immediateStopped, ref bool currentListenerPassive, bool? capturePhase = null, bool passiveByDefault = false)
+        ref bool immediateStopped, ref bool currentListenerPassive, bool? capturePhase = null)
     {
         foreach (var registration in listeners.ToArray())
         {
@@ -159,25 +174,14 @@ internal static class EventListenerBinding
                 listeners.Remove(registration);
             }
 
-            currentListenerPassive = registration.Passive ?? passiveByDefault;
+            currentListenerPassive = registration.Passive;
             try { invoke(registration.Listener); }
             finally { currentListenerPassive = false; }
         }
     }
 
-    /// <summary>
-    /// Whether a listener for <paramref name="type"/> at <paramref name="node"/>, or at the window when that is null, is
-    /// passive unless it says that it is not: one for the wheel or a touch at the window, the document, its root element
-    /// or its body (DOM §2.7, "default passive value"). So is an <c>on…</c> handler there, which cannot say it (measured).
-    /// </summary>
-    internal static bool IsPassiveByDefault(string type, DomNode? node) =>
-        type is "wheel" or "mousewheel" or "touchstart" or "touchmove" &&
-        (node is null or DomDocument || node is DomElement element &&
-            (DomBridgeUtils.IsDocumentElement(element) ||
-             DomBridgeUtils.ParentEl(element) is { } root && DomBridgeUtils.IsDocumentElement(root) && DomBridgeUtils.IsViewportBodyElement(element, root)));
-
     private static EventListenerRegistration CreateEventListenerRegistration(
-        IJsRealm realm, JsValue listener, JsValue options)
+        IJsRealm realm, JsValue listener, JsValue options, bool passiveByDefault)
     {
         if (options.IsObject)
         {
@@ -185,10 +189,10 @@ internal static class EventListenerBinding
                 listener,
                 GetBooleanOption(realm, options, "capture"),
                 GetBooleanOption(realm, options, "once"),
-                realm.GetProperty(options, "passive") is var passive && (passive.IsMissing || passive.IsUndefined) ? null : realm.ToBoolean(passive));
+                GetBooleanOption(realm, options, "passive", passiveByDefault));
         }
 
-        return new EventListenerRegistration(listener, realm.ToBoolean(options));
+        return new EventListenerRegistration(listener, realm.ToBoolean(options), passive: passiveByDefault);
     }
 
     private static bool GetCaptureForRemoval(IJsRealm realm, JsValue options)
@@ -208,9 +212,10 @@ internal static class EventListenerBinding
     /// indexer answered a CLR <see langword="null"/>, so <see cref="JsValue.IsNullish"/> is exactly the
     /// three cases the engine-typed test named: absent, <c>null</c> and <c>undefined</c>.
     /// </remarks>
-    private static bool GetBooleanOption(IJsRealm realm, JsValue options, string name)
+    /// <param name="unlessSaid">What it is when it is absent or <c>undefined</c>; <c>null</c> is false.</param>
+    private static bool GetBooleanOption(IJsRealm realm, JsValue options, string name, bool unlessSaid = false)
     {
         var value = realm.GetProperty(options, name);
-        return !value.IsNullish && realm.ToBoolean(value);
+        return value.IsNullish ? unlessSaid && !value.IsNull : realm.ToBoolean(value);
     }
 }

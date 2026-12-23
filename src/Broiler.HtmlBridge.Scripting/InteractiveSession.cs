@@ -119,40 +119,43 @@ public sealed class InteractiveSession : IDisposable
     }
 
     /// <summary>
-    /// Delivers a turn of the user's wheel to the page: its scripts hear a trusted <c>wheel</c> event, and unless one of
-    /// them cancels it, the innermost box or frame under the pointer that can still go that way scrolls. What none of
-    /// them takes is the page's, which the host scrolls: by <see cref="WheelInputResult.PageDeltaX"/> and
-    /// <see cref="WheelInputResult.PageDeltaY"/>, and says so with <see cref="ScrollViewportTo"/>.
+    /// Delivers a user's turn of the mouse wheel over the page: to its scripts, as a trusted <c>wheel</c> event that they
+    /// can cancel, and then to the box or the frame under the pointer that has some way left to go, and to what is around
+    /// that once it has none. Answers how far the host is to scroll the page itself, when the turn is for that.
     /// </summary>
     /// <remarks>
-    /// A box or a frame has scrolled when this returns, and hears its <c>scroll</c> as a task the host's next steps run.
-    /// What that and the event change is seen by <see cref="RenderVersion"/>, as after a move. When it is only that what
-    /// is in the box moved, <see cref="WheelInputResult.Scrolled"/> says by how much. A page that listens for none of
-    /// these is given no task, and so no step.
+    /// <para>
+    /// The page's own viewport stays the host's to scroll, by <see cref="WheelInputResult.PageDeltaX"/> and
+    /// <see cref="WheelInputResult.PageDeltaY"/> and with <see cref="ScrollViewportTo"/> as ever. Both are 0 when it is not
+    /// to scroll. Where there is no page to give the turn to, all of it is left to the host.
+    /// </para>
+    /// <para>
+    /// A box or a frame that has scrolled is drawn from a new document: read it with <see cref="CurrentHtml"/> when
+    /// <see cref="RenderVersion"/> says so. Its scripts hear <c>scroll</c> and <c>scrollend</c> in a task the host's next
+    /// steps run, and what the listeners of <c>wheel</c> scheduled is due then, as after <see cref="DispatchPointer"/>. A
+    /// page that listens for none of these is given no task, and so no step.
+    /// </para>
     /// </remarks>
     public WheelInputResult DispatchWheel(WheelInput input)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_bridge is not DomBridge bridge)
-            return WheelInputResult.NotDelivered(input);
+            return new WheelInputResult(false, false) { PageDeltaX = input.DeltaX, PageDeltaY = input.DeltaY };
 
         WheelInputResult result;
-        bool heard;
+        bool isHeard;
         ScriptEngine.StartTask(bridge);
         try
         {
-            result = bridge.DispatchWheelInput(input, out heard);
-            var version = bridge.RenderVersion;
+            result = bridge.DispatchWheelInput(input, out isHeard);
             _microTasks.Drain();
-            if (bridge.RenderVersion != version)
-                result = result with { Scrolled = null };
         }
         finally
         {
             ScriptEngine.EndTask(bridge);
         }
 
-        if (heard)
+        if (isHeard)
             _horizonMs = Math.Max(_horizonMs, bridge.VirtualNowMs + DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs);
         return result;
     }

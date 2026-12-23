@@ -421,6 +421,7 @@ public sealed partial class DomBridge
         // The scrolling area is at least the padding-box (client) extent, and the
         // scrollable overflow region includes the container's end padding.
         var max = vertical ? (double)paddingBox.Height : paddingBox.Width;
+        var fillsWindow = vertical && !SelectsStandardsMode() && GetOuterFrameElement(element) is not null;
         if (IsDocumentElement(element) && ViewOf(element) is { } view)
         {
             var viewport = vertical ? view.Down : view.Across;
@@ -432,7 +433,7 @@ public sealed partial class DomBridge
             if (vertical && GetOuterFrameElement(element) is not null)
                 start -= 3 * Math.Max(0, start - origin);
 
-            max = Math.Max(viewport.Length, reversedOrigin - start);
+            max = fillsWindow && FillsWindow(element, box) ? viewport.Length : Math.Max(viewport.Length, reversedOrigin - start);
             if (reversed)
                 max = Math.Max(max, viewport.End - origin);
             (origin, reversedOrigin) = (start, viewport.End);
@@ -453,7 +454,7 @@ public sealed partial class DomBridge
 
         foreach (var (descendant, inFlow) in EnumerateScrollableOverflowDescendants(element, vertical))
         {
-            if (!TryGetSharedLayoutGeometry(descendant, out var childBox))
+            if (!TryGetSharedLayoutGeometry(descendant, out var childBox) || fillsWindow && FillsWindow(descendant, childBox))
                 continue;
 
             if (inFlow || !reversed)
@@ -488,6 +489,17 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
+    /// Whether <paramref name="element"/>, in a frame on a page in quirks mode, is a root or a body that is as high as it is to
+    /// fill its viewport. The layout engine takes the window of the page for that (<c>CssBox</c>), in each frame too, where a
+    /// short document went on into nothing. So what is in it counts, but for text that is directly there, of which the layout
+    /// does not say where it ends.
+    /// </summary>
+    private bool FillsWindow(DomElement element, Broiler.Layout.BoxGeometry box) =>
+        (IsDocumentElement(element) || IsViewportBodyElement(element, GetOwningDocumentElement(element))) &&
+        box.BorderBox.Height <= _viewportHeight && IsAutoLength(GetComputedProps(element).GetValueOrDefault("height")) &&
+        !element.ChildNodes.Any(static node => node is DomText text && !string.IsNullOrWhiteSpace(text.Data));
+
+    /// <summary>
     /// Whether this axis's scroll coordinates run backwards — the axis grows toward smaller physical
     /// coordinates, so its scroll offsets are negative and its content overflows toward the physical
     /// start edge.
@@ -504,28 +516,13 @@ public sealed partial class DomBridge
     /// asking for the keyword made <c>direction: rtl</c> alone count for nothing. The viewport runs as the
     /// body does, not as the root element (CSS Writing Modes 4 §8, "the principal writing mode"; measured).
     /// </para>
-    /// <para>
-    /// A flex box whose items follow each other backwards has the first of them at the other end, and overflows at this
-    /// one. So a chat with <c>flex-direction: column-reverse</c> shows its end, and is scrolled up from there (measured).
-    /// The layout has <c>row-reverse</c> overflow to the left from right to left as well, where Chromium has it the other
-    /// way, and <c>wrap-reverse</c> not at all, so that does not count here.
-    /// </para>
     /// </remarks>
     private bool AxisUsesReversedScrollDirection(DomElement element, bool vertical)
     {
-        var isViewport = IsDocumentElement(element);
-        if (isViewport)
+        if (IsDocumentElement(element))
             element = DomBridgeUtils.FindBodyElement(element) ?? element;
 
-        var props = GetComputedProps(element);
-        var writingMode = CssWritingMode.Normalize(props.GetValueOrDefault("writing-mode"));
-        if (!isViewport && !CssWritingMode.IsVertical(writingMode) && DisplayOf(props) is "flex" or "inline-flex" &&
-            (props.GetValueOrDefault("flex-direction") ?? props.GetValueOrDefault("flex-flow")) is { } direction &&
-            direction.Contains(vertical ? "column-reverse" : "row-reverse", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
+        var writingMode = CssWritingMode.Normalize(GetComputedProps(element).GetValueOrDefault("writing-mode"));
         return vertical == CssWritingMode.IsVertical(writingMode)
             ? IsRightToLeft(element)
             : writingMode is "vertical-rl" or "sideways-rl";

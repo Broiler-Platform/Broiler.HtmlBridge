@@ -103,14 +103,6 @@ public sealed partial class DomBridge
             return MovePointer(input, CapturedLevels(input) ?? levels);
         }
 
-        if (input.Kind == PointerInputKind.ContentMoved)
-        {
-            // Not for a pointer that is not on the page, or that an element holds.
-            if (_hoverLevels.Count > 0 && CapturedLevels(input) is null)
-                UpdateHover(levels, input);
-            return new PointerInputResult(true, false);
-        }
-
         if (input.Kind == PointerInputKind.Up)
         {
             ProcessPendingPointerCapture(input);
@@ -803,7 +795,7 @@ public sealed partial class DomBridge
             _ when isPointerEvent => -1,
             _ => 0,
         };
-        DefineMouseEventMembers(evt, hit, input, detail, button, related, movementX, movementY);
+        DefineMouseMembers(realm, evt, hit, input, detail, button, related, movementX, movementY);
 
         if (isPointerEvent)
         {
@@ -827,11 +819,10 @@ public sealed partial class DomBridge
         return DispatchTrusted(hit, evt);
     }
 
-    /// <summary>Gives <paramref name="evt"/> what every event of the mouse at <paramref name="hit"/> says: where it is, by each corner that a script counts from, and what is held down.</summary>
-    private void DefineMouseEventMembers(JsValue evt, InputHit hit, PointerInput input, int detail = 0, int button = 0,
+    /// <summary>Gives <paramref name="evt"/>, at <paramref name="hit"/>'s target, what every <c>MouseEvent</c> says of <paramref name="input"/>.</summary>
+    private void DefineMouseMembers(IJsRealm realm, JsValue evt, InputHit hit, PointerInput input, int detail, int button,
         DomElement? related = null, double movementX = 0, double movementY = 0)
     {
-        var realm = Realm;
         var (x, y) = hit.PointOf(input);
         var clientX = hit.InFrame ? x : x - input.ScrollX;
         var clientY = hit.InFrame ? y : y - input.ScrollY;

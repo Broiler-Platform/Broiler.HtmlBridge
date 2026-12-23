@@ -8,15 +8,12 @@ namespace Broiler.HtmlBridge.Dom.Runtime;
 /// A listener registration with identity independent of its callback and options.
 /// Dispatch snapshots share its removal state; re-adding a callback creates a new registration.
 /// </summary>
-internal sealed class EventListenerRegistration(JsValue listener, bool capture, bool once = false, bool? passive = null)
+internal sealed class EventListenerRegistration(JsValue listener, bool capture, bool once = false, bool passive = false)
 {
     public JsValue Listener { get; } = listener;
     public bool Capture { get; } = capture;
     public bool Once { get; } = once;
-
-    /// <summary>Whether it cannot cancel an event; null when it does not say (<see cref="Features.EventListenerBinding.IsPassiveByDefault"/>).</summary>
-    public bool? Passive { get; } = passive;
-
+    public bool Passive { get; } = passive;
     public bool Removed { get; set; }
 }
 
@@ -45,6 +42,12 @@ internal sealed class InlineStyleRuntimeState
     // held a handle on their own side and converted only at this map. EventListenerRegistration, above,
     // is a different declaration in the same file; this map's type never depended on it.
     public Dictionary<string, JsValue> InlineEventHandlers { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The events whose handler above is passive, or null for none, as on nearly every element: a script set it where
+    /// a listener would have been (<c>EventListenerBinding.IsPassiveByDefault</c>).
+    /// </summary>
+    public HashSet<string>? PassiveEventHandlers { get; set; }
 
     /// <summary>
     /// Inline-style property names last written through the JS <c>element.style</c> /

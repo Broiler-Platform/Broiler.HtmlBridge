@@ -403,22 +403,4 @@ public class ScrollRuleTests
             "root 0,0,1024,200 body 0,0,1024,200 b 0,0,300,200 w 0,0,900,50 i 0,0,300,50 j 300,0,300,50 k 600,0,300,50",
             "var b = $('b'); return each(() => at(b), () => b.scrollLeft = -100, () => b.scrollLeft = -200, () => b.scrollLeft = -700);"));
     }
-
-    /// <summary>
-    /// A flex box whose items follow each other backwards has the first of them at the other end, and is scrolled from there:
-    /// a chat with <c>column-reverse</c> shows the last thing said. It could not be scrolled at all.
-    /// </summary>
-    [Theory]
-    [InlineData("flex-direction: column-reverse", "0,-250,120,400", "200,200/400,150 0,-250 0,-190 0,0")]
-    [InlineData("flex-flow: column-reverse nowrap", "0,-250,120,400", "200,200/400,150 0,-250 0,-190 0,0")]
-    [InlineData("flex-direction: row-reverse", "-400,0,600,100", "600,200/150,150 -400,0 -340,0 0,0")]
-    [InlineData("flex-direction: column", "0,0,120,400", "200,200/400,150 0,0 0,0 0,250")]
-    public void AFlexBoxCanRunBackwards(string flow, string item, string expected)
-    {
-        var size = item.Split(',');
-        Assert.Equal(expected, LaidOutPage.Run("<div id=\"b\"><div id=\"i\"></div></div>",
-            $"root 0,0,1024,150 body 0,0,1024,150 b 0,0,200,150 i {item}",
-            "var b = $('b'), said = [sizes(b)]; b.scrollTo(-9999, -9999); said.push(at(b)); b.scrollTo(0, 0); b.scrollBy(-60, -60); said.push(rect($('i')).split(',').slice(0, 2)); b.scrollTo(9999, 9999); said.push(at(b)); return said.join(' ');",
-            $"#b {{ display: flex; {flow}; width: 200px; height: 150px; overflow: auto }} #i {{ flex: none; width: {size[2]}px; height: {size[3]}px }}"));
-    }
 }

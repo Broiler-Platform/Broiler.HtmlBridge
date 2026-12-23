@@ -37,6 +37,22 @@ public class ScrollLayoutTests
         Assert.Equal(layouts, page.Layouts);
     }
 
+    /// <summary>Nor does the user with the wheel, in the box or on the page, whether a script hears of that or not.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("['wheel', 'scroll'].forEach(function (type) { $('b').addEventListener(type, function () {}); });")]
+    public void ATurnOfTheWheelLaysNothingOut(string script)
+    {
+        using var page = Page();
+        page.Do(script).Wheel(100, 200, 0, 60);
+        var layouts = page.Layouts;
+
+        page.Wheel(100, 200, 0, 60).Wheel(100, 200, 0, -20).Wheel(600, 200, 0, 60);
+
+        Assert.Equal(layouts, page.Layouts);
+        Assert.Equal("60/100", page.Ask("at('b')"));
+    }
+
     /// <summary>
     /// The page is drawn over that layout as well, whatever changes, but for what is in the box or around it. That can
     /// leave the box further than its content goes, unless it only comes in: a list grows without another layout.
