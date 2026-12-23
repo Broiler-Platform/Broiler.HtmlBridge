@@ -743,5 +743,5 @@ public sealed partial class DomBridge
     private DomElement? AnchorNamed(DomElement element, string name) =>
         element.OwnerDocument.Descendants().OfType<DomElement>().LastOrDefault(candidate =>
             GetComputedProps(candidate).GetValueOrDefault("anchor-name") is { } names &&
-            names.Split(',', StringSplitOptions.TrimEntries).Contains(name, StringComparer.Ordinal));
+            names.Split(',', StringSplitOptions.TrimEntries).Contains(name, StringComparer.Ordinal) && HasBox(candidate));
 }

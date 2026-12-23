@@ -20,7 +20,8 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// Registers every anchor of the page, those of the style sheets and those of <c>style</c> attributes, in the
-    /// order of the page: of several with one name the last counts, for a box that can use them all.
+    /// order of the page: of several with one name the last counts, for a box that can use them all. One that is not
+    /// displayed is none: the button for a phone does not take the menu from the one that is shown (Chromium, measured).
     /// </summary>
     private void BuildAnchorRegistry(Dictionary<string, AnchorInfo> registry)
     {
@@ -33,7 +34,7 @@ public sealed partial class DomBridge
 
             var anchorName = BakedInlineStyle(el).GetValueOrDefault("anchor-name") ??
                              CollectMatchedRuleProperties(el).GetValueOrDefault("anchor-name");
-            if (string.IsNullOrWhiteSpace(anchorName))
+            if (string.IsNullOrWhiteSpace(anchorName) || !HasBox(ResolveRenderSource(el)))
                 continue;
 
             var box = ComputeElementBox(el);

@@ -96,6 +96,20 @@ public class AnchoredBoxContainerTests
                 body, "", "card2 50,340,300,200 anc2 60,360,80,30"));
     }
 
+    /// <summary>Of two buttons with one name, one that is not displayed does not count, as the one for another width of the window.</summary>
+    [Theory]
+    [InlineData("", "calc(90px + 8px)", "30px")]
+    [InlineData("#anc2 { display: none }", "calc(170px + 8px)", "120px")]
+    [InlineData("#wrap { display: none }", "calc(170px + 8px)", "120px")]
+    [InlineData("#anc2 { visibility: hidden }", "calc(90px + 8px)", "30px")]
+    [InlineData("#wrap { display: none } #anc { display: none }", "auto", "auto")]
+    public void AnAnchorThatIsNotDisplayedIsNone(string css, string top, string left) =>
+        AssertDrawn(
+            $"top: {top}; left: {left}",
+            Drawn(
+                "#q { top: calc(anchor(--a bottom) + 8px); left: anchor(--a left) } #anc2 { position: absolute; left: 10px; top: 20px; width: 80px; height: 30px; anchor-name: --a } " + css,
+                Card(Anchor + "<div id=\"wrap\"><div id=\"anc2\"></div></div>" + Box), "", "anc2 30,60,80,30"));
+
     /// <summary>
     /// A fixed box follows the anchor of its <c>position-anchor</c> to where that is scrolled, by the page and by the
     /// boxes that the anchor is laid out in. Any other anchor counts where it is laid out.
