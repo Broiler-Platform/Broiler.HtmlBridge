@@ -224,6 +224,7 @@ TYPE Broiler.HtmlBridge.WheelInput : System.IEquatable<Broiler.HtmlBridge.WheelI
   method System.String ToString()
   method System.Void Deconstruct(ref System.Double, ref System.Double, ref System.Double, ref System.Double)
   property System.Boolean AltKey { get; set; }
+  property System.Boolean Continues { get; set; }
   property System.Boolean CtrlKey { get; set; }
   property System.Boolean MetaKey { get; set; }
   property System.Boolean ShiftKey { get; set; }

@@ -28,6 +28,19 @@ public readonly record struct WheelInput(double X, double Y, double DeltaX, doub
     /// </summary>
     public double PixelsPerNotch { get; init; } = 100;
 
+    /// <summary>
+    /// Whether the turn goes on with the last one, as one run of the wheel. A run scrolls what its first turn did: a list
+    /// that comes to its end does not take the page along, and a page that is on its way is not held up by a list that comes
+    /// under the pointer.
+    /// </summary>
+    /// <remarks>
+    /// That is for the host to say, which knows the time. In Chromium a run ends with a pause of half a second, with a move
+    /// of the pointer by 10 pixels from where it began, and with a change of the modifier keys (measured with a wheel turned
+    /// by hand). A turn that moved nothing begins none, which the host knows of the page alone: when that was to scroll and
+    /// is at its end, the next turn does not go on with that one.
+    /// </remarks>
+    public bool Continues { get; init; }
+
     /// <summary>The buttons held, as <c>MouseEvent.buttons</c>' bit mask: 1 main, 2 secondary, 4 middle.</summary>
     public int Buttons { get; init; }
 
