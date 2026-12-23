@@ -114,6 +114,9 @@ internal interface ISubWindowHost : IRealmHost, ISubDocumentFactoryHost
     /// <summary>The current scroll offset of an element along one axis (px).</summary>
     double GetElementScrollOffset(DomElement element, bool vertical);
 
+    /// <summary>Where the page itself is scrolled to along one axis (px).</summary>
+    double PageScrollOffset(bool vertical);
+
     /// <summary>Applies a scroll offset to an element (the sub-window scroll/scrollTo/scrollBy path).
     /// Wraps the bridge's scroll setter with the sub-window's fixed <c>clamp: false</c>.</summary>
     void SetElementScroll(DomElement element, double? left, double? top, bool relative, string? behavior);

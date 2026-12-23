@@ -410,7 +410,7 @@ public sealed partial class DomBridge
             if (name is null || string.Equals(name, rootName, System.StringComparison.Ordinal))
                 continue;
 
-            var (l, t, w, h) = DocumentRectOf(element);
+            var (l, t, w, h) = CapturedRectOf(element);
             (l, t) = ToSnapshotContainingBlockCoordinates(element, l, t);
             // Snapshot the old content now, before the update callback mutates (or removes) the
             // element — the "old" image must show its pre-callback state.
@@ -462,7 +462,7 @@ public sealed partial class DomBridge
     /// Converts a captured rect's origin from the live layout's document coordinates into the
     /// snapshot containing block — i.e. subtracts the page scroll.
     /// <para>
-    /// The old and new captures both call <see cref="DocumentRectOf"/>, but at
+    /// The old and new captures both call <see cref="CapturedRectOf"/>, but at
     /// different moments against different layouts, and only one of them has the scroll folded in.
     /// The new capture runs on the render projection, where the scroll is already baked into box
     /// positions; the old one runs during script, against a layout where it is not. So a page that
@@ -480,8 +480,8 @@ public sealed partial class DomBridge
     /// <c>new-content-transform-position-fixed</c> falls from 100% to 98.73%.
     /// </para>
     /// <para>
-    /// Only the page scroll is subtracted, which is what these tests exercise and what the render
-    /// bake accounts for. An element inside a scrolled sub-container is not adjusted here.
+    /// Only the page scroll is subtracted. How far the boxes that the element is in are scrolled is in the
+    /// rect already.
     /// </para>
     /// </summary>
     private (double Left, double Top) ToSnapshotContainingBlockCoordinates(DomElement element, double left, double top)
@@ -492,6 +492,21 @@ public sealed partial class DomBridge
         return (left - GetElementScrollOffset(documentElement, vertical: false),
                 top - GetElementScrollOffset(documentElement, vertical: true));
     }
+
+    /// <summary>
+    /// Where <paramref name="element"/> is on the page, with the boxes around it as they are scrolled: as a host draws it, so
+    /// that the copy that is animated starts and ends over it. The page of the WPT runner has that in its layout.
+    /// </summary>
+    private (double Left, double Top, double Width, double Height) CapturedRectOf(DomElement element) =>
+        WithLayoutGeometryCache(() =>
+        {
+            var rect = DocumentRectOf(element);
+            if (_anchorPassAppliedToLiveTree)
+                return rect;
+
+            var shift = Shifts.AsDrawn(this, 0, 0).Of(ResolveRenderSource(element));
+            return (rect.Left + shift.X, rect.Top + shift.Y, rect.Width, rect.Height);
+        });
 
     private bool HasFixedPositionAncestorOrSelf(DomElement element)
     {

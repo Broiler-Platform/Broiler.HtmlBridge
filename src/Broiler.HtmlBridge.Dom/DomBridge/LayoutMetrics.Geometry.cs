@@ -516,6 +516,14 @@ public sealed partial class DomBridge
             var frameElement = GetOuterFrameElement(documentElement);
             if (frameElement != null)
             {
+                // The box that the layout at hand has for the frame says it, however that is sized. Its styles say it in
+                // pixels alone: a frame as wide as half the page, or as its row leaves room for, had the page's viewport.
+                if (_sharedGeometrySnapshot is not null && TryGetLaidOutBox(frameElement, out var laidOut) &&
+                    (vertical ? laidOut.ContentBox.Height : laidOut.ContentBox.Width) is > 0 and var length)
+                {
+                    return length / ZoomOfFrame(frameElement);
+                }
+
                 var frameProps = GetComputedProps(frameElement);
                 var frameLength = ParseCssLengthToPixelsWithViewport(
                     frameProps.GetValueOrDefault(vertical ? "height" : "width"),

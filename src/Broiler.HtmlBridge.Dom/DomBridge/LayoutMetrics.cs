@@ -202,9 +202,10 @@ public sealed partial class DomBridge
         // single division by the element's own zoom recovers the offset-parent-relative
         // value for the common, middle-ancestor-zoom, and own-zoom cases alike.
         //
-        // A box that sticks is that much further from its offset parent (measured). What sticks around it takes both along.
-        var stuck = Shifts.ForScripts(this).OwnStickyShiftOf(element);
-        var distance = elementEdge - parentEdge + (vertical ? stuck.Y : stuck.X);
+        // A box that sticks is that much further from its offset parent, and so is one that goes with an anchor (measured).
+        // What sticks around it takes both along.
+        var own = Shifts.ForScripts(this).OwnShiftOf(element);
+        var distance = elementEdge - parentEdge + (vertical ? own.Y : own.X);
         var zoom = GetUsedZoomForElement(element);
         offset = zoom > 0.0001 ? distance / zoom : distance;
         return true;
@@ -402,10 +403,18 @@ public sealed partial class DomBridge
         if (IsDocumentElement(element) && ViewOf(element) is { } view)
         {
             var viewport = vertical ? view.Down : view.Across;
-            max = Math.Max(viewport.Length, reversedOrigin - viewport.Start);
+            var start = viewport.Start;
+
+            // The layout has a document that begins with a margin start that far above its frame, what is in it twice as far
+            // too high, and each box in it one margin too short: its end is three of them further down. This goes when
+            // Broiler.Layout keeps the margin in the frame, as it does unreleased. Then nothing is above the frame.
+            if (vertical && GetOuterFrameElement(element) is not null)
+                start -= 3 * Math.Max(0, start - origin);
+
+            max = Math.Max(viewport.Length, reversedOrigin - start);
             if (reversed)
                 max = Math.Max(max, viewport.End - origin);
-            (origin, reversedOrigin) = (viewport.Start, viewport.End);
+            (origin, reversedOrigin) = (start, viewport.End);
         }
 
         var endPadding = vertical

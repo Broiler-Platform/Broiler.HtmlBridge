@@ -572,9 +572,8 @@ public sealed partial class DomBridge
     private (double MinLeft, double MaxLeft, double MinTop, double MaxTop) GetScrollBounds(DomElement element)
     {
         var isRoot = IsViewportElementForMetrics(element);
-        var (clientWidth, clientHeight) = ScrollportSizeOf(element, isRoot);
-        var maxLeft = Math.Max(0, GetScrollWidthForDomElement(element, isRoot) - clientWidth);
-        var maxTop = Math.Max(0, GetScrollHeightForDomElement(element, isRoot) - clientHeight);
+        var maxLeft = Math.Max(0, GetScrollWidthForDomElement(element, isRoot) - GetClientWidthForDomElement(element, isRoot));
+        var maxTop = Math.Max(0, GetScrollHeightForDomElement(element, isRoot) - GetClientHeightForDomElement(element, isRoot));
 
         // Shared with the overflow-extent measurement, which has to agree with this about which way
         // each axis grows — see AxisUsesReversedScrollDirection.
@@ -587,17 +586,6 @@ public sealed partial class DomBridge
         var boundedMaxTop = usesNegativeTop ? 0 : maxTop;
         return (minLeft, boundedMaxLeft, minTop, boundedMaxTop);
     }
-
-    /// <summary>
-    /// The size, in its own pixels, <paramref name="element"/> shows its content in. A frame's viewport is as big as the
-    /// frame is laid out, which its style need not say: it was taken to be as big as the page's then, and scrolled less
-    /// far for it than it goes.
-    /// </summary>
-    private (double Width, double Height) ScrollportSizeOf(DomElement element, bool isRoot) =>
-        WithLayoutGeometryCache(() =>
-            IsDocumentElement(element) && !IsRootOfPage(element) && ViewportOf(element) is var viewport
-                ? (viewport.Width, viewport.Height)
-                : (GetClientWidthForDomElement(element, isRoot), GetClientHeightForDomElement(element, isRoot)));
 
     private bool CanProgrammaticallyScrollSelectListBox(DomElement element, bool vertical)
     {

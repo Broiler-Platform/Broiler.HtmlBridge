@@ -117,9 +117,17 @@ public sealed partial class DomBridge
             return around.Stuck + OwnShiftOf(element, around, out _);
         }
 
-        /// <summary>How far <paramref name="element"/> itself sticks from where the layout has it, before any transform.</summary>
-        public Shift OwnStickyShiftOf(DomElement element) =>
-            IsSticky(_bridge.GetComputedProps(element)) ? StickyShiftOf(element, Around(element)) : default;
+        /// <summary>
+        /// How far <paramref name="element"/> itself is from where the layout has it in what it is in: it sticks, by as much
+        /// before any transform, or it goes with an anchor.
+        /// </summary>
+        public Shift OwnShiftOf(DomElement element)
+        {
+            var props = _bridge.GetComputedProps(element);
+            return IsSticky(props) ? StickyShiftOf(element, Around(element))
+                : _boxesAreScrolled && _bridge.ClipEscapeOf(element, props) != ClipEscape.None ? WithAnchor(element, Around(element))
+                : default;
+        }
 
         private Shift StickyShiftOf(DomElement element, Content around) =>
             around.Scroller is { } scroller ? _bridge.StickyShiftOf(element, scroller, around.TakenAlong, Drawn) : default;
@@ -382,11 +390,13 @@ public sealed partial class DomBridge
             return (0, 0, GetViewportReferenceLength(root, vertical: false), GetViewportReferenceLength(root, vertical: true), 1);
 
         var box = geometry.ContentBox;
-        var zoom = GetUsedZoomForElement(frame) / RootUsedZoomBase();
-        if (zoom <= 0.0001)
-            zoom = 1;
+        var zoom = ZoomOfFrame(frame);
         return (box.Left, box.Top, box.Width / zoom, box.Height / zoom, zoom);
     }
+
+    /// <summary>How many pixels of the layout one is of the document that <paramref name="frame"/> shows.</summary>
+    private double ZoomOfFrame(DomElement frame) =>
+        GetUsedZoomForElement(frame) / RootUsedZoomBase() is > 0.0001 and var zoom ? zoom : 1;
 
     /// <summary>How far what is in <paramref name="scroller"/> is shifted by where that is scrolled to.</summary>
     private Shift ScrollShiftIn(DomElement scroller)

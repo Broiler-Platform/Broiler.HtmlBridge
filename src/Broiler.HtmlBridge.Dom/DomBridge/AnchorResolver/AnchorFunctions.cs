@@ -231,6 +231,20 @@ public sealed partial class DomBridge
             stickyToNextScroller = false;
         }
     }
+
+    /// <summary>
+    /// <paramref name="anchor"/> as <paramref name="target"/> finds it on a page that a host draws: as far on as the boxes
+    /// are scrolled that it is in and the target is not. On a page of the WPT runner it is where the layout has it.
+    /// </summary>
+    private AnchorInfo AsScrolledFor(DomElement target, AnchorInfo anchor)
+    {
+        if (_anchorPassRoot is null || anchor.SourceElement is not { } source)
+            return anchor;
+
+        ComputeInterveningScrollOffset(source, target, out var left, out var top);
+        return anchor with { Left = anchor.Left - left, Top = anchor.Top - top };
+    }
+
     /// <summary>
     /// Resolves <c>anchor-size()</c> function calls in CSS properties and inline
     /// styles, replacing them with computed pixel values from the anchor element's
