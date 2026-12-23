@@ -150,13 +150,24 @@ public sealed partial class DomBridge
                         laidOut?.Height, cellH, area.Height, margins.Top + margins.Bottom,
                         isBorderBox ? 0 : Edge("top") + Edge("bottom") + paddings.Top + paddings.Bottom);
 
-                    // Where it goes: aligned by the canonical Broiler.Layout model.
+                    // Where it goes: next to the anchor by the canonical Broiler.Layout model, unless it says itself.
                     var box = PositionAreaGrid.ResolveElementBox(
                         area, 0, 0, 0, 0,
                         takenW, percentWidth: null, takenH, percentHeight: null,
                         PositionAreaValue.Parse(positionArea),
                         autoWidthIsContent: true, autoHeightIsContent: true);
-                    double finalLeft = box.Left, finalTop = box.Top;
+                    var seen = scrollContainer == null ? AnchorSeenFrom(element, anchor, defaultAnchor: anchor) : null;
+                    double finalLeft = AlignedInArea(style, "justify-self", "left", "right", box.Left,
+                        area.Left, area.Left + area.Width - takenW, (seen?.Left + seen?.Right - takenW) / 2);
+                    double finalTop = AlignedInArea(style, "align-self", "top", "bottom", box.Top,
+                        area.Top, area.Top + area.Height - takenH, (seen?.Top + seen?.Bottom - takenH) / 2);
+
+                    // The renderer centers a box without an area on its anchor.
+                    foreach (var alignment in new[] { "justify-self", "align-self" })
+                    {
+                        if (AlignmentOf(style, alignment) == "anchor-center")
+                            BakedInlineStyle(element)[alignment] = "auto";
+                    }
 
                     // Broiler's renderer cannot place absolutely positioned
                     // children inside inline elements (e.g. <span> with
@@ -298,12 +309,43 @@ public sealed partial class DomBridge
             ? declared.Equals("auto", StringComparison.OrdinalIgnoreCase)
             : !HasAttr(box, "popover") && !box.TagName.Equals("dialog", StringComparison.OrdinalIgnoreCase);
 
+        return isAuto && AlignmentOf(style, alignment) == "stretch";
+    }
+
+    /// <summary>What a box says by itself of how it is aligned on an axis, by <c>align-self</c> or <c>justify-self</c>, or null.</summary>
+    private static string? AlignmentOf(IReadOnlyDictionary<string, string> style, string alignment)
+    {
         // The style engine leaves place-self in one: align-self, then justify-self where that is another.
         var both = style.GetValueOrDefault("place-self")?.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var aligned = style.GetValueOrDefault(alignment)?.Trim() ??
             (alignment == "align-self" ? both?.FirstOrDefault() : both?.LastOrDefault());
-        return isAuto && "stretch".Equals(aligned, StringComparison.OrdinalIgnoreCase);
+        return aligned?.ToLowerInvariant();
     }
+
+    /// <summary>
+    /// Where a box is in its area on an axis: where its own alignment has it, which for a box with a size of its own is
+    /// the start when that is <c>stretch</c>; else at the side that alone has an inset; else next to its anchor
+    /// (Chromium, measured).
+    /// </summary>
+    /// <param name="nextToAnchor">Where it is next to the anchor.</param>
+    /// <param name="atStart">Where it is at the start of the area.</param>
+    /// <param name="atEnd">Where it is at the end of the area.</param>
+    /// <param name="onAnchor">Where it is centered on the anchor, which it is as far as it stays in the area.</param>
+    private static double AlignedInArea(IReadOnlyDictionary<string, string> style, string alignment, string start, string end,
+        double nextToAnchor, double atStart, double atEnd, double? onAnchor) =>
+        AlignmentOf(style, alignment) switch
+        {
+            "start" or "self-start" or "flex-start" or "stretch" => atStart,
+            "end" or "self-end" or "flex-end" => atEnd,
+            "center" => (atStart + atEnd) / 2,
+            "anchor-center" => Math.Max(atStart, Math.Min(onAnchor ?? nextToAnchor, atEnd)),
+            _ => (IsAutoInset(style.GetValueOrDefault(start)), IsAutoInset(style.GetValueOrDefault(end))) switch
+            {
+                (false, true) => atStart,
+                (true, false) => atEnd,
+                _ => nextToAnchor,
+            },
+        };
 
     /// <summary>
     /// Whether <paramref name="anchor"/> is scrolled away from where the layout engine has it, and

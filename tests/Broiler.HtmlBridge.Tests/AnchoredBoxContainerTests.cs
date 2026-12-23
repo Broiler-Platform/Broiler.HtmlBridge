@@ -252,6 +252,17 @@ public class AnchoredBoxContainerTests
     [InlineData("top", "margin-bottom: 0.5rem", "60,20", "top: 52px; left: 130px; right: auto; bottom: auto")]
     [InlineData("left", "width: 50px; box-sizing: border-box; padding: 5px", "50,30", "top: 80px; left: 70px; right: auto; bottom: auto")]
     [InlineData("bottom", "top: 8px", "60,20", "top: 118px; left: 130px; right: auto; bottom: auto")]
+    [InlineData("top", "left: 8px", "60,20", "top: 60px; left: 8px; right: auto; bottom: auto")]
+    [InlineData("center", "right: 8px", "60,20", "top: 85px; left: 132px; right: auto; bottom: auto")]
+    [InlineData("left", "bottom: 8px", "60,20", "top: 740px; left: 60px; right: auto; bottom: auto")]
+    [InlineData("center", "left: 8px; right: 4px", "60,20", "top: 85px; left: 132px; right: auto; bottom: auto")]
+    [InlineData("bottom", "justify-self: start", "60,20", "top: 110px; left: 0px; right: auto; bottom: auto")]
+    [InlineData("bottom", "justify-self: end; left: 8px", "60,20", "top: 110px; left: 964px; right: auto; bottom: auto")]
+    [InlineData("bottom right", "place-self: end center", "60,20", "top: 748px; left: 582px; right: auto; bottom: auto")]
+    [InlineData("top left", "place-self: stretch; width: 60px; height: 20px", "60,20", "top: 0px; left: 0px; right: auto; bottom: auto")]
+    [InlineData("bottom", "justify-self: anchor-center", "60,20", "top: 110px; left: 130px; justify-self: auto")]
+    [InlineData("right", "justify-self: anchor-center", "60,20", "top: 85px; left: 200px; justify-self: auto")]
+    [InlineData("top left", "place-self: anchor-center", "60,20", "top: 60px; left: 60px; justify-self: auto; align-self: auto")]
     [InlineData("bottom right", "width: 50%; box-sizing: border-box; padding: 5px", "412,30", "top: 110px; left: 200px; width: 412px; bottom: auto")]
     [InlineData("top left", "width: 50%; margin: 5px", "60,20", "top: 50px; left: 50px; width: 60px; bottom: auto")]
     [InlineData("bottom right", "place-self: stretch; margin: 5px; padding: 3px", "66,26", "top: 110px; left: 200px; width: 808px; height: 642px")]
@@ -263,11 +274,14 @@ public class AnchoredBoxContainerTests
             Drawn($"#q {{ position-anchor: --a; position-area: {area}; {declarations} }}", Card(Anchor + Box) + Tall, Scrolled, $"tall 0,340,1024,3000 q 0,0,{size}"));
 
     /// <summary>A box that goes over the edge of the window with its anchor stays at that when no fallback fits better.</summary>
-    [Fact]
-    public void ABoxGoesOverTheEdgeWithItsAnchor() =>
+    [Theory]
+    [InlineData("", "-5px")]
+    [InlineData("top: 2px", "-8px")]
+    public void ABoxGoesOverTheEdgeWithItsAnchor(string style, string top) =>
         AssertDrawn(
-            "top: -5px; left: 200px; right: auto; bottom: auto",
-            Drawn("#q { position-anchor: --a; position-area: right; position-try-fallbacks: --none } @position-try --none { inset: 0 }", Card(Anchor + Box) + Tall, "scrollTo(0, 150);",
+            $"top: {top}; left: 200px; right: auto; bottom: auto",
+            Drawn("#q { position-anchor: --a; position-area: right; position-try-fallbacks: --none } @position-try --none { inset: 0 }",
+                Card(Anchor + Box.Replace("id=\"q\"", $"id=\"q\" style=\"{style}\"", StringComparison.Ordinal)) + Tall, "scrollTo(0, 150);",
                 "root 0,0,1024,3340 body 0,0,1024,3340 tall 0,340,1024,3000"));
 
     /// <summary>The user agent's size of a popover is <c>fit-content</c>, which is not stretched over an area.</summary>

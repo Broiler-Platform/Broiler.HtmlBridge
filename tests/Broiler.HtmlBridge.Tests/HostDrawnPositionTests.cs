@@ -63,24 +63,24 @@ public class HostDrawnPositionTests
     /// host draws it there. While the user scrolls it stays where it is in the window, until the page is drawn again.
     /// </summary>
     [Theory]
-    [InlineData("position-area: bottom", 100, 50)]
-    [InlineData("top: anchor(bottom); left: anchor(left)", 100, 50)]
-    [InlineData("top: anchor(bottom); left: 0; right: 0; justify-self: anchor-center", 100, 50)]
+    [InlineData("position-area: bottom", 400, 200)]
+    [InlineData("top: anchor(bottom); left: anchor(left)", 400, 200)]
+    [InlineData("top: anchor(bottom); left: 0; right: 0; justify-self: anchor-center", 400, 200)]
     [InlineData("top: anchor(bottom); left: 20px", 20, 20)]
     public void AMenuOnAScrolledPage(string placed, int laidOut, int left)
     {
         using var page = new ComponentPage(
             $"<button id=\"a\" popovertarget=\"k\">x</button><div id=\"k\" popover style=\"position: fixed; position-anchor: auto; left: auto; top: auto; right: auto; bottom: auto; {placed}\"></div>",
-            $"a 100,500,100,40 k {laidOut},540,100,60", size: "5000,5000");
-        page.Do("$('a').click(); scrollTo(50, 400);" + NotePresses);
+            $"a 400,500,100,40 k {laidOut},540,100,60", size: "5000,5000");
+        page.Do("$('a').click(); scrollTo(200, 400);" + NotePresses);
 
-        Assert.Equal($"50,100 {left},140", page.Ask("['a', 'k'].map(function (id) { var r = $(id).getBoundingClientRect(); return r.left + ',' + r.top; }).join(' ')"));
+        Assert.Equal($"200,100 {left},140", page.Ask("['a', 'k'].map(function (id) { var r = $(id).getBoundingClientRect(); return r.left + ',' + r.top; }).join(' ')"));
         Assert.Matches("<div id=\"k\"[^>]* top: 140px", page.Rendered);
         Assert.Matches($"<div id=\"k\"[^>]* left: {left}px", page.Rendered);
-        Assert.Equal("k 5,10", page.Click(left + 55, 550).Notes());
+        Assert.Equal("k 5,10", page.Click(left + 205, 550).Notes());
 
-        Assert.Equal("k 5,10", page.ScrollByUser(50, 300).Click(left + 55, 450).Notes());
-        Assert.Equal("k 5,10", page.Click(left + 55, 550).Notes());
+        Assert.Equal("k 5,10", page.ScrollByUser(200, 300).Click(left + 205, 450).Notes());
+        Assert.Equal("k 5,10", page.Click(left + 205, 550).Notes());
         Assert.Equal("k 5,10", page.ScrollByUser(0, 0).Click(left + 5, 250).Notes());
 
         // At the top of the page the layout engine places it, but for one with an anchor().
