@@ -89,9 +89,6 @@ public sealed partial class DomBridge
         var container = FindContainingBlockElement(box);
         foreach (var around in BoxesAround(anchor).Select(static around => around.Box).Prepend(anchor))
         {
-            if (ReferenceEquals(around, container))
-                break;
-
             if (ClipEscapeOf(around, GetComputedProps(around)) != ClipEscape.None && ReferenceEquals(FindContainingBlockElement(around), container))
                 return !box.CompareDocumentPosition(around).HasFlag(DomDocumentPosition.Following);
         }
@@ -541,50 +538,22 @@ public sealed partial class DomBridge
     private void TryApplyFallback(DomElement element, Dictionary<string, string> baseProps, Dictionary<string, AnchorInfo> anchorRegistry,
         Dictionary<string, IReadOnlyDictionary<string, string>> positionTryRules, string fallbackList)
     {
-        // Get the containing block dimensions.
-        var (cbWidth, cbHeight) = ContainingBlockSizeOf(element);
-
-        // Check if the base style overflows the IMCB. The base insets are already baked
-        // to inline px here.
-        double baseLeft = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("left")) ?? 0;
-        double baseTop = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("top")) ?? 0;
-        double baseRight = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("right")) ??
-                           TryCalculatePx(baseProps.GetValueOrDefault("right")) ?? 0;
-        double baseBottom = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("bottom")) ??
-                            TryCalculatePx(baseProps.GetValueOrDefault("bottom")) ?? 0;
+        // Get the containing block dimensions, and how far that goes.
+        var (container, room) = (ContainingBlockSizeOf(element), RoomOf(element));
         double? declaredWidth = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("width")) ??
                                 TryCalculatePx(baseProps.GetValueOrDefault("width"));
         double? declaredHeight = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("height")) ??
                                  TryCalculatePx(baseProps.GetValueOrDefault("height"));
 
-        // One without a length is as large as its content, but between two insets as large as they leave it.
-        double Own(bool vertical) => SizeByItself(element) is { } own && !IsStretchedInLayout(element, vertical) ? vertical ? own.Height : own.Width : 0;
-        double baseWidth = declaredWidth ?? (HasInset(baseProps, "left") && HasInset(baseProps, "right") ? 0 : Own(vertical: false));
-        double baseHeight = declaredHeight ?? (HasInset(baseProps, "top") && HasInset(baseProps, "bottom") ? 0 : Own(vertical: true));
-
-        // Estimate content width for min-content/max-content.
-        string? widthVal = baseProps.GetValueOrDefault("width");
-        bool hasAutoWidth = widthVal == "min-content" || widthVal == "max-content" ||
-                            widthVal == "auto" || widthVal == "fit-content";
-        double estimatedWidth = hasAutoWidth && baseWidth == 0 ? EstimateMinContentWidth(element) : 0;
-        baseWidth = baseWidth == 0 ? estimatedWidth : baseWidth;
-
         // An area has been written as insets by now. A fallback starts from what the box declares.
-        var defaultAnchor = ResolveAnchorForElement(baseProps.GetValueOrDefault("position-anchor"), element, anchorRegistry);
+        var baseAnchor = baseProps.GetValueOrDefault("position-anchor");
+        var defaultAnchor = ResolveAnchorForElement(baseAnchor, element, anchorRegistry);
         var style = GetSyncedScopedEngine(element).GetCascadedStyle(element, includeInlineStyle: true);
         var inArea = AreaOf(style) is { } area && defaultAnchor is not null
-            ? FindPlaceInArea(element, defaultAnchor, area, ScrollContainerAround(element, defaultAnchor), style)
+            ? FindPlaceInArea(element, defaultAnchor, anchorRegistry, area, ScrollContainerAround(element, defaultAnchor), style)
             : null;
-        double Taken(double size, bool vertical, bool isLength)
-        {
-            // One that is not known takes no room.
-            var (margins, edges) = AroundSize(style, vertical, cbWidth);
-            return size == 0 ? 0 : size + margins + (isLength ? edges : 0);
-        }
-
-        if (inArea?.Fits ?? !AnchorGeometry.Overflows(
-                baseLeft, baseTop, Taken(baseWidth, vertical: false, declaredWidth is not null), Taken(baseHeight, vertical: true, declaredHeight is not null),
-                cbWidth, cbHeight, cbWidth - baseLeft - baseRight, cbHeight - baseTop - baseBottom))
+        if (inArea?.Fits ?? (PlaceOn(vertical: false, baseProps, rule: null, defaultAnchor, baseAnchor) is not null &&
+                PlaceOn(vertical: true, baseProps, rule: null, defaultAnchor, baseAnchor) is not null))
         {
             return;
         }
@@ -594,7 +563,7 @@ public sealed partial class DomBridge
             if (!positionTryRules.TryGetValue(name, out var declared))
                 continue;
 
-            var anchorName = declared.GetValueOrDefault("position-anchor") ?? baseProps.GetValueOrDefault("position-anchor");
+            var anchorName = declared.GetValueOrDefault("position-anchor") ?? baseAnchor;
             var anchor = ResolveAnchorForElement(anchorName, element, anchorRegistry);
             var rule = DeclaredByFallback(element, declared, anchorName, anchorRegistry);
             var with = new Dictionary<string, string>(style, StringComparer.OrdinalIgnoreCase);
@@ -603,19 +572,15 @@ public sealed partial class DomBridge
 
             if (AreaOf(with) is { } tried)
             {
-                // An anchor() counts from the area then, in which it has no room but by chance.
-                if (Sides.Any(side => with.GetValueOrDefault(side)?.Contains("anchor(", StringComparison.OrdinalIgnoreCase) == true) ||
-                    anchor is null || FindPlaceInArea(element, anchor, tried, ScrollContainerAround(element, anchor), with, rule) is not { Fits: true } place)
-                {
+                if (anchor is null || FindPlaceInArea(element, anchor, anchorRegistry, tried, ScrollContainerAround(element, anchor), with, rule) is not { Fits: true } place)
                     continue;
-                }
 
                 WriteRestOf(with, rule);
                 WriteInArea(element, place, with);
                 return;
             }
 
-            if (PlaceOn(vertical: false, declaredWidth, estimatedWidth) is { } across && PlaceOn(vertical: true, declaredHeight, 0) is { } down)
+            if (PlaceOn(vertical: false, with, rule, anchor, anchorName) is { } across && PlaceOn(vertical: true, with, rule, anchor, anchorName) is { } down)
             {
                 WriteRestOf(with, rule);
                 WriteByInsets(across, "width", "left", "right", "justify-self");
@@ -624,17 +589,26 @@ public sealed partial class DomBridge
                 NotePlaced(element);
                 return;
             }
+        }
 
-            PlaceByInsets? PlaceOn(bool vertical, double? declaredLength, double estimated)
+        PlaceByInsets? PlaceOn(bool vertical, IReadOnlyDictionary<string, string> with, IReadOnlyDictionary<string, string>? rule, AnchorInfo? anchor, string? anchorName)
+        {
+            // A size of the fallback goes before that of the box, and what it says of its limits holds for that by its content.
+            // One that the box had got from its area does not count.
+            var (size, available) = vertical ? ("height", container.Height) : ("width", container.Width);
+            var length = rule?.GetValueOrDefault(size) is { } given
+                ? TryEvaluateCssLengthWithViewport(given, element, forLineHeight: false, available, out var evaluated) ? evaluated : (double?)null
+                : inArea is not null ? TryCalculatePx(style.GetValueOrDefault(size)) : vertical ? declaredHeight : declaredWidth;
+            return FindPlaceByInsets(element, with, vertical, anchor, anchorName, anchorRegistry, length, Content, container, room);
+
+            double Content()
             {
-                // A size of the fallback goes before that of the box, and what it says of its limits holds for that by its content.
-                var (size, available) = vertical ? ("height", cbHeight) : ("width", cbWidth);
-                var length = !rule.TryGetValue(size, out var given) ? declaredLength
-                    : TryEvaluateCssLengthWithViewport(given, element, forLineHeight: false, available, out var evaluated) ? evaluated : (double?)null;
-                double Content() => Own(vertical) is > 0 and var own
-                    ? WithinLimits(element, rule.GetValueOrDefault, size, own, AroundSize(with, vertical, cbWidth).Edges, available) ?? own
-                    : estimated;
-                return FindPlaceByInsets(element, with, vertical, anchor, anchorName, anchorRegistry, length, Content, (cbWidth, cbHeight));
+                // Between two insets the layout does not show how large it is by itself.
+                var own = IsStretchedInLayout(element, vertical) ? null : SizeByItself(element);
+                if ((vertical ? own?.Height : own?.Width) is not { } known || known == 0)
+                    return !vertical && with.GetValueOrDefault(size) is "min-content" or "max-content" or "auto" or "fit-content" ? EstimateMinContentWidth(element) : 0;
+
+                return rule is null ? known : WithinLimits(element, rule.GetValueOrDefault, size, known, AroundSize(with, vertical, container.Width).Edges, available) ?? known;
             }
         }
 
@@ -748,7 +722,10 @@ public sealed partial class DomBridge
     /// <param name="IsCentered">Whether it is centered on its anchor.</param>
     private readonly record struct PlaceByInsets(double At, double? FromEnd, double? Length, bool IsCentered);
 
-    /// <summary>Finds where <paramref name="element"/> goes on one axis by its insets, or null when there is no room for it.</summary>
+    /// <summary>
+    /// Finds where <paramref name="element"/> goes on one axis by its insets, or null when there is no room for it between
+    /// them. There is when they have it stick out of what contains it, as its button does (Chromium, measured).
+    /// </summary>
     /// <param name="element">The box.</param>
     /// <param name="style">What it is with a fallback, by the longhand names.</param>
     /// <param name="vertical">The axis.</param>
@@ -758,27 +735,31 @@ public sealed partial class DomBridge
     /// <param name="length">The length that it has, or null for one that goes by its content.</param>
     /// <param name="content">How long it is by its content.</param>
     /// <param name="container">The size of what contains it.</param>
+    /// <param name="roomThere">How much room there is in that (<see cref="RoomOf"/>).</param>
     private PlaceByInsets? FindPlaceByInsets(
         DomElement element, IReadOnlyDictionary<string, string> style, bool vertical, AnchorInfo? anchor, string? anchorName,
-        Dictionary<string, AnchorInfo> anchorRegistry, double? length, Func<double> content, (double Width, double Height) container)
+        Dictionary<string, AnchorInfo> anchorRegistry, double? length, Func<double> content,
+        (double Width, double Height) container, (double Width, double Height) roomThere)
     {
         var (size, start, end, alignment) = vertical ? ("height", "top", "bottom", "align-self") : ("width", "left", "right", "justify-self");
         var available = vertical ? container.Height : container.Width;
         if (!TryInset(start, out var from) || !TryInset(end, out var to))
             return null;
 
-        var room = available - (from ?? 0) - (to ?? 0);
+        // It ends at that inset, and else where there is no more room.
+        var until = to is { } toEnd ? available - toEnd : vertical ? roomThere.Height : roomThere.Width;
+        var room = until - (from ?? 0);
         var (margins, edges) = AroundSize(style, vertical, container.Width);
         var aligned = AlignmentOf(style, alignment);
         var isBetween = from is not null && to is not null;
-        if (length is null && isBetween && aligned is null or "auto" or "normal" or "stretch" && IsAutoSize(element, style, size))
+        if (isBetween && aligned is null or "auto" or "normal" or "stretch" && IsAutoSize(element, style, size))
             return room >= margins ? new PlaceByInsets(from!.Value, FromEnd: null, Math.Max(0, room - margins - edges), IsCentered: false) : null;
 
         var taken = margins + (length + edges ?? content());
-        if (taken >= room + 0.5 || from < 0 || to < 0)
+        if (taken >= room + 0.5)
             return null;
 
-        var (atStart, atEnd) = (from ?? 0, available - (to ?? 0) - taken);
+        var (atStart, atEnd) = (from ?? 0, until - taken);
         double? onAnchor = null;
         if (aligned == "anchor-center" && anchor is not null)
         {

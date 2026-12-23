@@ -52,7 +52,7 @@ public sealed partial class DomBridge
                 var place =
                     IsMvpNativeAnchorBox(element, positionAnchor, cssProps) && !IsScrolledPastFixedBox(anchor, element)
                         ? null
-                        : FindPlaceInArea(element, anchor, positionArea, scrollContainer, style);
+                        : FindPlaceInArea(element, anchor, anchorRegistry, positionArea, scrollContainer, style);
 
                 // A native (un-baked) box whose containing block is the anchor's scroll
                 // container still needs that scroll container to establish the CB the
@@ -132,16 +132,17 @@ public sealed partial class DomBridge
                 deferredDomMoves);
     }
 
-    /// <summary>The scroll container of <paramref name="anchor"/>, when that is what contains <paramref name="box"/>, or null.</summary>
+    /// <summary>
+    /// The scroll container of <paramref name="anchor"/>, when a page that is drawn once has that contain
+    /// <paramref name="box"/>, also where something further out does, or null.
+    /// </summary>
     private DomElement? ScrollContainerAround(DomElement box, AnchorInfo anchor)
     {
         // When the box is outside of it (e.g. the anchor is in a scrollable sibling), the grid must be computed against the
-        // box's own CB. A fixed box is never laid out in it, wherever it is in the page. Only on a page that is drawn once
-        // is it made the CB of a box that something further out contains.
-        return FindNearestScrollContainer(anchor.SourceElement) is { } container && box.IsDescendantOf(container) && !IsLaidOutAsFixed(box) &&
-            (_anchorPassAppliedToLiveTree || ReferenceEquals(container, FindContainingBlockElement(box)))
-                ? container
-                : null;
+        // box's own CB. A fixed box is never laid out in it, wherever it is in the page.
+        return _anchorPassAppliedToLiveTree && FindNearestScrollContainer(anchor.SourceElement) is { } container && box.IsDescendantOf(container) && !IsLaidOutAsFixed(box)
+            ? container
+            : null;
     }
 
     /// <summary>Where a box goes in its area, in its own pixels.</summary>
@@ -160,12 +161,13 @@ public sealed partial class DomBridge
     /// <summary>Finds where <paramref name="element"/> goes in <paramref name="positionArea"/>, or null when it has no such area.</summary>
     /// <param name="element">The box.</param>
     /// <param name="anchor">Its anchor.</param>
+    /// <param name="anchorRegistry">The anchors of the page.</param>
     /// <param name="positionArea">The <c>position-area</c>.</param>
     /// <param name="scrollContainer">What <see cref="ScrollContainerAround"/> says.</param>
     /// <param name="style">The box as it is declared, by the longhand names and with its <c>style</c> attribute.</param>
     /// <param name="fallback">The <c>@position-try</c> rule of a fallback, which <paramref name="style"/> has in it.</param>
-    private PlaceInArea? FindPlaceInArea(DomElement element, AnchorInfo anchor, string positionArea, DomElement? scrollContainer,
-        IReadOnlyDictionary<string, string> style, IReadOnlyDictionary<string, string>? fallback = null)
+    private PlaceInArea? FindPlaceInArea(DomElement element, AnchorInfo anchor, Dictionary<string, AnchorInfo> anchorRegistry, string positionArea,
+        DomElement? scrollContainer, IReadOnlyDictionary<string, string> style, IReadOnlyDictionary<string, string>? fallback = null)
     {
         if (ComputePositionAreaRect(element, anchor, positionArea, scrollContainer) is not { } cell)
             return null;
@@ -194,9 +196,22 @@ public sealed partial class DomBridge
             Length("padding-top", marginPadBasis), Length("padding-right", marginPadBasis),
             Length("padding-bottom", marginPadBasis), Length("padding-left", marginPadBasis));
 
-        // The insets make the area smaller, or larger. Their percentages are of it.
-        double insetTop = Length("top", cell.Height), insetRight = Length("right", cell.Width);
-        double insetBottom = Length("bottom", cell.Height), insetLeft = Length("left", cell.Width);
+        // The insets make the area smaller, or larger. Their percentages are of it, and an anchor() counts from it.
+        double insetTop = Inset("top", cell.Height), insetRight = Inset("right", cell.Width);
+        double insetBottom = Inset("bottom", cell.Height), insetLeft = Inset("left", cell.Width);
+        double Inset(string side, double basis)
+        {
+            var declared = style.GetValueOrDefault(side);
+            if (declared?.Contains("anchor(", StringComparison.OrdinalIgnoreCase) != true || scrollContainer != null)
+                return Length(side, basis);
+
+            var text = AnchorFunction.Rewrite(declared, reference => ResolveAnchorEdge(
+                reference,
+                name => ResolveAnchorForElement(name, element, anchorRegistry) is { } named ? AnchorSeenFrom(element, named, defaultAnchor: anchor).MovedBy(-cell.Left, -cell.Top) : null,
+                side, cell.Width, cell.Height, style.GetValueOrDefault("position-anchor")));
+            return TryEvaluateCssLengthWithViewport(text, element, forLineHeight: false, basis, out var pixels) ? pixels : 0;
+        }
+
         var area = cell with
         {
             Left = cell.Left + insetLeft,
@@ -567,11 +582,13 @@ public sealed partial class DomBridge
             // Use scroll content dimensions for the grid edges.
             cbWidth = scrollContentWidth;
             cbHeight = scrollContentHeight;
+            if (TryGetRoomToPlaceIn(scrollContainer, out var room))
+                (cbWidth, cbHeight) = (room.Width / pixel, room.Height / pixel);
         }
         else
         {
-            // The insets that the box gets count from its containing block, and so does the grid.
-            (cbWidth, cbHeight) = ContainingBlockSizeOf(element);
+            // The insets that the box gets count from its containing block, and so does the grid. It goes as far as there is room.
+            (cbWidth, cbHeight) = RoomOf(element);
             var seen = AnchorSeenFrom(element, anchor, defaultAnchor: anchor);
             anchorLeft = seen.Left;
             anchorRight = seen.Right;

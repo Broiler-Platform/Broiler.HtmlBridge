@@ -126,9 +126,11 @@ and where the fix would go.
   scrolled, and a script is told that a box has gone from there as far as its anchor. That is not so for one
   that is stretched from its anchor to the edge of the window, or at the end of its area, or for which
   another `@position-try` rule fits on the scrolled page. A press finds these all the same, where they are
-  drawn. And neither turns a box to the other side for a keyword of `position-try-fallbacks`, such as
-  `flip-block`, or for an area that stands there in place of a rule. In a rule, a `var()` and a flow-relative
-  name, such as `margin-block`, do not count.
+  drawn. A menu that nothing contains has the room of the page, and one in a box that scrolls that of what is
+  in the flow there, as in Chromium. But its `right` and its `bottom`, and a percentage without an area, count
+  from the window, and from what the box shows. And neither turns a box to the other side for a keyword of
+  `position-try-fallbacks`, such as `flip-block`, or for an area that stands there in place of a rule. In a
+  rule, a `var()` and a flow-relative name, such as `margin-block`, do not count.
 - **An anchored box that is fixed, while the user scrolls.** `ScrollViewportTo` changes nothing in the page,
   so a host draws the page that it has, scrolled. A menu that is fixed in the window stays where it is then,
   and is at its button again when the page is drawn anew; Chromium moves it along.

@@ -223,7 +223,7 @@ public class ScrolledMarkupTests
     [Theory]
     [InlineData(300, "position-area: bottom span-right; position-try-fallbacks: flip-block", "320px 50px", "120px 20px")]
     [InlineData(300, "top: calc(anchor(bottom) + 5px); left: anchor(left); position-try-fallbacks: flip-block", "calc(320px + 5px) 50px", "calc(120px + 5px) 20px")]
-    [InlineData(940, "top: anchor(bottom); left: anchor(left); position-try-fallbacks: --above", "960px 50px", "680px 20px")]
+    [InlineData(940, "top: anchor(bottom); left: anchor(left); position-try-fallbacks: --above", "880px 50px", "680px 20px")]
     public void WhatThePageHasPlacedByAnAnchorGoesWithIt(int anchorTop, string placed, string atRest, string scrolled)
     {
         using var page = Page(

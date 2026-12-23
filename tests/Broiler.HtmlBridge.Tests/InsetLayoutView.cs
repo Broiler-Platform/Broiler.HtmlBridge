@@ -10,6 +10,7 @@ namespace Broiler.HtmlBridge.Tests;
 /// engine has it, and with all that is in it. They are in the <c>style</c> attribute, and so are the margins and the size
 /// of an element that has some. One without insets on an axis stays where it is declared, and one without a width is as
 /// wide as the widest thing in it, but not wider than there is room to the right of it. A <c>zoom</c> makes them all larger.
+/// One in the flow is as high as it says, and what comes after it stays where it is.
 /// </summary>
 internal sealed class InsetLayoutView(ILayoutView declared) : ILayoutView
 {
@@ -55,6 +56,10 @@ internal sealed class InsetLayoutView(ILayoutView declared) : ILayoutView
                     float Margin(string side) => Length("margin-" + side) ?? Length("margin") ?? 0;
                     at.X = (left is not null ? around.Left + left + Margin("left") : right is not null ? around.Right - right - Margin("right") - at.Width : null) ?? at.X;
                     at.Y = (top is not null ? around.Top + top + Margin("top") : bottom is not null ? around.Bottom - bottom - Margin("bottom") - at.Height : null) ?? at.Y;
+                }
+                else if (position == "static")
+                {
+                    at.Height = Length("height") ?? at.Height;
                 }
 
                 geometry[element] = new BoxGeometry(at, at, at);

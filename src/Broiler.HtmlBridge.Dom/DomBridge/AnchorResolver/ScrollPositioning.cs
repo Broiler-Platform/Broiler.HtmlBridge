@@ -339,6 +339,48 @@ public sealed partial class DomBridge
             : (FindContainingBlockWidth(box), FindContainingBlockHeight(box));
     }
 
+    /// <summary>
+    /// How much room <paramref name="box"/>, an anchored box, has in its own pixels: what contains it, and where that scrolls,
+    /// as far as that goes (<see cref="RoomIn"/>). A menu at the lower edge of the window has room below its button when the
+    /// page goes on there, unless it is fixed.
+    /// </summary>
+    private (double Width, double Height) RoomOf(DomElement box) =>
+        GoesOnWhereItScrolls(box) && TryGetRoomToPlaceIn(FindContainingBlockElement(box) ?? AnchorPassRoot, out var room)
+            ? (room.Width / PixelOf(box), room.Height / PixelOf(box))
+            : ContainingBlockSizeOf(box);
+
+    /// <summary>Whether what contains <paramref name="box"/> scrolls, the page or a box, and the box with it.</summary>
+    private bool GoesOnWhereItScrolls(DomElement box) =>
+        !IsLaidOutAsFixed(box) && (FindContainingBlockElement(box) is not { } container || IsScrollContainer(container, GetComputedProps(container)));
+
+    /// <summary>
+    /// How large <paramref name="scroller"/> is in <paramref name="layout"/> with all that it scrolls, from the corner of its
+    /// padding box: the window for the root element. Only what is in the flow of the box itself counts, with its margins, and
+    /// not what is placed further out, or sticks out of that (Chromium, measured).
+    /// </summary>
+    private System.Drawing.SizeF? RoomIn(DomElement scroller, IReadOnlyDictionary<DomElement, Broiler.Layout.BoxGeometry> layout)
+    {
+        if (!layout.TryGetValue(scroller, out var geometry))
+            return null;
+
+        var isPage = IsDocumentElement(scroller);
+        var shown = isPage ? new System.Drawing.RectangleF(default, WindowInLayout) : geometry.PaddingBox;
+        var padding = isPage ? default : new System.Drawing.SizeF(shown.Right - geometry.ContentBox.Right, shown.Bottom - geometry.ContentBox.Bottom);
+        var (right, bottom) = (shown.Right, shown.Bottom);
+        foreach (var inside in isPage ? [scroller] : ChildElements(DrawnContentOf(scroller)))
+        {
+            var props = GetComputedProps(inside);
+            if (ClipEscapeOf(inside, props) != ClipEscape.None && !isPage || !layout.TryGetValue(inside, out var box))
+                continue;
+
+            float Margin(string side) => (float)(ResolvePctOrPx(props.GetValueOrDefault("margin-" + side), 0) * PixelOf(inside));
+            right = Math.Max(right, box.BorderBox.Right + Margin("right") + padding.Width);
+            bottom = Math.Max(bottom, box.BorderBox.Bottom + Margin("bottom") + padding.Height);
+        }
+
+        return new System.Drawing.SizeF(right - shown.Left, bottom - shown.Top);
+    }
+
     /// <summary>How large the window is in the layout, which has all of the page larger while the user has pinched it so.</summary>
     private System.Drawing.SizeF WindowInLayout => new System.Drawing.SizeF(_viewportWidth, _viewportHeight) * (float)RootUsedZoomBase();
 
@@ -366,7 +408,6 @@ public sealed partial class DomBridge
         {
             var (x, y) = ScrolledAway(source, box);
             anchor = anchor.MovedBy(-x, -y);
-            _followed = (ResolveRenderSource(box), new Shift(-x, -y));
         }
 
         var measuredFrom = FindGeometryContainingBlockAncestor(source);

@@ -319,6 +319,13 @@ public class AnchoredBoxContainerTests
         Assert.Empty(StyleOf("card", html));
     }
 
+    /// <summary>The layout engine places one without content by a percentage of its area, too.</summary>
+    [Theory]
+    [InlineData("margin: 10%")]
+    [InlineData("top: 10%")]
+    public void ABoxWithoutContentIsLeftToTheLayoutEngine(string declarations) =>
+        Assert.Empty(StyleOf("q", Page($"#q {{ position-anchor: --a; position-area: bottom; {declarations} }}", Card(Anchor + "<div id=\"q\"></div>"), "", "")));
+
     /// <summary>
     /// The layout engine puts every box right next to its anchor. One with a gap to that, or that goes somewhere else in its
     /// area, the bridge places on any page, by what contains it, and not by a scrolled box that both happen to be in.
@@ -327,6 +334,7 @@ public class AnchoredBoxContainerTests
     [InlineData("margin-top: 8px", "top: 170px; left: 130px; right: auto; bottom: auto")]
     [InlineData("top: 0.5rem", "top: 178px; left: 130px; right: auto; bottom: auto")]
     [InlineData("left: 0", "top: 170px; left: 0px; right: auto; bottom: auto")]
+    [InlineData("inset: 8px", "top: 178px; left: 130px; right: auto; bottom: auto")]
     [InlineData("align-self: end", "top: 748px; left: 130px; right: auto; bottom: auto")]
     [InlineData("place-self: start center", "top: 170px; left: 482px; right: auto; bottom: auto")]
     [InlineData("position-area: bottom right; height: 50%", "top: 170px; left: 200px; height: 299px; right: auto")]

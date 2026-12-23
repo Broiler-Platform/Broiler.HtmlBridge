@@ -33,6 +33,9 @@ public sealed partial class DomBridge
         /// <summary>What others are placed by, as the layout before had it: their anchors, and what contains them.</summary>
         public Dictionary<DomElement, BoxGeometry?> By { get; } = new(ReferenceEqualityComparer.Instance);
 
+        /// <summary>How much room there was in the page, or in a box that scrolls, for those that it contains.</summary>
+        public Dictionary<DomElement, SizeF> Rooms { get; } = new(ReferenceEqualityComparer.Instance);
+
         /// <summary>How large the boxes are that are placed, as far as it matters, before that.</summary>
         public Dictionary<DomElement, SizeF> Sizes { get; } = new(ReferenceEqualityComparer.Instance);
 
@@ -52,10 +55,14 @@ public sealed partial class DomBridge
         public bool AllKnown => By.Values.All(static box => box is not null) && Sizes.Values.All(static size => !size.IsEmpty);
 
         /// <summary>Whether what the boxes are placed by is where it was in <paramref name="layout"/>, the one with them in place.</summary>
-        public bool HasNotMovedIn(IReadOnlyDictionary<DomElement, BoxGeometry> layout) =>
+        /// <param name="layout">That layout.</param>
+        /// <param name="roomIn">How much room there is in something in that.</param>
+        public bool HasNotMovedIn(
+            IReadOnlyDictionary<DomElement, BoxGeometry> layout, Func<DomElement, IReadOnlyDictionary<DomElement, BoxGeometry>, SizeF?> roomIn) =>
             By.All(by => layout.TryGetValue(by.Key, out var now)
                 ? by.Value is { } was && IsClose(was.BorderBox, now.BorderBox) && IsClose(was.PaddingBox, now.PaddingBox)
-                : by.Value is null);
+                : by.Value is null) &&
+            Rooms.All(room => roomIn(room.Key, layout) is { } now && IsClose(new RectangleF(default, room.Value), new RectangleF(default, now)));
 
         /// <summary>Whether they are as large in <paramref name="layout"/> as they were.</summary>
         public bool AreAsLargeIn(IReadOnlyDictionary<DomElement, BoxGeometry> layout) =>
@@ -110,7 +117,7 @@ public sealed partial class DomBridge
                 {
                     var geometry = LayOut(projection);
                     var areAsLarge = placing.AreAsLargeIn(geometry);
-                    if (round >= MaxPlacements || areAsLarge && placing.HasNotMovedIn(geometry))
+                    if (round >= MaxPlacements || areAsLarge && placing.HasNotMovedIn(geometry, RoomIn))
                         return (geometry, placing);
 
                     if (known is null || areAsLarge)
@@ -152,6 +159,20 @@ public sealed partial class DomBridge
         }
 
         return isLaidOut;
+    }
+
+    /// <summary>How much room there is in <paramref name="scroller"/> for what it contains (<see cref="RoomIn"/>).</summary>
+    private bool TryGetRoomToPlaceIn(DomElement scroller, out SizeF room)
+    {
+        room = default;
+        var source = ResolveRenderSource(scroller);
+        if (!UseSharedLayoutGeometry || RoomIn(source, GetSharedLayoutGeometry()) is not { } found)
+            return false;
+
+        room = found;
+        if (_placing is { } placing)
+            placing.Rooms[source] = found;
+        return true;
     }
 
     private Shift MovedWithPlaced(DomElement? element, PlacedBoxes placing)
@@ -230,17 +251,15 @@ public sealed partial class DomBridge
         else
             _sizesAtAnchor.Remove(source);
 
-        var (props, withAnchor) = (GetComputedProps(source), ReferenceEquals(_followed.Box, source) ? _followed.By : default);
-        _placedByAnchor[source] = new Shift(
-            across * pixel ?? (FollowedAnchorOf(source, props, vertical: false) is null ? 0 : withAnchor.X),
-            down * pixel ?? (FollowedAnchorOf(source, props, vertical: true) is null ? 0 : withAnchor.Y));
+        _placedByAnchor[source] = new Shift(across * pixel ?? -AnchorAway(vertical: false).X, down * pixel ?? -AnchorAway(vertical: true).Y);
+
+        // Where its insets do not say where it is, the engine has it go with its anchor, if it has one on that axis.
+        (double X, double Y) AnchorAway(bool vertical) =>
+            FollowedAnchorOf(source, GetComputedProps(source), vertical) is { } followed ? ScrolledAway(followed, box) : default;
 
         static double? Between(double? startWas, double? endWas, double? start, double? end) =>
             (start is null ? endWas - end : start - startWas) is { } distance ? Math.Abs(distance) < 0.01 ? 0 : distance : null;
     }
-
-    // The box that was last seen from, and how far an anchor that it follows has been scrolled (AnchorSeenFrom).
-    private (DomElement? Box, Shift By) _followed;
 
     // How large a host draws the boxes that are not as large in the layout for scripts, in the pixels of that.
     private readonly Dictionary<DomElement, (double? Width, double? Height)> _sizesAtAnchor = new(ReferenceEqualityComparer.Instance);

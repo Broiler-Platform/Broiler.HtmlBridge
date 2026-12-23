@@ -403,9 +403,10 @@ public sealed partial class DomBridge
         // available to the engine (the channel) and the box's base must be a size the engine can
         // reproduce for its overflow test — a definite-size single-inset reposition, or a
         // childless opposing-inset auto base.
-        // Otherwise the box (base + fallback) stays fully baked on the bridge path.
+        // Otherwise the box (base + fallback) stays fully baked on the bridge path. So does one that has more room than the
+        // engine tests it for, which goes by the window, and by what a scrolled box shows (RoomOf).
         if ((merged.ContainsKey("position-try-fallbacks") || merged.ContainsKey("position-try"))
-            && !NativePositionTryHandoffSupported(merged, positionTryRules, childless))
+            && (!NativePositionTryHandoffSupported(merged, positionTryRules, childless) || GoesOnWhereItScrolls(element)))
             return false;
 
         // A NON-modal fixed target gets a document-scroll adjustment the engine MVP does not

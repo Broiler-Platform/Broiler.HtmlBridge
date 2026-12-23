@@ -54,7 +54,10 @@ public sealed partial class DomBridge
     /// estimators they used to fall back to are gone. Active only when
     /// <see cref="DomBridgeUtils.UseSharedLayoutGeometry"/> is set; the live entry points gate on that.
     /// </summary>
-    private bool TryGetSharedLayoutGeometry(DomElement element, out BoxGeometry geometry)
+    private bool TryGetSharedLayoutGeometry(DomElement element, out BoxGeometry geometry) =>
+        GetSharedLayoutGeometry().TryGetValue(ResolveRenderSource(element), out geometry);
+
+    private IReadOnlyDictionary<DomElement, BoxGeometry> GetSharedLayoutGeometry()
     {
         // The lazy build must run marked as a geometry pass, exactly as WithLayoutGeometryCache
         // marks its own. Building the snapshot creates a render projection, and that projection
@@ -84,7 +87,7 @@ public sealed partial class DomBridge
             }
         }
 
-        return snapshot.TryGetValue(ResolveRenderSource(element), out geometry);
+        return snapshot;
     }
 
     /// <summary>
