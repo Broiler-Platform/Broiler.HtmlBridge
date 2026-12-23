@@ -111,7 +111,7 @@ internal sealed class WindowContextManager(
     public JsValue ResolveOwnerWindow(JsValue target)
         => target.IsObject && _eventTargets.TryGetOwnerWindow(target, out var ownerWindow)
             ? GetCanonicalWindow(ownerWindow)
-            : ResolveCurrentWindow();
+            : target.IsObject && _browsingContexts.IsSubWindow(target) ? target : ResolveCurrentWindow();
 
     public JsValue GetCanonicalWindow(JsValue candidate)
     {
@@ -183,6 +183,10 @@ internal sealed class WindowContextManager(
     /// to the same document. A session reset clears the reverse links, so nothing queued before it runs
     /// after it.
     /// </para>
+    /// <para>
+    /// Nor does it show the document once the frame, or one around it, has been taken out of the page: a browser destroys
+    /// what is in it. A page that swaps one advertisement for another had the timers of every one it had shown.
+    /// </para>
     /// </remarks>
     public Func<bool>? LivenessOf(JsValue window)
     {
@@ -193,11 +197,13 @@ internal sealed class WindowContextManager(
             return static () => false;
 
         var browsingContexts = _browsingContexts;
+        var host = _host;
         return () =>
             browsingContexts.TryGetSubWindowContainer(window, out var current) &&
             ReferenceEquals(current, container) &&
             browsingContexts.TryGetSubDocument(container, out var shown) &&
-            shown == document;
+            shown == document &&
+            !host.IsFrameGone(container);
     }
 
     /// <summary>

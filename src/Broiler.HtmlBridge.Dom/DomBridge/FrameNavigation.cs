@@ -23,7 +23,8 @@ namespace Broiler.HtmlBridge;
 /// running against the document it is in; then the frame's document is torn down, the new URL is
 /// loaded into the frame -- in place of its <c>src</c> or <c>srcdoc</c>, which a navigation does not
 /// change -- and the frame element's <c>load</c> fires. A second request before the first has run
-/// supersedes it.
+/// supersedes it, and so does setting the frame's <c>src</c>. While the document around the frame is
+/// loading, that waits for the new one, as it does for any frame of its (DomBridge/NestedFrames.cs).
 /// </para>
 /// <para>
 /// <b>A frame that keeps reloading itself is stopped.</b> A frame's own script may ask for the URL it
@@ -56,7 +57,9 @@ public sealed partial class DomBridge
     private sealed record FrameRequestBody(byte[] Content, string ContentType);
 
     private readonly Dictionary<DomElement, FrameNavigationTarget> _frameNavigations = new(ReferenceEqualityComparer.Instance);
-    private readonly Dictionary<DomElement, int> _frameNavigationGenerations = new(ReferenceEqualityComparer.Instance);
+
+    // Where a script has sent each frame, until the frame is there: the latest request of each.
+    private readonly Dictionary<DomElement, FrameNavigationTarget> _pendingFrameNavigations = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<DomElement, int> _frameSelfReloads = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>The page's own Location, which the global's <c>location</c> answers outside a frame's script.</summary>
@@ -104,14 +107,15 @@ public sealed partial class DomBridge
     /// <summary>The frame's own <c>src</c> or <c>srcdoc</c> was set: what it shows is what they say again.</summary>
     private void ForgetFrameNavigation(DomElement container)
     {
+        _pendingFrameNavigations.Remove(container);
         _frameNavigations.Remove(container);
         _frameSelfReloads.Remove(container);
     }
 
     private void ClearFrameNavigations()
     {
+        _pendingFrameNavigations.Clear();
         _frameNavigations.Clear();
-        _frameNavigationGenerations.Clear();
         _frameSelfReloads.Clear();
     }
 
@@ -177,16 +181,24 @@ public sealed partial class DomBridge
             _frameSelfReloads.Remove(container);
         }
 
-        var generation = _frameNavigationGenerations.GetValueOrDefault(container) + 1;
-        _frameNavigationGenerations[container] = generation;
-        var initiator = CurrentScriptDocumentContext();
-        _eventLoop.QueueTask(() => NavigateFrame(container, new FrameNavigationTarget(url, initiator, body, html, handling, policies), generation));
+        var target = new FrameNavigationTarget(url, CurrentScriptDocumentContext(), body, html, handling, policies);
+        _pendingFrameNavigations[container] = target;
+        EndFrameDocumentLoad(container);
+        _eventLoop.QueueTask(() =>
+        {
+            // Unless a later request has superseded it, or the document around the frame waited for it and it has been made.
+            if (_pendingFrameNavigations.TryGetValue(container, out var pending) && ReferenceEquals(pending, target))
+                NavigateFrame(container, target);
+        });
     }
 
-    private void NavigateFrame(DomElement container, FrameNavigationTarget target, int generation)
+    private void NavigateFrame(DomElement container, FrameNavigationTarget target)
     {
-        // Superseded by a later request, or the frame is gone.
-        if (_frameNavigationGenerations.GetValueOrDefault(container) != generation || !container.IsConnected || _realm is null)
+        _pendingFrameNavigations.Remove(container);
+
+        // The frame is gone, or would show a document that is framed in itself: it keeps the one it has then (Chromium, measured).
+        if (!container.IsConnected || IsFrameGone(container) || _realm is null ||
+            target is { Body: null, Html: null } && IsFramedInItself(container, target.Url))
             return;
 
         NoteFrameNavigation(container, target.History);

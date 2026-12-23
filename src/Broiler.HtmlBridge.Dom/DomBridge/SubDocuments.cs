@@ -43,11 +43,8 @@ public sealed partial class DomBridge
         // runtime state while the maps still reference it, then unlink and drop the per-container caches.
         if (_browsingContexts.GetContentDocument(containerElement) is { } existingDocument)
         {
-            _replacedDocumentBaseUrls.AddOrUpdate(existingDocument, FallbackBaseUrlOf(existingDocument));
-            RemoveElementsRecursive(existingDocument);
+            ReleaseFrameDocument(existingDocument);
             _browsingContexts.UnlinkContentDocument(containerElement);
-            RemoveFrameDocumentContext(existingDocument);
-            _customElements?.Forget(existingDocument);
         }
 
         _browsingContexts.RemoveContainerCaches(containerElement);
@@ -57,6 +54,18 @@ public sealed partial class DomBridge
         // what its scripts and the page set on it, and its listeners -- belongs to the new one.
         if (_browsingContexts.TryGetRetiredSubWindow(containerElement, out var window))
             EmptyWindow(window);
+    }
+
+    /// <summary>Lets go of what the bridge keeps of a document that its frame no longer shows, and of the frames in it.</summary>
+    private void ReleaseFrameDocument(DomDocument document)
+    {
+        DiscardFramesOf(document);
+        _replacedDocumentBaseUrls.AddOrUpdate(document, FallbackBaseUrlOf(document));
+        RemoveElementsRecursive(document);
+        RemoveFrameDocumentContext(document);
+        _customElements?.Forget(document);
+        _subDocumentSourceMarkup.Remove(document);
+        _subDocumentDoctype.Remove(document);
     }
 
     /// <summary>Takes every own property and every listener off a frame's window whose document is gone.</summary>
@@ -73,21 +82,27 @@ public sealed partial class DomBridge
     /// Fires the onload event handler on a nested-browsing-context container (iframe/object/frame)
     /// after its sub-document has been loaded. The handler is only fired once per element.
     /// Handles both property-based handlers (element.onload = function) and
-    /// attribute-based handlers (setAttribute("onload", code)).
+    /// attribute-based handlers (setAttribute("onload", code)). Answers whether there was anything to load.
     /// </summary>
-    private void FireSubDocumentOnload(DomElement element)
+    private bool FireSubDocumentOnload(DomElement element)
     {
-        if (_realm is null) return;
-        if (_browsingContexts.HasOnloadFired(element)) return;
+        if (_realm is null) return false;
+        if (_browsingContexts.HasOnloadFired(element)) return false;
 
         var tag = element.TagName?.ToLowerInvariant();
-        if (!IsNestedBrowsingContextContainer(tag)) return;
+        if (!IsNestedBrowsingContextContainer(tag) || IsInGoneDocument(element)) return false;
+
+        // One that is in no document yet loads once it is put in one.
+        if (element.GetRootNode(composed: true) is not DomDocument) return false;
 
         // A frame its location navigated shows that URL, whatever its attributes say.
         var navigated = TryGetFrameNavigation(element, out var navigatedUrl);
         var hasSrcDoc = !navigated && tag == "iframe" && HasAttr(element, "srcdoc");
         var resourceUrl = navigated ? navigatedUrl : hasSrcDoc ? "about:srcdoc" : GetSubResourceUrl(element);
-        if (string.IsNullOrWhiteSpace(resourceUrl) && !hasSrcDoc) return;
+        if (string.IsNullOrWhiteSpace(resourceUrl) && !hasSrcDoc) return false;
+
+        // One that a script has taken over from a document that is gone loads anew here.
+        _browsingContexts.ForgetGone(element);
 
         // Ensure the sub-document is loaded (this triggers the fetch if needed)
         GetOrCreateSubDocument(element);
@@ -98,6 +113,10 @@ public sealed partial class DomBridge
             _subWindows.GetOrCreate(element);
 
         _browsingContexts.MarkOnloadFired(element);
+
+        // Not for one that was left empty, or whose document's load a script has ended (DomBridge/FrameLoad.cs).
+        if (GetContentDocument(element) is { } document && _frameDocumentLoads.TryGetValue(document, out var load) && load.Ended)
+            return true;
 
         // Fire the onload handler
         try
@@ -117,36 +136,50 @@ public sealed partial class DomBridge
                 $"onload handler error for <{tag}>: {ex.Message}", ex);
         }
 
-        // The frame's window gets its pageshow after the element's load, as in Chromium.
-        FireFramePageShow(element);
+        // The frame's window gets its pageshow after the element's load, as in Chromium, if that has left the frame there.
+        if (GetContentDocument(element) is { } shown && !HasFrameDocumentLoadEnded(element, shown))
+            FireFramePageShow(element);
+        return true;
     }
 
     /// <summary>
-    /// Recursively fires onload for all iframe/object/frame descendants of an element.
-    /// Called when a subtree containing nested browsing contexts is added to the document.
+    /// Loads every iframe/object/frame in <paramref name="root"/> that is to load, those in its shadow trees and in the
+    /// documents of the frames there included (<see cref="LoadFrame"/>). Answers whether it loaded any.
+    /// Called when a document loads, and when a subtree is added to one.
     /// </summary>
-    private void FireDescendantOnloads(DomElement element)
+    private bool FireDescendantOnloads(DomNode root) => FireDescendantOnloads(root, root.GetRootNode(composed: true));
+
+    private bool FireDescendantOnloads(DomNode root, DomNode tree)
     {
+        var loaded = root is DomElement { InternalShadowRoot: { } shadowRoot } && FireDescendantOnloads(shadowRoot, tree);
+
         // Snapshot before iterating: FireSubDocumentOnload runs a sub-document's
         // onload handler, whose script can structurally mutate element.Children
         // mid-walk (append/remove nodes). Enumerating the live collection then
         // throws "Collection was modified" (crash signature
         // DomBridge.FireDescendantOnloads). SnapshotChildren also tolerates a
         // concurrent structural race, like the other DomBridge tree walks.
-        foreach (var child in SnapshotChildren(element))
+        foreach (var child in SnapshotChildren(root))
         {
             var childTag = child.TagName?.ToLowerInvariant();
             if (IsNestedBrowsingContextContainer(childTag))
             {
-                FireSubDocumentOnload(child);
+                // One that a frame before it has taken out does not load.
+                if (!ReferenceEquals(child.GetRootNode(composed: true), tree))
+                    continue;
+
+                loaded |= LoadFrame(child);
 
                 // An <object> that shows its data renders none of its children, so the objects in
                 // its fallback are never loaded (HTML §4.8.7).
                 if (ObjectShowsItsData(child))
                     continue;
             }
-            FireDescendantOnloads(child);
+
+            loaded |= FireDescendantOnloads(child, tree);
         }
+
+        return loaded;
     }
 
     /// <summary>
@@ -339,13 +372,21 @@ public sealed partial class DomBridge
         // new document before its scripts run, so they, and the frames it embeds, are attributed to it.
         DocumentRequestContext? frameContext = null;
 
+        // Whether the frame is left without the document it was to load (DomBridge/NestedFrames.cs).
+        var leftEmpty = false;
+
         DomDocument? docRoot = GetContentDocument(containerElement);
         if (docRoot == null)
         {
             // A frame its location navigated loads that URL, in place of its src or srcdoc, which a
             // navigation leaves as they were.
             var navigated = TryGetFrameNavigation(containerElement, out var navigatedUrl);
-            if (navigated && FrameNavigationDocument(containerElement) is { } replacement)
+            leftEmpty = IsFrameLeftEmpty(containerElement);
+            if (leftEmpty)
+            {
+                docRoot = BuildEmptySubDocument(containerElement);
+            }
+            else if (navigated && FrameNavigationDocument(containerElement) is { } replacement)
             {
                 // A javascript: URL's string (DomBridge/JavaScriptUrl.cs): a document at the URL the frame
                 // shows, of the origin it had, bound by the policies of the document it replaced -- HTML
@@ -390,6 +431,7 @@ public sealed partial class DomBridge
                 var (fetchedContent, contentType, responsePolicy, documentUrl) =
                     TryFetchSubResource(resourceUrl, containerBaseUrl, containerElement,
                         navigated ? FrameNavigationBody(containerElement) : null);
+                leftEmpty = string.Equals(contentType, FramedInItselfContentType, StringComparison.Ordinal);
 
                 // The frame is where its response came from, not where its src pointed: after a
                 // redirect, location and the base its relative URLs resolve against are the final URL.
@@ -450,6 +492,13 @@ public sealed partial class DomBridge
                                  !string.IsNullOrEmpty(_resources.LocalBasePath));
                 }
             }
+
+            // It shows what a frame shows before it has loaded anything: an about:blank of its container's document.
+            if (leftEmpty)
+            {
+                SetFrameUrl(containerElement, "about:blank");
+                frameContext = CreateFrameDocumentContext(containerElement, documentUrl: null);
+            }
         }
 
         // A document that was already linked (created before its frame was first reached) keeps the
@@ -459,7 +508,7 @@ public sealed partial class DomBridge
 
         // Its scripts run with the document loading, and it loads once they have (DomBridge/FrameLoad.cs);
         // the element its URL names is its :target from the start (DomBridge/ElementStates.cs).
-        BeginFrameDocumentLoad(docRoot);
+        BeginFrameDocumentLoad(containerElement, docRoot, leftEmpty);
         if (_browsingContexts.TryGetLocation(containerElement, out var frameLocation))
             SetTargetFromFragment(docRoot, FragmentOf(frameLocation));
 
@@ -560,14 +609,14 @@ public sealed partial class DomBridge
         // that would otherwise re-test a field it cannot see change.
         var realm = Realm;
 
-        RunAsFramesScripts(containerElement, subWindow =>
+        RunAsFramesScripts(containerElement, frameDocument, subWindow =>
         {
             // The three buckets run in three passes rather than in document order, and each pass
             // numbers its own scripts from zero -- see RunSubDocumentScripts for what the label says.
-            RunSubDocumentScripts(realm, extraction.Scripts, "subdocument:");
-            RunSubDocumentScripts(realm, extraction.AsyncScripts, "subdocument:async:");
-            RunSubDocumentScripts(
-                realm, extraction.DeferredScripts, "subdocument:defer:", "Sub-document deferred script error");
+            RunSubDocumentScripts(realm, containerElement, frameDocument, extraction.Scripts, "subdocument:");
+            RunSubDocumentScripts(realm, containerElement, frameDocument, extraction.AsyncScripts, "subdocument:async:");
+            RunSubDocumentScripts(realm, containerElement, frameDocument,
+                extraction.DeferredScripts, "subdocument:defer:", "Sub-document deferred script error");
 
             // ES modules run last (they are deferred), through the engine's own module
             // machinery — exactly like the main page (ScriptEngine.RunPageScripts). This needs a module
@@ -578,7 +627,8 @@ public sealed partial class DomBridge
             // engine-only module path.
             if (_jsContext is JSModuleContext subModuleContext
                 && EngineModuleSupport.Available
-                && extraction.ModuleRoots.Count > 0)
+                && extraction.ModuleRoots.Count > 0
+                && !HasFrameDocumentLoadEnded(containerElement, frameDocument))
             {
                 QueueSubDocumentModuleRoots(containerElement, subWindow, subModuleContext, extraction.ModuleRoots);
             }
@@ -586,11 +636,12 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Runs <paramref name="scripts"/>, which evaluates the scripts of the document that
-    /// <paramref name="containerElement"/> shows and is handed the frame's window, as that document's script:
-    /// with the frame's <c>document</c>, <c>window</c> and <c>location</c>, of its origin.
+    /// Runs <paramref name="scripts"/>, which evaluates the scripts of <paramref name="frameDocument"/>, which
+    /// <paramref name="containerElement"/> shows, and is handed the frame's window, as that document's script:
+    /// with the frame's <c>document</c>, <c>window</c> and <c>location</c>, of its origin. What they declare is on the
+    /// frame's window then.
     /// </summary>
-    private void RunAsFramesScripts(DomElement containerElement, Action<JsValue> scripts)
+    private void RunAsFramesScripts(DomElement containerElement, DomDocument frameDocument, Action<JsValue> scripts)
     {
         var subWindow = _subWindows.GetOrCreate(containerElement);
 
@@ -600,14 +651,11 @@ public sealed partial class DomBridge
         // See DomBridge/SubDocuments.Loading.cs.
         var globalsBefore = GlobalOwnPropertyNames();
 
-        RunWithWindowContext(subWindow, () =>
-        {
-            scripts(subWindow);
+        RunWithWindowContext(subWindow, () => scripts(subWindow));
 
-            // Recorded, not published: the window these scripts ran against was built before they
-            // ran, and the outer GetOrCreate publishes them on it. See DomBridge/SubDocuments.Loading.cs.
-            RecordSubDocumentGlobals(containerElement, globalsBefore);
-        });
+        // Not when they sent the frame elsewhere at once: the window is its next document's.
+        if (ReferenceEquals(GetContentDocument(containerElement), frameDocument))
+            PublishSubDocumentGlobals(subWindow, globalsBefore);
     }
 
     /// <summary>
@@ -680,11 +728,19 @@ public sealed partial class DomBridge
     /// Evaluates one bucket of a sub-document's classic scripts, numbering the bucket from zero.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// The label is the location a stack frame reports, so it names the bucket and the position
     /// within it: a frame's third deferred script is a thing a reader can find.
+    /// </para>
+    /// <para>
+    /// Those after one that has sent the frame elsewhere, or taken it out of the page, do not run, as in Chromium
+    /// (measured).
+    /// </para>
     /// </remarks>
-    private static void RunSubDocumentScripts(
+    private void RunSubDocumentScripts(
         IJsRealm realm,
+        DomElement containerElement,
+        DomDocument frameDocument,
         IEnumerable<string> scripts,
         string labelPrefix,
         string errorMessage = "Sub-document script error")
@@ -693,6 +749,9 @@ public sealed partial class DomBridge
 
         foreach (var script in scripts)
         {
+            if (HasFrameDocumentLoadEnded(containerElement, frameDocument))
+                return;
+
             try
             {
                 realm.EvaluateClassicScript(script, $"{labelPrefix}{ordinal++}");
@@ -866,18 +925,29 @@ public sealed partial class DomBridge
         // text and its resolved content type are both known here, and a non-success status is a
         // meaningful outcome the loader below reports as an ordinary response.
         var attempt = ResourceTrace.Begin(ResourceTraceKind.SubDocument, resolvedUrl);
+        var framedInItself = false;
         try
         {
-            // A submission's post sends its body; anything else is a get.
+            // A submission's post sends its body; anything else is a get, which no redirect may take to a document that
+            // would frame itself: the transport asks before each hop, and the fallback client follows them all.
             using var request = postBody is null ? null : PostRequest(resolvedUrl, postBody);
+            var navigation = FrameNavigationRequest(container);
+            if (request is null)
+                navigation = navigation with { HopPolicy = (url, _) => !(framedInItself = IsFramedInItself(container, url.AbsoluteUri)) };
             // Recorded in the Resource Timing of the document the frame is in, named by its container.
             using var transportResponse = (request is null
-                    ? _resources.GetAsync(resolvedUrl, FrameNavigationRequest(container), FrameResourceTiming(container))
-                    : _resources.SendAsync(request, FrameNavigationRequest(container), FrameResourceTiming(container)))
+                    ? _resources.GetAsync(resolvedUrl, navigation, FrameResourceTiming(container))
+                    : _resources.SendAsync(request, navigation, FrameResourceTiming(container)))
                 .GetAwaiter()
                 .GetResult();
             var response = transportResponse.Message;
             var finalUrl = transportResponse.FinalUrl.AbsoluteUri;
+            if (request is null && IsFramedInItself(container, finalUrl))
+            {
+                attempt.Completed(null, (int)response.StatusCode);
+                return (null, FramedInItselfContentType, null, null);
+            }
+
             if (!response.IsSuccessStatusCode)
             {
                 attempt.Completed(null, (int)response.StatusCode);
@@ -892,7 +962,7 @@ public sealed partial class DomBridge
         catch (Exception ex)
         {
             attempt.Failed(ex);
-            return (null, FetchFailedContentType, null, null);
+            return (null, framedInItself ? FramedInItselfContentType : FetchFailedContentType, null, null);
         }
     }
 

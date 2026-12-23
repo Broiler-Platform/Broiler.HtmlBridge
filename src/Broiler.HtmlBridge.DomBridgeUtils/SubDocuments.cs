@@ -120,6 +120,9 @@ public static partial class DomBridgeUtils
     /// <summary>Sentinel content type indicating a network/file fetch failure (404, connection refused, etc.).</summary>
     internal const string FetchFailedContentType = "__fetch_failed__";
 
+    /// <summary>Sentinel content type of a load that a redirect was to take to a document framed in itself, and that was given up.</summary>
+    internal const string FramedInItselfContentType = "__framed_in_itself__";
+
     /// <summary>
     /// Detects the MIME type of text content based on its initial bytes/structure.
     /// Used for files without a recognized extension (e.g. xhtml.1, xhtml.2).

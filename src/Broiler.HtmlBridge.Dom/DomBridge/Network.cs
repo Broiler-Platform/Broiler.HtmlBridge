@@ -393,7 +393,7 @@ public sealed partial class DomBridge
     /// </summary>
     internal DocumentRequestContext FrameDocumentContext(DomElement container) =>
         GetContentDocument(container) is { } frameDocument &&
-        _frameDocumentContexts.TryGetValue(frameDocument, out var context)
+        (_frameDocumentContexts.TryGetValue(frameDocument, out var context) || _replacedDocumentContexts.TryGetValue(frameDocument, out context))
             ? context
             : DocumentContextFor(container);
 
