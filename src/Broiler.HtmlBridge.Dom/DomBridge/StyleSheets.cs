@@ -142,7 +142,7 @@ public sealed partial class DomBridge
 
         // Live cssRules object — single instance that always reflects current state
         var liveCssRules = realm.NewObject();
-        var lastSyncedRuleCount = 0;
+        var listedRules = new List<CssRule>();
         // length is a live getter that always reflects the current rule count
         realm.DefineAccessor(liveCssRules, "length",
             (in _) => Dom.Features.StyleSheetBinding.JsStyleSheetsGetLength002Core(CurrentRules), null);
@@ -151,22 +151,8 @@ public sealed partial class DomBridge
             (in call) => Dom.Features.StyleSheetBinding.JsStyleSheetsItem003Core(SyncLiveCssRulesIndices, liveCssRules, CurrentRules, in call));
 
         // Syncs indexed properties on the live cssRules object with the CSSOM view of the shared model
-        void SyncLiveCssRulesIndices()
-        {
-            var rules = Dom.Features.StyleSheetBinding.CssomRules(CurrentRules());
-            for (var i = 0; i < rules.Count; i++)
-            {
-                var ruleObj = Dom.Features.StyleSheetBinding.BuildCssRuleObject(realm, rules[i], sheet, default, ruleModel);
-                realm.DefineIndex(liveCssRules, (uint)i, ruleObj);
-            }
-
-            // Retiring an index is the one CSSOM operation JSEAL cannot express; see
-            // StyleSheetBinding.RetireIndex, which is where the reasoning lives.
-            for (var i = rules.Count; i < lastSyncedRuleCount; i++)
-                Dom.Features.StyleSheetBinding.RetireIndex(liveCssRules, (uint)i);
-
-            lastSyncedRuleCount = rules.Count;
-        }
+        void SyncLiveCssRulesIndices() =>
+            Dom.Features.StyleSheetBinding.SyncRuleList(realm, liveCssRules, listedRules, CurrentRules(), sheet, ruleModel);
 
         // A sheet another origin served without CORS is not origin-clean (CSSOM): its rules apply, but
         // reading or editing them throws. Checked after the rules are current, which is what fetches a

@@ -26,7 +26,7 @@ namespace Broiler.HtmlBridge.Tests;
 /// <c>CSSRuleList</c> does not have; their Chromium counterpart is the rule's own <c>insertRule</c>. The
 /// tests named <c>Characterization_</c> pin what the bridge delivers where the whole answer is still known
 /// to differ from Chromium, because reaching Chromium needs something the consumed <c>Broiler.CSS</c>
-/// package does not have (a rule kind) or is a separate piece of work (rule-object identity,
+/// package does not have (a rule kind) or is a separate piece of work (<c>CSSGroupingRule.insertRule</c>,
 /// <c>CSSKeyframesRule.appendRule</c>). Each says what Chromium does instead.
 /// </para>
 /// <para>
@@ -441,6 +441,44 @@ public partial class CssRuleObjectTests
                 return before + ' / ' + written + ' / ' + again + ' / ' + color() + ' ' + describeRules(s.cssRules);
                 """));
     }
+
+    [Theory]
+    [InlineData("style")]
+    [InlineData("constructed")]
+    public void ARuleHasTheSameObjectEachTimeItIsRead(string kind) =>
+        // Each read of cssRules, and each insert, used to build another one for every rule of the sheet, so this
+        // answered false false false undefined.
+        Assert.Equal(
+            "true true true 1 1:.x 1:.a 4:-/media=all 1:.c / 1:.a 1:.c keys=0,1",
+            RunSheet(kind, ".a { color: red } @media all { .b { color: red } } .c { .d { color: red } }", """
+                var list = s.cssRules, a = list[0], media = list[1], b = media.cssRules[0], c = list[2], d = c.cssRules[0];
+                function same(at) {
+                  return s.cssRules === list && list[at] === a && list.item(at + 1) === media && list[at + 1].cssRules[0] === b &&
+                         list[at + 2] === c && list[at + 2].cssRules[0] === d;
+                }
+                a.mark = 1;
+                var read = same(0);
+                [a, b, c, d].forEach(function (rule) { rule.style.color = 'blue'; });
+                var written = same(0);
+                s.insertRule('.x { }', 0);
+                var moved = same(1) + ' ' + s.cssRules[1].mark + ' ' + describeRules(list);
+                s.deleteRule(2);
+                s.deleteRule(0);
+                return [read, written, moved, '/', describeRules(list), 'keys=' +
+                        Object.keys(list).filter(function (key) { return key >= 0; })].join(' ');
+                """));
+
+    [Fact]
+    public void APageCannotPutAnythingInThePlaceOfARule() =>
+        Assert.Equal(
+            "true TypeError 1:.a",
+            RunSheet("style", ".a { }", """
+                var a = s.cssRules[0], thrown = 'nothing';
+                s.cssRules[0] = 5;
+                var kept = s.cssRules[0] === a;
+                try { (function () { 'use strict'; s.cssRules[0] = 5; })(); } catch (e) { thrown = e.name; }
+                return kept + ' ' + thrown + ' ' + describeRules(s.cssRules);
+                """));
 
     [Fact]
     public void TheCssTextOfAStyleRuleHasWhatIsNestedInIt()
