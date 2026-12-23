@@ -158,14 +158,14 @@ public sealed partial class DomBridge
             if (_bridge.ClipEscapeOf(element, props) == ClipEscape.None)
                 return default;
 
-            var (across, down) = (_bridge.FollowedAnchorOf(element, props, vertical: false), _bridge.FollowedAnchorOf(element, props, vertical: true));
-            if (across is null && down is null)
-                return default;
-
             // A host draws it where its anchor was when the page was drawn. What is fixed in the window stays there while
             // the user scrolls.
             if (Drawn && _bridge._placedByAnchor.TryGetValue(element, out var drawn))
-                return new Shift(across is null ? 0 : drawn.X, down is null ? 0 : drawn.Y);
+                return drawn;
+
+            var (across, down) = (_bridge.FollowedAnchorOf(element, props, vertical: false), _bridge.FollowedAnchorOf(element, props, vertical: true));
+            if (across is null && down is null)
+                return default;
 
             if (!(_placed ??= new(ReferenceEqualityComparer.Instance)).Add(element))
                 return default;
@@ -188,8 +188,8 @@ public sealed partial class DomBridge
 
         /// <summary>
         /// Whether a box can be at a point that the layout has at <paramref name="rect"/>. While the page alone is
-        /// scrolled, for the user it is drawn there, or as much further on, or where a fixed box is with its anchor, which
-        /// rules out nearly all of a page before <see cref="Of"/>.
+        /// scrolled, for the user it is drawn there, or as much further on, or as far from there as a box is that the bridge
+        /// places, which rules out nearly all of a page before <see cref="Of"/>.
         /// </summary>
         public bool CanCover((double Left, double Top, double Width, double Height) rect, double x, double y)
         {
@@ -201,9 +201,7 @@ public sealed partial class DomBridge
 
             foreach (var moved in _withAnchors)
             {
-                // It can go along on one axis alone.
-                var (withX, withY) = (x - scrolled.X - moved.X, y - scrolled.Y - moved.Y);
-                if (Covers(rect, withX, withY) || Covers(rect, withX, y - scrolled.Y) || Covers(rect, x - scrolled.X, withY))
+                if (Covers(rect, x - moved.X, y - moved.Y) || Covers(rect, x - scrolled.X - moved.X, y - scrolled.Y - moved.Y))
                     return true;
             }
 
@@ -693,7 +691,7 @@ public sealed partial class DomBridge
     // ── What goes with an anchor ─────────────────────────────────────────────
 
     // The boxes that the bridge places at their anchors on the page that a host draws, and not the layout engine, with how
-    // far each goes along with its anchor (AnchorSeenFrom).
+    // far each is drawn from where the layout for scripts has it (NoteWherePlaced).
     private readonly Dictionary<DomElement, Shift> _placedByAnchor = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>

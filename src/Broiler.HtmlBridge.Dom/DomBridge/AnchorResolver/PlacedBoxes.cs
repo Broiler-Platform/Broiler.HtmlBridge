@@ -1,0 +1,252 @@
+using System.Drawing;
+using Broiler.Dom;
+using Broiler.Layout;
+using static Broiler.HtmlBridge.DomBridgeUtils;
+
+namespace Broiler.HtmlBridge;
+
+/// <summary>
+/// The layout that scripts measure and presses go by, with those anchored boxes in it where they are drawn that the
+/// layout engine does not place.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>A menu with a gap to its button could be seen, and not pressed.</b> The engine places most anchored boxes, in what
+/// a host draws and in this layout alike. The bridge places the others, <c>top: calc(anchor(bottom) + 8px)</c> among
+/// them, by the numbers of this layout, and it did so only in what is drawn. In here they stayed where they are without
+/// an anchor: a script was told that, and a press on the menu went to what is behind it.
+/// </para>
+/// <para>
+/// <b>It takes one layout to place them, and one to have them placed.</b> The first is made when a box asks where its
+/// anchor is, so a page on which none of these is open is laid out once, as ever. While one is, the layout of the page
+/// before it changed does for the first, as long as what the box is placed by has stayed where it was. The new one tells.
+/// When it has not, the boxes are placed once more by that: a menu that opens out of an item of another one does.
+/// </para>
+/// </remarks>
+public sealed partial class DomBridge
+{
+    /// <summary>The boxes that the bridge places in one layout, and what of the one before they are placed by.</summary>
+    private sealed class PlacedBoxes
+    {
+        /// <summary>What others are placed by, as the layout before had it: their anchors, and what contains them.</summary>
+        public Dictionary<DomElement, BoxGeometry?> By { get; } = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>How large the boxes are that are placed, as far as it matters, before that.</summary>
+        public Dictionary<DomElement, SizeF> Sizes { get; } = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>Those that get another size where they are placed: how large they are by themselves shows only without that.</summary>
+        public HashSet<DomElement> Resized { get; } = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>Where each has been placed: its insets.</summary>
+        public Dictionary<DomElement, Insets> At { get; } = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>How far each is from where the layout before had it.</summary>
+        public Dictionary<DomElement, Shift> Moved { get; } = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>The boxes that the bridge had placed in the layout before.</summary>
+        public PlacedBoxes? Before { get; init; }
+
+        /// <summary>Whether the layout before had a box, with a size, for all that it was asked for.</summary>
+        public bool AllKnown => By.Values.All(static box => box is not null) && Sizes.Values.All(static size => !size.IsEmpty);
+
+        /// <summary>Whether what the boxes are placed by is where it was in <paramref name="layout"/>, the one with them in place.</summary>
+        public bool HasNotMovedIn(IReadOnlyDictionary<DomElement, BoxGeometry> layout) =>
+            By.All(by => layout.TryGetValue(by.Key, out var now)
+                ? by.Value is { } was && IsClose(was.BorderBox, now.BorderBox) && IsClose(was.PaddingBox, now.PaddingBox)
+                : by.Value is null);
+
+        /// <summary>Whether they are as large in <paramref name="layout"/> as they were.</summary>
+        public bool AreAsLargeIn(IReadOnlyDictionary<DomElement, BoxGeometry> layout) =>
+            Sizes.All(size => Resized.Contains(size.Key) || !layout.TryGetValue(size.Key, out var now) ||
+                IsClose(new RectangleF(default, size.Value), new RectangleF(default, now.BorderBox.Size)));
+
+        // The layout has its numbers from sums of others.
+        private static bool IsClose(RectangleF one, RectangleF other) =>
+            Math.Abs(one.Left - other.Left) < 0.1 && Math.Abs(one.Top - other.Top) < 0.1 &&
+            Math.Abs(one.Width - other.Width) < 0.1 && Math.Abs(one.Height - other.Height) < 0.1;
+    }
+
+    /// <summary>What a box has been given as its insets, in pixels, or null for one that is <c>auto</c> or not known.</summary>
+    private readonly record struct Insets(double? Left, double? Top, double? Right, double? Bottom);
+
+    // Those of the layout that is being made, or null.
+    private PlacedBoxes? _placing;
+
+    // How often they are placed at most. Mostly once will do, as a box takes along what is in it, and with that its menu.
+    private const int MaxPlacements = 4;
+
+    /// <summary>Lays the page out for scripts and presses.</summary>
+    private (IReadOnlyDictionary<DomElement, BoxGeometry> Geometry, PlacedBoxes? Placed) LayOutPage()
+    {
+        // One that is asked for while the boxes are placed is the first, without them.
+        if (_placing is { } waiting)
+        {
+            _placing = null;
+            try
+            {
+                return (LayOut(CreateRenderProjection(drawn: false)), null);
+            }
+            finally
+            {
+                _placing = waiting;
+            }
+        }
+
+        // The page as it was. How large a box is by itself it does not tell of one that has got another size there.
+        var (known, placing) = _retainedGeometry is { Placed: null or { Resized.Count: 0 } } retained ? (retained.Snapshot, retained.Placed) : (null, null);
+        try
+        {
+            _sharedGeometrySnapshot = known;
+            for (var round = 1; ; round++)
+            {
+                _placing = placing = new PlacedBoxes { Before = placing };
+                var projection = CreateRenderProjection(drawn: false);
+                if (placing.At.Count == 0)
+                    return (known is null && _sharedGeometrySnapshot is { } plain ? plain : LayOut(projection), null);
+
+                if (known is null || placing.AllKnown)
+                {
+                    var geometry = LayOut(projection);
+                    var areAsLarge = placing.AreAsLargeIn(geometry);
+                    if (round >= MaxPlacements || areAsLarge && placing.HasNotMovedIn(geometry))
+                        return (geometry, placing);
+
+                    if (known is null || areAsLarge)
+                    {
+                        _sharedGeometrySnapshot = geometry;
+                        continue;
+                    }
+                }
+
+                // A box with other content than before is as large as that only where nothing has placed it.
+                (_sharedGeometrySnapshot, known, placing) = (null, null, null);
+            }
+        }
+        finally
+        {
+            _placing = null;
+            _sharedGeometrySnapshot = null;
+        }
+    }
+
+    /// <summary>
+    /// The box of <paramref name="element"/> in the layout, which another one is placed by: its anchor, or what contains
+    /// it. It goes along with a box that it is in, and that has just been placed.
+    /// </summary>
+    private bool TryGetBoxToPlaceBy(DomElement element, out BoxGeometry geometry)
+    {
+        geometry = default;
+        if (!UseSharedLayoutGeometry)
+            return false;
+
+        var isLaidOut = TryGetSharedLayoutGeometry(element, out geometry);
+        if (_placing is { } placing)
+        {
+            var moved = MovedWithPlaced(element, placing);
+            RectangleF Move(RectangleF box) => new(box.X + (float)moved.X, box.Y + (float)moved.Y, box.Width, box.Height);
+            if (isLaidOut)
+                geometry = new BoxGeometry(Move(geometry.BorderBox), Move(geometry.PaddingBox), Move(geometry.ContentBox));
+            placing.By[ResolveRenderSource(element)] = isLaidOut ? geometry : null;
+        }
+
+        return isLaidOut;
+    }
+
+    private Shift MovedWithPlaced(DomElement? element, PlacedBoxes placing)
+    {
+        if (element is null || placing.Moved.Count == 0)
+            return default;
+
+        foreach (var box in BoxesAround(element).Select(static around => around.Box).Prepend(element))
+        {
+            if (placing.Moved.TryGetValue(ResolveRenderSource(box), out var moved))
+                return moved;
+        }
+
+        return default;
+    }
+
+    /// <summary>How large <paramref name="box"/>, which the bridge places, is laid out where nothing gives it another size.</summary>
+    private SizeF? SizeByItself(DomElement box)
+    {
+        if (!UseSharedLayoutGeometry || !TryGetSharedLayoutGeometry(box, out var geometry))
+            return null;
+
+        // What is drawn goes by the same size as the layout for scripts, so that it is the same fallback that fits.
+        var source = ResolveRenderSource(box);
+        var size = PlacedInLayout is { } known && known.Resized.Contains(source) && known.Sizes.TryGetValue(source, out var before)
+            ? before
+            : geometry.BorderBox.Size;
+        if (_placing is not null)
+            _placing.Sizes[source] = size;
+        return size;
+    }
+
+    /// <summary>The boxes that the bridge had placed in the layout that others are now placed by.</summary>
+    private PlacedBoxes? PlacedInLayout => _placing is { } placing ? placing.Before : _retainedGeometry?.Placed;
+
+    /// <summary>
+    /// Notes that the bridge has placed <paramref name="box"/>, and not the layout engine, and how far that is from where
+    /// the layout has it. On the page that a host draws, a press has to find it there (<see cref="Shifts.AsDrawn"/>).
+    /// </summary>
+    /// <remarks>
+    /// Most go with their anchor when that is scrolled. A box that is stretched from it to the edge of the window does on
+    /// one side alone, one at the end of its area does not, and another fallback can fit where the anchor is then.
+    /// </remarks>
+    private void NotePlaced(DomElement box)
+    {
+        var source = ResolveRenderSource(box);
+        var (given, laidOut) = (InsetsOf(box), InsetsInLayout(box));
+        var (across, down) = (Between(laidOut.Left, laidOut.Right, given.Left, given.Right), Between(laidOut.Top, laidOut.Bottom, given.Top, given.Bottom));
+        if (_placing is { } placing)
+        {
+            placing.At[source] = given;
+            placing.Moved[source] = new Shift(across ?? 0, down ?? 0) + MovedWithPlaced(FindContainingBlockElement(box), placing);
+            return;
+        }
+
+        var (props, withAnchor) = (GetComputedProps(source), _placedByAnchor.GetValueOrDefault(source));
+        _placedByAnchor[source] = new Shift(
+            across ?? (FollowedAnchorOf(source, props, vertical: false) is null ? 0 : withAnchor.X),
+            down ?? (FollowedAnchorOf(source, props, vertical: true) is null ? 0 : withAnchor.Y));
+
+        static double? Between(double? startWas, double? endWas, double? start, double? end) =>
+            (start is null ? endWas - end : start - startWas) is { } distance ? Math.Abs(distance) < 0.01 ? 0 : distance : null;
+    }
+
+    /// <summary>Notes that the bridge has given <paramref name="box"/> a size, by which the layout engine has to place it.</summary>
+    private void NoteSized(DomElement box) => _placing?.At.TryAdd(ResolveRenderSource(box), default);
+
+    /// <summary>The insets that <paramref name="box"/> has been given, on each axis on which they are what places it.</summary>
+    private Insets InsetsOf(DomElement box)
+    {
+        var (given, style) = (BakedInlineStyle(box), GetSyncedScopedEngine(box).GetCascadedStyle(box, includeInlineStyle: true));
+        double? Of(string side, string alignment) =>
+            (given.GetValueOrDefault(alignment) ?? AlignmentOf(style, alignment)) == "anchor-center" ? null : TryCalculatePx(given.GetValueOrDefault(side));
+        return new Insets(Of("left", "justify-self"), Of("top", "align-self"), Of("right", "justify-self"), Of("bottom", "align-self"));
+    }
+
+    /// <summary>
+    /// The insets that the bridge had given <paramref name="box"/> in the layout, and for any other side the one that would
+    /// have it where it is there.
+    /// </summary>
+    private Insets InsetsInLayout(DomElement box)
+    {
+        var given = PlacedInLayout?.At.GetValueOrDefault(ResolveRenderSource(box)) ?? default;
+        if (!UseSharedLayoutGeometry || !TryGetSharedLayoutGeometry(box, out var geometry))
+            return given;
+
+        var container = FindContainingBlockElement(box) is { } around && TryGetSharedLayoutGeometry(around, out var outer)
+            ? outer.PaddingBox
+            : new RectangleF(0, 0, _viewportWidth, _viewportHeight);
+        var style = GetSyncedScopedEngine(box).GetCascadedStyle(box, includeInlineStyle: true);
+        double Margin(string side) => ResolvePctOrPx(style.GetValueOrDefault("margin-" + side), container.Width);
+
+        var border = geometry.BorderBox;
+        return new Insets(
+            given.Left ?? border.Left - container.Left - Margin("left"),
+            given.Top ?? border.Top - container.Top - Margin("top"),
+            given.Right ?? container.Right - border.Right - Margin("right"),
+            given.Bottom ?? container.Bottom - border.Bottom - Margin("bottom"));
+    }
+}

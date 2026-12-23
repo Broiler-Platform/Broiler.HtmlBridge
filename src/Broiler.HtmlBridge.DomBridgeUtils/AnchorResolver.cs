@@ -7,13 +7,30 @@ using Broiler.Layout;
 namespace Broiler.HtmlBridge;
 
 /// <summary>
-/// The border box of an anchor. In the registry it counts from the padding box of the nearest positioned box around
+/// An anchor and its border box. In the registry that counts from the padding box of the nearest positioned box around
 /// the anchor. A box that is laid out in something else has to see it from there (<c>DomBridge.AnchorSeenFrom</c>).
 /// </summary>
-internal sealed record AnchorInfo(double Top, double Left, double Width, double Height, DomElement? SourceElement = null)
+/// <remarks>
+/// To say where the box is takes a layout of the page, so that is asked when something is placed by it: most pages have
+/// buttons with a menu, and no menu open, or one that the layout engine places.
+/// </remarks>
+internal sealed class AnchorInfo(DomElement source, Func<(double Top, double Left, double Width, double Height)> measure)
 {
+    private (double Top, double Left, double Width, double Height)? _box;
+
+    public DomElement SourceElement => source;
+
+    public (double Top, double Left, double Width, double Height) Box => _box ??= measure();
+
+    public double Left => Box.Left;
+    public double Top => Box.Top;
+    public double Width => Box.Width;
+    public double Height => Box.Height;
     public double Right => Left + Width;
     public double Bottom => Top + Height;
+
+    /// <summary>The same anchor for a box that sees it as much further on.</summary>
+    public AnchorInfo MovedBy(double x, double y) => new(source, () => Box with { Left = Left + x, Top = Top + y });
 }
 
 public static partial class DomBridgeUtils

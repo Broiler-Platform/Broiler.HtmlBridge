@@ -35,6 +35,7 @@ public sealed partial class DomBridge
             if (!string.IsNullOrWhiteSpace(positionArea) &&
                 positionArea != "none" &&
                 !string.IsNullOrWhiteSpace(positionAnchor) &&
+                HasBox(ResolveRenderSource(element)) &&
                 ResolveAnchorForElement(positionAnchor, element, anchorRegistry) is { } anchor)
             {
                 // Find the anchor element to determine its scroll container.
@@ -49,9 +50,12 @@ public sealed partial class DomBridge
                 // anchor is in a scrollable sibling), the grid must
                 // be computed against the element's own CB. A fixed
                 // box is never laid out in it, wherever it is in the page.
+                // Only on a page that is drawn once is it made the CB
+                // of a box that something further out contains.
                 var scrollContainer = rawScrollContainer != null &&
                     element.IsDescendantOf(rawScrollContainer) &&
-                    !IsLaidOutAsFixed(element)
+                    !IsLaidOutAsFixed(element) &&
+                    (_anchorPassAppliedToLiveTree || ReferenceEquals(rawScrollContainer, FindContainingBlockElement(element)))
                         ? rawScrollContainer
                         : null;
 
@@ -135,19 +139,16 @@ public sealed partial class DomBridge
                     };
 
                     // How large the box is there, with its margins, and what is written of that.
-                    var laidOut = UseSharedLayoutGeometry && TryGetSharedLayoutGeometry(element, out var geometry)
-                        ? geometry.BorderBox.Size
-                        : (System.Drawing.SizeF?)null;
                     bool isBorderBox = "border-box".Equals(
                         style.GetValueOrDefault("box-sizing")?.Trim(), StringComparison.OrdinalIgnoreCase);
                     double Edge(string side) => CssBorderWidth.Resolve(style, $"border-{side}-width", "border");
                     var (writtenW, takenW) = SizeInArea(
                         style.GetValueOrDefault("width"), IsStretchedOverArea(element, style, "width", "justify-self"),
-                        laidOut?.Width, cellW, area.Width, margins.Left + margins.Right,
+                        () => SizeByItself(element)?.Width, cellW, area.Width, margins.Left + margins.Right,
                         isBorderBox ? 0 : Edge("left") + Edge("right") + paddings.Left + paddings.Right);
                     var (writtenH, takenH) = SizeInArea(
                         style.GetValueOrDefault("height"), IsStretchedOverArea(element, style, "height", "align-self"),
-                        laidOut?.Height, cellH, area.Height, margins.Top + margins.Bottom,
+                        () => SizeByItself(element)?.Height, cellH, area.Height, margins.Top + margins.Bottom,
                         isBorderBox ? 0 : Edge("top") + Edge("bottom") + paddings.Top + paddings.Bottom);
 
                     // Where it goes: next to the anchor by the canonical Broiler.Layout model, unless it says itself.
@@ -247,6 +248,7 @@ public sealed partial class DomBridge
                     // neutralize position-area on it (inline wins the cascade) to stop the engine's
                     // placement post-pass from repositioning an already-placed box.
                     BakedInlineStyle(element)["position-area"] = "none";
+                    NotePlaced(element);
                 }
             }
         }
@@ -285,12 +287,12 @@ public sealed partial class DomBridge
     /// <param name="margins">The margins on both sides.</param>
     /// <param name="edges">The borders and paddings on both sides that a size does not include.</param>
     private static (double? Written, double Taken) SizeInArea(
-        string? declared, bool isStretched, double? laidOut, double cell, double free, double margins, double edges)
+        string? declared, bool isStretched, Func<double?> laidOut, double cell, double free, double margins, double edges)
     {
         if (TryParsePercent(declared) is { } percent)
             return (cell * percent / 100, cell * percent / 100 + edges + margins);
 
-        if (!isStretched && laidOut is { } own)
+        if (!isStretched && laidOut() is { } own)
             return (null, own + margins);
 
         return TryParsePx(declared) is { } length
@@ -367,7 +369,8 @@ public sealed partial class DomBridge
     /// estimator could not. An intervening scroll container (the anchor's scroll container
     /// is the box's containing block) is also in the subset: the bridge's
     /// <c>ApplyScrollSimulation</c> hands the scroll offset to the engine before render,
-    /// so the engine reads the already-scrolled anchor geometry.
+    /// so the engine reads the already-scrolled anchor geometry. And the box goes right next
+    /// to its anchor (<see cref="IsNextToAnchor"/>).
     /// </summary>
     private bool IsMvpNativeAnchorBox(
         DomElement element, string positionAnchor, Dictionary<string, string> cssProps)
@@ -423,8 +426,33 @@ public sealed partial class DomBridge
                 return false;
         }
 
-        return true;
+        return IsNextToAnchor(element);
     }
+
+    /// <summary>
+    /// Whether <paramref name="box"/> goes right next to its anchor in its area, which is where the layout engine puts
+    /// every box: without the gap that a margin leaves, and not to the side that has an inset, or where the box is
+    /// aligned to by itself.
+    /// </summary>
+    private bool IsNextToAnchor(DomElement box)
+    {
+        var style = GetSyncedScopedEngine(box).GetCascadedStyle(box, includeInlineStyle: true);
+
+        // One without content that has a percentage there the engine places by all of that.
+        if (!ChildElements(box).Any() && string.IsNullOrWhiteSpace(box.TextContent) &&
+            BoxEdgeProperties.Concat(Sides).Any(property => HasPercent(style.GetValueOrDefault(property))))
+        {
+            return true;
+        }
+
+        // An inset of 0 is one, unless the other side has one as well.
+        bool IsFree(string start, string end) => IsAutoInset(style.GetValueOrDefault(start)) == IsAutoInset(style.GetValueOrDefault(end));
+        return BoxEdgeProperties.Take(4).Concat(Sides).All(property => ResolvePctOrPx(style.GetValueOrDefault(property), 1) == 0) &&
+            IsFree("left", "right") && IsFree("top", "bottom") &&
+            AlignmentOf(style, "justify-self") is null or "auto" or "normal" && AlignmentOf(style, "align-self") is null or "auto" or "normal";
+    }
+
+    private static readonly string[] Sides = ["top", "right", "bottom", "left"];
 
     /// <summary>
     /// Whether native mode would hand this element's <c>position-area</c> off to the

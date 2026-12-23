@@ -28,7 +28,12 @@ public sealed partial class DomBridge
 
         bool Uses(string function) => cssProps.Values.Any(value => value.Contains(function, StringComparison.OrdinalIgnoreCase));
         var (hasAnchorRef, hasAnchorSizeRef) = (Uses("anchor("), Uses("anchor-size("));
-        if (hasAnchorRef || hasAnchorSizeRef)
+        if ((hasAnchorRef || hasAnchorSizeRef) && !HasBox(ResolveRenderSource(element)))
+        {
+            // A closed menu goes nowhere, and to ask where its button is takes a layout.
+            (hasAnchorRef, hasAnchorSizeRef) = (false, false);
+        }
+        else if (hasAnchorRef || hasAnchorSizeRef)
         {
             ResolveBoxProperties(element, cssProps);
             DropFlowRelativeInsets(cssProps);
@@ -111,6 +116,7 @@ public sealed partial class DomBridge
             BakedInlineStyle(element).Remove("inset");
             foreach (var name in FlowRelativeInsets)
                 BakedInlineStyle(element).Remove(name);
+            NotePlaced(element);
         }
 
         // Resolve anchor-size() function calls in both CSS and inline styles.
@@ -122,6 +128,7 @@ public sealed partial class DomBridge
             !(combinedMvp || IsMvpNativeAnchorSizeBox(element, cssProps, anchorRegistry)))
         {
             ResolveAnchorSizeFunctions(element, cssProps, anchorRegistry);
+            NoteSized(element);
         }
 
         CenterOnScrolledAnchor(element, cssProps, anchorRegistry);
@@ -150,7 +157,8 @@ public sealed partial class DomBridge
 
         var (across, down) = (IsCentered("justify-self"), IsCentered("align-self"));
         if (!across && !down || cssProps.GetValueOrDefault("position-area")?.Trim() is not (null or "" or "none") || !IsLaidOutAsFixed(element) ||
-            ResolveAnchorForElement(cssProps.GetValueOrDefault("position-anchor"), element, anchorRegistry) is not { SourceElement: { } source } anchor)
+            !HasBox(ResolveRenderSource(element)) ||
+            ResolveAnchorForElement(cssProps.GetValueOrDefault("position-anchor"), element, anchorRegistry) is not { SourceElement: var source } anchor)
         {
             return;
         }
@@ -167,6 +175,7 @@ public sealed partial class DomBridge
             Center("justify-self", "left", "right", (seen.Left + seen.Right) / 2, laidOut.BorderBox.Width, width);
         if (down)
             Center("align-self", "top", "bottom", (seen.Top + seen.Bottom) / 2, laidOut.BorderBox.Height, height);
+        NotePlaced(element);
 
         void Center(string alignment, string start, string end, double center, double size, double available)
         {

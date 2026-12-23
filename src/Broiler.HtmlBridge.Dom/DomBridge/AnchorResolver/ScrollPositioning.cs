@@ -83,8 +83,6 @@ public sealed partial class DomBridge
             return (anchor.Left, anchor.Top);
 
         var containerBox = ComputeElementBox(container);
-        if (containerBox == null)
-            return (anchor.Left, anchor.Top);
         return (anchor.Left - containerBox.Left, anchor.Top - containerBox.Top);
     }
 
@@ -335,7 +333,7 @@ public sealed partial class DomBridge
         if (FindContainingBlockElement(box) is not { } container)
             return (_viewportWidth, _viewportHeight);
 
-        return UseSharedLayoutGeometry && TryGetSharedLayoutGeometry(container, out var geometry)
+        return TryGetBoxToPlaceBy(container, out var geometry)
             ? (geometry.PaddingBox.Width, geometry.PaddingBox.Height)
             : (FindContainingBlockWidth(box), FindContainingBlockHeight(box));
     }
@@ -353,18 +351,13 @@ public sealed partial class DomBridge
     /// </param>
     private AnchorInfo AnchorSeenFrom(DomElement box, AnchorInfo anchor, AnchorInfo? defaultAnchor)
     {
-        if (anchor.SourceElement is not { } source)
-            return anchor;
-
-        // The box is placed from here. A press has to find it there (Shifts.AsDrawn), and what the engine moves it by
-        // otherwise than it should is made good, as for any other box (DeclarationsToPlace).
-        var placed = ResolveRenderSource(box);
-        _placedByAnchor.TryAdd(placed, default);
+        var source = anchor.SourceElement;
         if (defaultAnchor?.SourceElement is { } followed && ReferenceEquals(ScrollerOf(followed), ScrollerOf(source)))
         {
             var (x, y) = ScrolledAway(source, box);
-            anchor = anchor with { Left = anchor.Left - x, Top = anchor.Top - y };
-            _placedByAnchor[placed] = new Shift(-x, -y);
+            anchor = anchor.MovedBy(-x, -y);
+            if (_placing is null)
+                _placedByAnchor[ResolveRenderSource(box)] = new Shift(-x, -y);
         }
 
         var measuredFrom = FindGeometryContainingBlockAncestor(source);
@@ -374,7 +367,7 @@ public sealed partial class DomBridge
 
         var from = PaddingBoxOriginOf(measuredFrom);
         var to = PaddingBoxOriginOf(containingBlock);
-        return anchor with { Left = anchor.Left + from.Left - to.Left, Top = anchor.Top + from.Top - to.Top };
+        return anchor.MovedBy(from.Left - to.Left, from.Top - to.Top);
     }
 
     /// <summary>The box that scrolls <paramref name="element"/>, the root element for the page, or null for one that is fixed in the window.</summary>
@@ -405,6 +398,10 @@ public sealed partial class DomBridge
     /// </remarks>
     private (double X, double Y) ScrolledAway(DomElement anchor, DomElement box)
     {
+        // The layout for scripts is of a page on which nothing is scrolled.
+        if (_placing is not null)
+            return default;
+
         if (_anchorPassAppliedToLiveTree && !IsLaidOutAsFixed(box))
         {
             ComputeInterveningScrollOffset(anchor, box, out var x, out var y);
@@ -426,7 +423,7 @@ public sealed partial class DomBridge
     /// </summary>
     private bool IsScrolledPast(DomElement anchor, DomElement box)
     {
-        if (IsLaidOutAsFixed(box))
+        if (_placing is not null || IsLaidOutAsFixed(box))
             return ScrolledAway(anchor, box) != default;
 
         ComputeInterveningScrollOffset(anchor, box, out var x, out var y);
@@ -439,12 +436,10 @@ public sealed partial class DomBridge
         if (container is null)
             return (0, 0);
 
-        if (UseSharedLayoutGeometry && TryGetSharedLayoutGeometry(container, out var geometry))
+        if (TryGetBoxToPlaceBy(container, out var geometry))
             return (geometry.PaddingBox.Left, geometry.PaddingBox.Top);
 
-        if (ComputeElementBox(container) is not { } box)
-            return (0, 0);
-
+        var box = ComputeElementBox(container);
         var props = GetComputedProps(container);
         var (left, top) = PaddingBoxOriginOf(FindGeometryContainingBlockAncestor(container));
         return (left + box.Left + (TryParsePx(props.GetValueOrDefault("border-left-width")) ?? 0),

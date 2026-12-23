@@ -305,14 +305,41 @@ public class AnchoredBoxContainerTests
             "top: 110px; left: 200px; right: auto; bottom: auto",
             Drawn("#q { position-anchor: --a; position-area: bottom right; place-self: stretch }", Card(Anchor + Popover) + Tall, Scrolled + "q.showPopover();", "tall 0,340,1024,3000"));
 
-    /// <summary>Control: where nothing is scrolled the layout engine places the box, and nothing around it changes for that.</summary>
-    [Fact]
-    public void WithoutAScrollTheAreaIsLeftToTheLayoutEngine()
+    /// <summary>Control: where nothing is scrolled the layout engine places a box next to its anchor, and nothing around it changes for that.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("#q { inset: 0; margin: 0 auto; place-self: normal }")]
+    [InlineData("#q { padding: 5px }")]
+    [InlineData("#q { position: absolute }")]
+    public void WithoutAScrollTheAreaIsLeftToTheLayoutEngine(string css)
     {
-        var html = Page("#q { position-anchor: --a; position-area: bottom } #card { overflow: auto; position: static }", Card(Anchor + Box + Tall), "", "tall 20,40,400,900");
+        var html = Page("#q { position-anchor: --a; position-area: bottom } #card { overflow: auto; position: static } " + css, Card(Anchor + Box + Tall), "", "tall 20,40,400,900");
 
         Assert.Empty(StyleOf("q", html));
         Assert.Empty(StyleOf("card", html));
+    }
+
+    /// <summary>
+    /// The layout engine puts every box right next to its anchor. One with a gap to that, or that goes somewhere else in its
+    /// area, the bridge places on any page, by what contains it, and not by a scrolled box that both happen to be in.
+    /// </summary>
+    [Theory]
+    [InlineData("margin-top: 8px", "top: 170px; left: 130px; right: auto; bottom: auto")]
+    [InlineData("top: 0.5rem", "top: 178px; left: 130px; right: auto; bottom: auto")]
+    [InlineData("left: 0", "top: 170px; left: 0px; right: auto; bottom: auto")]
+    [InlineData("align-self: end", "top: 748px; left: 130px; right: auto; bottom: auto")]
+    [InlineData("place-self: start center", "top: 170px; left: 482px; right: auto; bottom: auto")]
+    public void ABoxThatIsNotRightNextToItsAnchor(string declarations, string expected)
+    {
+        foreach (var position in new[] { "fixed", "absolute" })
+        {
+            var html = Page(
+                $"#q {{ position: {position}; position-anchor: --a; position-area: bottom; {declarations} }} #card {{ overflow: auto; position: static }}",
+                Card(Anchor + Box + Tall), "", "tall 20,40,400,900");
+
+            AssertDrawn(expected + "; position-area: none", StyleOf("q", html));
+            Assert.Empty(StyleOf("card", html));
+        }
     }
 
     /// <summary>

@@ -37,15 +37,11 @@ public sealed partial class DomBridge
             if (string.IsNullOrWhiteSpace(anchorName) || !HasBox(ResolveRenderSource(el)))
                 continue;
 
-            var box = ComputeElementBox(el);
-            if (box != null)
-            {
-                var info = box with { SourceElement = el };
-                registry[anchorName] = info;
-                if (!_anchorsByName.TryGetValue(anchorName, out var anchors))
-                    _anchorsByName[anchorName] = anchors = [];
-                anchors.Add(info);
-            }
+            var info = new AnchorInfo(el, () => ComputeElementBox(el));
+            registry[anchorName] = info;
+            if (!_anchorsByName.TryGetValue(anchorName, out var anchors))
+                _anchorsByName[anchorName] = anchors = [];
+            anchors.Add(info);
         }
     }
 
@@ -53,26 +49,54 @@ public sealed partial class DomBridge
     /// Resolves the anchor a positioned element binds to for a given <c>anchor-name</c>: of
     /// several with that name, the last that is in the element's containing block, and in the
     /// same <c>anchor-scope</c>. Each card of a list can have a button by one name, and its own
-    /// menu at that. With none there it is the last on the page.
+    /// menu at that. With none there it is the last on the page. Only one that is laid out before the element is
+    /// any: of boxes that all have the name, each can be at the one before it.
     /// </summary>
     private AnchorInfo? ResolveAnchorForElement(string? name, DomElement queryEl, Dictionary<string, AnchorInfo> registry)
     {
-        if (string.IsNullOrWhiteSpace(name))
+        if (string.IsNullOrWhiteSpace(name) || !registry.ContainsKey(name))
             return null;
 
-        if (_anchorsByName.TryGetValue(name, out var anchors) && anchors.Count > 1)
+        var anchors = _anchorsByName[name];
+        if (anchors.Count > 1)
         {
             var cb = FindContainingBlockElement(queryEl);
             var anchorScope = AnchorScopeOf(DrawnParentOf(queryEl), name);
             for (int i = anchors.Count - 1; i >= 0; i--)
             {
                 if (anchors[i].SourceElement is { } el && (cb == null || el.IsDescendantOf(cb)) &&
-                    ReferenceEquals(AnchorScopeOf(el, name), anchorScope))
+                    ReferenceEquals(AnchorScopeOf(el, name), anchorScope) && IsLaidOutBefore(el, queryEl))
                     return anchors[i];
             }
         }
 
-        return registry.GetValueOrDefault(name);
+        return anchors.FindLast(anchor => IsLaidOutBefore(anchor.SourceElement, queryEl));
+    }
+
+    /// <summary>
+    /// Whether <paramref name="anchor"/> is laid out before <paramref name="box"/>: it is not that, nor in it, and where
+    /// it is out of the flow in the same container, or in something that is, that comes first on the page (Chromium,
+    /// measured).
+    /// </summary>
+    private bool IsLaidOutBefore(DomElement anchor, DomElement box)
+    {
+        if (ReferenceEquals(anchor, box) || anchor.IsDescendantOf(box))
+            return false;
+
+        if (!box.CompareDocumentPosition(anchor).HasFlag(DomDocumentPosition.Following))
+            return true;
+
+        var container = FindContainingBlockElement(box);
+        foreach (var around in BoxesAround(anchor).Select(static around => around.Box).Prepend(anchor))
+        {
+            if (ReferenceEquals(around, container))
+                break;
+
+            if (ClipEscapeOf(around, GetComputedProps(around)) != ClipEscape.None && ReferenceEquals(FindContainingBlockElement(around), container))
+                return !box.CompareDocumentPosition(around).HasFlag(DomDocumentPosition.Following);
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -91,7 +115,7 @@ public sealed partial class DomBridge
         return null;
     }
 
-    private AnchorInfo? ComputeElementBox(DomElement element)
+    private (double Top, double Left, double Width, double Height) ComputeElementBox(DomElement element)
     {
         var props = GetComputedProps(element);
 
@@ -160,7 +184,7 @@ public sealed partial class DomBridge
                 top = cbH - bottomPx.Value - height;
             }
 
-            return new AnchorInfo(top, left, width, height);
+            return (top, left, width, height);
         }
 
         // For normal-flow elements, accumulate offsets from margins, padding,
@@ -238,7 +262,7 @@ public sealed partial class DomBridge
             }
         }
 
-        return new AnchorInfo(accTop, accLeft, width, height);
+        return (accTop, accLeft, width, height);
     }
 
     /// <summary>
@@ -251,12 +275,10 @@ public sealed partial class DomBridge
     /// <see cref="DomBridgeUtils.UseSharedLayoutGeometry"/> is turned off; it defaults to on, so the
     /// real-layout path is what normally answers.
     /// </summary>
-    private bool TryGetAnchorLayoutBox(DomElement element, out AnchorInfo box)
+    private bool TryGetAnchorLayoutBox(DomElement element, out (double Top, double Left, double Width, double Height) box)
     {
-        box = default!;
-        if (!UseSharedLayoutGeometry)
-            return false;
-        if (!TryGetSharedLayoutGeometry(element, out var geometry))
+        box = default;
+        if (!TryGetBoxToPlaceBy(element, out var geometry))
             return false;
 
         var border = geometry.BorderBox;
@@ -273,8 +295,7 @@ public sealed partial class DomBridge
         // common case) but places the position-area grid one border-width off for a
         // bordered CB (css-anchor-position position-area-anchor-partially-outside).
         var (originX, originY) = PaddingBoxOriginOf(FindGeometryContainingBlockAncestor(element));
-        box = new AnchorInfo(
-            border.Top - originY, border.Left - originX, border.Width, border.Height);
+        box = (border.Top - originY, border.Left - originX, border.Width, border.Height);
         return true;
     }
     /// <summary>
@@ -485,7 +506,7 @@ public sealed partial class DomBridge
             string? fallbacks = cssProps.GetValueOrDefault("position-try-fallbacks") ??
                                 cssProps.GetValueOrDefault("position-try");
 
-            if (!string.IsNullOrWhiteSpace(fallbacks) && positionTryRules.Count > 0)
+            if (!string.IsNullOrWhiteSpace(fallbacks) && positionTryRules.Count > 0 && HasBox(ResolveRenderSource(element)))
             {
                 ResolveBoxProperties(element, cssProps);
                 DropFlowRelativeInsets(cssProps);
@@ -532,10 +553,13 @@ public sealed partial class DomBridge
                            TryCalculatePx(baseProps.GetValueOrDefault("right")) ?? 0;
         double baseBottom = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("bottom")) ??
                             TryCalculatePx(baseProps.GetValueOrDefault("bottom")) ?? 0;
+        // One without a length is as large as its content, but between two insets as large as they leave it.
         double baseWidth = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("width")) ??
-                           TryCalculatePx(baseProps.GetValueOrDefault("width")) ?? 0;
+                           TryCalculatePx(baseProps.GetValueOrDefault("width")) ??
+                           (HasInset(baseProps, "left") && HasInset(baseProps, "right") ? 0 : SizeByItself(element)?.Width ?? 0);
         double baseHeight = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("height")) ??
-                            TryCalculatePx(baseProps.GetValueOrDefault("height")) ?? 0;
+                            TryCalculatePx(baseProps.GetValueOrDefault("height")) ??
+                            (HasInset(baseProps, "top") && HasInset(baseProps, "bottom") ? 0 : SizeByItself(element)?.Height ?? 0);
 
         // Estimate content width for min-content/max-content.
         string? widthVal = baseProps.GetValueOrDefault("width");
@@ -557,11 +581,22 @@ public sealed partial class DomBridge
         {
             BakedInlineStyle(element)["left"] = $"{placed.left.ToString(CultureInfo.InvariantCulture)}px";
             BakedInlineStyle(element)["top"] = $"{placed.top.ToString(CultureInfo.InvariantCulture)}px";
-            BakedInlineStyle(element)["width"] = $"{placed.width.ToString(CultureInfo.InvariantCulture)}px";
-            BakedInlineStyle(element)["height"] = $"{placed.height.ToString(CultureInfo.InvariantCulture)}px";
+
+            // It keeps the size that it has by itself.
+            if (placed.width != baseWidth)
+                Resize("width", placed.width);
+            if (placed.height != baseHeight)
+                Resize("height", placed.height);
             BakedInlineStyle(element).Remove("right");
             BakedInlineStyle(element).Remove("bottom");
             BakedInlineStyle(element).Remove("inset");
+            NotePlaced(element);
+        }
+
+        void Resize(string property, double pixels)
+        {
+            BakedInlineStyle(element)[property] = $"{pixels.ToString(CultureInfo.InvariantCulture)}px";
+            _placing?.Resized.Add(ResolveRenderSource(element));
         }
     }
 
