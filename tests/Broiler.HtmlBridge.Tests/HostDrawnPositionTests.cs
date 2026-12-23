@@ -64,6 +64,8 @@ public class HostDrawnPositionTests
     /// </summary>
     [Theory]
     [InlineData("position-area: bottom", 100, 50)]
+    [InlineData("top: anchor(bottom); left: anchor(left)", 100, 50)]
+    [InlineData("top: anchor(bottom); left: 20px", 20, 20)]
     public void AMenuOnAScrolledPage(string placed, int laidOut, int left)
     {
         using var page = new ComponentPage(
@@ -80,8 +82,24 @@ public class HostDrawnPositionTests
         Assert.Equal("k 5,10", page.Click(left + 55, 550).Notes());
         Assert.Equal("k 5,10", page.ScrollByUser(0, 0).Click(left + 5, 250).Notes());
 
-        // At the top of the page the layout engine places it.
+        // At the top of the page the layout engine places it, but for one with an anchor().
         Assert.Equal("k 5,10", page.Do("scrollTo(0, 0)").Click(laidOut + 5, 550).Notes());
+    }
+
+    /// <summary>The menu of an item in a menu is at that item, which is where its own menu is.</summary>
+    [Fact]
+    public void AMenuOfAnItemInAMenu()
+    {
+        const string placed = "position: fixed; left: auto; top: auto;";
+        using var page = new ComponentPage(
+            $"<button id=\"a\" style=\"anchor-name: --a\">x</button><div id=\"k\" style=\"{placed} position-anchor: --a; position-area: bottom\"><div id=\"i\" style=\"anchor-name: --i\"></div></div>" +
+            $"<div id=\"m\" style=\"{placed} position-anchor: --i; top: anchor(top); left: anchor(right)\"></div>",
+            "a 100,500,100,40 k 100,540,100,60 i 100,550,100,20 m 200,550,100,60", size: "5000,5000");
+        page.Do("scrollTo(0, 400);" + NotePresses);
+
+        Assert.Equal("140 150 150", page.Ask("['k', 'i', 'm'].map(function (id) { return $(id).getBoundingClientRect().top; }).join(' ')"));
+        Assert.Matches("<div id=\"m\"[^>]* left: 200px; top: 150px", page.Rendered);
+        Assert.Equal("m 5,10, i 5,10", page.Click(205, 560).Click(105, 560).Notes());
     }
 
     /// <summary>A host puts its editor on the field with the focus. One that is fixed in the window is as far down the page as that is scrolled.</summary>

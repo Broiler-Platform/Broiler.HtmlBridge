@@ -20,6 +20,7 @@ public class AnchoredBoxContainerTests
     private const string Popover = "<div id=\"q\" popover=\"manual\"><div id=\"in\"></div></div>";
     private const string Tall = "<div id=\"tall\"></div>";
 
+    /// <summary>Whether a style sheet says it or the <c>style</c> attribute, as of a menu that a script made.</summary>
     [Theory]
     [InlineData("top: anchor(--a bottom); left: anchor(--a right)", "top: 170px; left: 200px")]
     [InlineData("bottom: anchor(--a top); right: anchor(--a left)", "bottom: 628px; right: 904px")]
@@ -27,8 +28,27 @@ public class AnchoredBoxContainerTests
     [InlineData("inset: 7px; top: anchor(--a bottom)", "top: 170px; right: 7px; bottom: 7px; left: 7px")]
     [InlineData("top: anchor(--a bottom); left: anchor(--a left); width: 60px; height: 620px; position-try-fallbacks: --up", "top: 90px; left: 120px; width: 60px; height: 50px")]
     [InlineData("position-anchor: --a; position-area: bottom right; position-try-fallbacks: --up", "top: 170px; left: 200px; right: auto; bottom: auto")]
-    public void AFixedBoxCountsFromTheWindow(string declarations, string expected) =>
+    [InlineData("inset-block-start: anchor(--a bottom); inset-inline-end: anchor(--a left)", "top: 170px; right: 904px")]
+    [InlineData("--gap: 8px; top: calc(anchor(--a bottom) + var(--gap)); left: 5px", "top: calc(170px + 8px); left: 5px")]
+    public void AFixedBoxCountsFromTheWindow(string declarations, string expected)
+    {
         AssertDrawn(expected, Drawn($"#q {{ {declarations} }}", Card(Anchor + Box)));
+
+        var drawn = Drawn("", Card(Anchor + Box.Replace("id=\"q\"", $"id=\"q\" style=\"{declarations}\"", StringComparison.Ordinal)));
+        AssertDrawn(expected, drawn);
+        Assert.DoesNotContain("anchor(", drawn, StringComparison.Ordinal);
+        Assert.DoesNotContain("inset", drawn, StringComparison.Ordinal);
+    }
+
+    /// <summary>A side whose anchor is not there is <c>auto</c>, so the box stays where it is in the text. It was at the start of what contains it.</summary>
+    [Theory]
+    [InlineData("top: calc(anchor(--x bottom) + 8px); left: calc(anchor(--a right) + 8px)", "top: auto; left: calc(200px + 8px)")]
+    [InlineData("top: calc(anchor(--x bottom, 5px) + 8px); left: anchor(left)", "top: calc(5px + 8px); left: auto")]
+    public void ASideWithoutItsAnchorIsAuto(string declarations, string expected)
+    {
+        AssertDrawn(expected, Drawn($"#q {{ {declarations} }}", Card(Anchor + Box)));
+        AssertDrawn(expected, Drawn("", Card(Anchor + Box.Replace("id=\"q\"", $"id=\"q\" style=\"{declarations}\"", StringComparison.Ordinal))));
+    }
 
     /// <summary>What contains the box: a transformed box a fixed one, but nothing one in the top layer. An absolute box counts from further out than its anchor, too.</summary>
     [Theory]
@@ -161,6 +181,21 @@ public class AnchoredBoxContainerTests
         AssertDrawn(
             $"top: {top}; left: 20px",
             StyleOf("q", Page(BelowWithAGap + "#card { overflow: auto } " + css, Card(Anchor + Box + Tall), "card.scrollTop = 35;", "tall 20,40,400,900", drawnOnce: true)));
+
+    /// <summary>
+    /// The default anchor is the one that the <c>style</c> attribute names, over the style sheets. Of a popover with a
+    /// <c>position-anchor: auto</c> it is the button that showed it, for an <c>anchor()</c> as well.
+    /// </summary>
+    [Theory]
+    [InlineData("#q { position-anchor: --b }", "<div id=\"q\" style=\"position-anchor: --a\"><div id=\"in\"></div></div>", "")]
+    [InlineData("#q { position-anchor: auto } #anc { anchor-name: none }", Popover, "document.getElementById('anc').click();")]
+    public void ABoxIsAtItsDefaultAnchor(string css, string box, string script) =>
+        AssertDrawn(
+            "top: calc(170px + 8px); left: 120px; width: 80px",
+            Drawn(
+                "#q { top: calc(anchor(bottom) + 8px); left: anchor(left); width: anchor-size(width) }" +
+                "#anc2 { position: absolute; left: 10px; top: 20px; width: 50px; height: 30px; anchor-name: --b } " + css,
+                Card("<button id=\"anc\" popovertarget=\"q\"></button><div id=\"anc2\"></div>" + box), script, "anc2 30,60,50,30"));
 
     /// <summary>The layout engine places a modal dialog by its anchor, and not where that is scrolled to either.</summary>
     [Theory]
