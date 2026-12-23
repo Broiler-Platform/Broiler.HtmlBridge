@@ -257,7 +257,7 @@ internal static partial class StyleSheetBinding
                     var styleObj = model is null
                         ? StyleFromBlock(styleRule.Declarations)
                         : StyleDeclarationBinding.BuildRuleDeclaration(
-                            realm, new ModelRuleDeclarationStore(model, model.CellFor(styleRule)), ruleObj);
+                            realm, new ModelRuleDeclarationStore(model, styleRule), ruleObj);
 
                     if (styleSelector is null)
                     {
@@ -267,8 +267,8 @@ internal static partial class StyleSheetBinding
                         break;
                     }
 
-                    // Built when a page first asks for them: a sheet's list builds an object for each of its rules
-                    // every time it is read, and few reads go on to what is nested in one.
+                    // Built when a page first asks for them: a sheet's list has an object for each of its rules, and
+                    // few reads go on to what is nested in one.
                     List<JsValue>? nestedRuleObjects = null;
                     List<JsValue> NestedRuleObjects() =>
                         nestedRuleObjects ??= BuildNestedRuleObjects(realm, nested, parentStyleSheet, ruleObj, model);

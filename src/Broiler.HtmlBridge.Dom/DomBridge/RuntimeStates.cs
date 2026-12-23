@@ -142,6 +142,11 @@ internal sealed class DialogRuntimeState
     }
 }
 
+/// <summary>
+/// What is known of the style sheet that an element has, with the little that is about the element itself. An element that gets
+/// another sheet gets another one of these (<see cref="ForNextSheet"/>). The old one stays with the sheet, which a script may
+/// still have.
+/// </summary>
 internal sealed class StyleSheetRuntimeState
 {
     public RuntimeValue<string> FetchedCss { get; } = new();
@@ -230,17 +235,14 @@ internal sealed class StyleSheetRuntimeState
     public string? LoadEventFiredForHref { get; set; }
 
     /// <summary>
-    /// Forgets all that is about the sheet that the element has had, and nothing that is about the element.
+    /// The state for the next sheet that the element has: all that is about the element, and nothing of this sheet.
     /// </summary>
-    public void ForgetSheet()
+    public StyleSheetRuntimeState ForNextSheet() => new()
     {
-        FetchedCss.Remove();
-        FetchedCssIsCrossOrigin = false;
-        Rules = null;
-        RulesSourceText = null;
-        RulesMutated = false;
-        DisabledFlag = false;
-    }
+        ParserHeadHref = ParserHeadHref,
+        IsEnabledByScript = IsEnabledByScript,
+        LoadEventFiredForHref = LoadEventFiredForHref,
+    };
 
     // The rule list is deep-copied (a fresh List) so the clone's insertRule/deleteRule do not
     // mutate the source sheet; the source text / mutated flag are copied verbatim. The

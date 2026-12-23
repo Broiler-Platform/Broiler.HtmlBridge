@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Broiler.CSS;
+using Broiler.JSeal;
 
 namespace Broiler.HtmlBridge.Dom.Features;
 
@@ -36,66 +37,62 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// rule object itself is the identity both lists agree on.
 /// </para>
 /// <para>
-/// <b>Why declarations share a <see cref="RuleCell"/>.</b> The bridge builds a new rule object, and so a new
-/// declaration, every time <c>cssRules</c> is read, where Chromium hands back the same one. Two
-/// declarations of one rule each holding their own reference would diverge on the first write: the second
-/// writer would still point at the rule the first one replaced and fail to find it, so its edit — and every
-/// later one made through it — would be dropped from the cascade, while its reads went on without the first
-/// writer's edit, which does stay applied. A cell per model rule, looked up from any version of that rule,
-/// keeps every declaration of it on the current version. The table is per sheet rather than static because
-/// a cloned <c>&lt;style&gt;</c> shares rule objects with its source but has its own list and its own edits.
+/// <b>Why a rule has one object.</b> A page gets the same one each time it reads a rule of the sheet
+/// (<see cref="ObjectFor"/>), as in Chromium, and a new version of a rule takes over that of the old one. Every
+/// read of <c>cssRules</c> and every insert used to build one for each rule of the sheet, so a library that
+/// inserts its styles one by one took a time that grew with the square of their number: half a minute for a
+/// thousand. Nor would two declarations of one rule agree: the second would still have the version that the first
+/// has replaced, and what is written through it would not be found in the sheet. The table is per sheet rather
+/// than static because a cloned <c>&lt;style&gt;</c> shares rule objects with its source but has its own list and
+/// its own edits.
 /// </para>
 /// <para>
 /// <b>When the rule is not found</b> — it was deleted, the sheet's text was replaced and reparsed, or it was
 /// inserted through a grouping rule's own <c>cssRules</c>, which never reaches the model
 /// (<c>CssRuleObjectTests.Characterization_ANestedInsertLivesOnlyOnTheRuleObjectItWasMadeThrough</c>) — the
-/// edit is kept in the cell, so the declaration reads its own writes, and nothing is marked: a rule that is
-/// not in the sheet cannot move the cascade.
+/// declaration keeps the edit, so it reads its own writes, and nothing is marked: a rule that is not in the
+/// sheet cannot move the cascade.
 /// </para>
 /// </remarks>
 internal sealed class StyleSheetRuleModel(Func<List<CssRule>> currentRules, Action markRulesMutated)
 {
-    private readonly ConditionalWeakTable<CssStyleRule, RuleCell> _cells = [];
-
-    /// <summary>The current version of one model style rule, shared by every declaration built over it.</summary>
-    internal sealed class RuleCell(CssStyleRule current)
-    {
-        public CssStyleRule Current { get; set; } = current;
-    }
-
-    /// <summary>The cell for <paramref name="rule"/>, which may be any version of it this model produced.</summary>
-    public RuleCell CellFor(CssStyleRule rule) => _cells.GetValue(rule, static r => new RuleCell(r));
+    // The object of each rule of the sheet's list that a page has read. Those of the rules in it are made with it.
+    private readonly ConditionalWeakTable<CssRule, StrongBox<JsValue>> _objects = [];
 
     /// <summary>
-    /// Replaces the cell's rule with one carrying <paramref name="declarations"/>, in the sheet's list when it
-    /// is still there, and reports the edit when it was.
+    /// The object a page has for <paramref name="rule"/>, one of the sheet's list. <paramref name="build"/> makes it when it
+    /// is first asked for.
     /// </summary>
-    public void Commit(RuleCell cell, CssDeclarationBlock declarations)
+    public JsValue ObjectFor(StyleSheetBinding.CssomRule rule, Func<StyleSheetBinding.CssomRule, JsValue> build) =>
+        _objects.GetValue(rule.Rule, _ => new StrongBox<JsValue>(build(rule))).Value;
+
+    /// <summary>
+    /// Replaces <paramref name="old"/> with a rule carrying <paramref name="declarations"/>, in the sheet's list when it
+    /// is still there, and reports the edit when it was. Answers the new rule.
+    /// </summary>
+    public CssStyleRule Commit(CssStyleRule old, CssDeclarationBlock declarations)
     {
-        var old = cell.Current;
         var replacement = new CssStyleRule(old.Selectors, declarations, old.Range) { ParentRule = old.ParentRule };
         StyleSheetBinding.KeepSource(old, replacement);
 
         // currentRules() reparses a pending textContent change first, so a rule from the old text is not
         // found — the CSSOM outcome for a rule no longer in the sheet.
-        var found = TryReplace(currentRules(), old, replacement);
-
-        _cells.AddOrUpdate(replacement, cell);
-        cell.Current = replacement;
-
+        //
         // Only after the list holds the replacement: the signal invalidates computed style, and a
         // re-resolution it lets through must read the edited rule.
-        if (found)
+        if (TryReplace(currentRules(), old, replacement))
             markRulesMutated();
+
+        return replacement;
     }
 
-    private static bool TryReplace(IList<CssRule> rules, CssStyleRule old, CssStyleRule replacement)
+    private bool TryReplace(IList<CssRule> rules, CssStyleRule old, CssStyleRule replacement)
     {
         for (var i = 0; i < rules.Count; i++)
         {
             if (ReferenceEquals(rules[i], old))
             {
-                rules[i] = replacement;
+                PutNewVersion(rules, i, replacement);
                 return true;
             }
 
@@ -103,12 +100,21 @@ internal sealed class StyleSheetRuleModel(Func<List<CssRule>> currentRules, Acti
                 !IsKeyframes(atRule) &&
                 TryRebuild(atRule, old, replacement) is { } rebuilt)
             {
-                rules[i] = rebuilt;
+                PutNewVersion(rules, i, rebuilt);
                 return true;
             }
         }
 
         return false;
+    }
+
+    /// <summary>Puts <paramref name="version"/> in the place of the rule at <paramref name="index"/>, whose object it takes over.</summary>
+    private void PutNewVersion(IList<CssRule> rules, int index, CssRule version)
+    {
+        if (_objects.TryGetValue(rules[index], out var known))
+            _objects.AddOrUpdate(version, known);
+
+        rules[index] = version;
     }
 
     /// <summary>
@@ -117,7 +123,7 @@ internal sealed class StyleSheetRuleModel(Func<List<CssRule>> currentRules, Acti
     /// carried over; the serializer writes an at-rule's children rather than its <c>BlockText</c> whenever it
     /// has any, so the stale block text is never read for a rule rebuilt here.
     /// </summary>
-    private static CssAtRule? TryRebuild(CssAtRule atRule, CssStyleRule old, CssStyleRule replacement)
+    private CssAtRule? TryRebuild(CssAtRule atRule, CssStyleRule old, CssStyleRule replacement)
     {
         var children = atRule.Rules.ToList();
         if (!TryReplace(children, old, replacement))

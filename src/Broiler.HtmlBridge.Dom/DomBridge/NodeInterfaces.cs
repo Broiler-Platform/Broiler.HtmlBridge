@@ -73,6 +73,11 @@ public sealed partial class DomBridge
                 (in call) => Dom.Features.ElementReflectionBinding.SetHttpEquiv(element, in call));
         }
 
+        // HTMLStyleElement and HTMLLinkElement — sheet, the element's entry in document.styleSheets. Libraries that keep
+        // styles in scripts insert their rules through it, and threw or gave up without it.
+        if (tag is "style" or "link")
+            Realm.DefineAccessor(handle, "sheet", (in _) => SheetOf(element), null);
+
         // HTMLObjectElement — data property with URI resolution + contentDocument + getSVGDocument + type
         if (tag == "object")
         {
