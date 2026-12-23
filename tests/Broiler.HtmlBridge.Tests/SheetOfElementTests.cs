@@ -85,10 +85,10 @@ public class SheetOfElementTests
     {
         using var server = Server();
         using var session = Start(server, "",
-            "var e = document.createElement('style'); e.append(''); head.append(e); e.sheet.insertRule('#a{display:flex}', e.sheet.cssRules.length); tell(applies());");
+            "var e = document.createElement('style'); e.id = 'made'; e.append(''); head.append(e); e.sheet.insertRule('#a{display:flex}', e.sheet.cssRules.length); tell(applies());");
 
         Assert.Equal("true", PageProbe.OutOf(session.CurrentHtml()));
-        Assert.Contains("<style>#a {\n  display: flex;\n}</style>", session.CurrentHtml(), StringComparison.Ordinal);
+        Assert.Matches(@"^#a \{\s*display: flex;\s*\}$", PageProbe.StyleTextOf(session.CurrentHtml(), "made"));
     }
 
     /// <summary>In a frame it is the one in the frame's list, for the frame's own script as for the page's.</summary>
