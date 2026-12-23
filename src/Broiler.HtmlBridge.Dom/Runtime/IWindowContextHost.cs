@@ -53,4 +53,7 @@ internal interface IWindowContextHost : Features.ISubDocumentFactoryHost
     /// unless <paramref name="window"/> is a frame's, whose script is handed a view of it.
     /// </summary>
     JsValue TopWindowAsSeenBy(JsValue window);
+
+    /// <summary>Whether the frame <paramref name="container"/> has left the page, and so runs nothing any more.</summary>
+    bool IsFrameGone(DomElement container);
 }

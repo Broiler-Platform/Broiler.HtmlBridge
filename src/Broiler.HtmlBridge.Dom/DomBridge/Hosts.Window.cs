@@ -205,6 +205,8 @@ public sealed partial class DomBridge : IWindowContextHost
 
     JsValue IWindowContextHost.TopWindowAsSeenBy(JsValue window) => _subWindows.TopWindowAsSeenBy(window);
 
+    bool IWindowContextHost.IsFrameGone(DomElement container) => IsFrameGone(container);
+
     // Undefined rather than the Missing the root holds, as the member's name says: its one consumer,
     // WindowContextManager.GetWindowDocument, answers undefined on its other branch too.
     JsValue IWindowContextHost.MainDocumentOrUndefined =>
@@ -306,8 +308,12 @@ public sealed partial class DomBridge : IMessagingHost
 
     JsValue IMessagingHost.ResolveOwnerWindow(JsValue target) => ResolveOwnerWindow(target);
 
-    void IMessagingHost.RunWithWindowContext(JsValue targetWindow, Action callback) =>
-        RunWithWindowContext(targetWindow, callback);
+    // A message, or any other event, on its way to a frame that has left the page since reaches nobody.
+    void IMessagingHost.RunWithWindowContext(JsValue targetWindow, Action callback)
+    {
+        if (!IsWindowGone(targetWindow))
+            RunWithWindowContext(targetWindow, callback);
+    }
 
     void IMessagingHost.QueueFrameAction(Action callback) => QueueFrameAction(callback);
 
@@ -401,10 +407,10 @@ public sealed partial class DomBridge : IWorkerHost
     // The top window's script needs no switch: a frame action already runs as the page's.
     void IWorkerHost.RunInWindow(JsValue window, Action action)
     {
-        if (window.IsObject && _browsingContexts.IsSubWindow(window))
-            RunWithWindowContext(window, action);
-        else
+        if (!window.IsObject || !_browsingContexts.IsSubWindow(window))
             action();
+        else if (!IsWindowGone(window))
+            RunWithWindowContext(window, action);
     }
 
     bool IWorkerHost.IsMessagePort(JsValue value) => _messaging.IsMessagePort(value);

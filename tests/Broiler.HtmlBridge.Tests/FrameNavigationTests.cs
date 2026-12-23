@@ -51,8 +51,8 @@ public class FrameNavigationTests
     /// <summary>
     /// A frame that sends itself on with <c>location.href</c> loads the new document: its script runs
     /// there, against its own document, its location is the new URL, the frame element's <c>load</c>
-    /// fires for each document, and its <c>src</c> is still what the page wrote. It kept the first
-    /// document.
+    /// fires for that one alone, as the first had not loaded when its script left it (Chromium,
+    /// measured), and its <c>src</c> is still what the page wrote. It kept the first document.
     /// </summary>
     [Fact]
     public void AFrameNavigatesItselfThroughLocationHref()
@@ -66,7 +66,7 @@ public class FrameNavigationTests
                 "<p id='mark'>SECOND</p>")));
 
         Assert.Equal(
-            "second|/second|SECOND|/first,/second|/first",
+            "second|/second|SECOND|/second|/first",
             Settle(server,
                 "<iframe id=\"f\" src=\"/first\" onload=\"loadsSeen.push(this.contentWindow.location.pathname)\"></iframe>",
                 "var loadsSeen = []; document.getElementById('f').contentWindow;"));

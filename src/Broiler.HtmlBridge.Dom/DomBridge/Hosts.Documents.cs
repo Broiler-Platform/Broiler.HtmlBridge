@@ -507,9 +507,6 @@ public sealed partial class DomBridge : ISubWindowHost
         value = realm.GetProperty(realm.Global, name);
         return true;
     }
-
-    void ISubWindowHost.PublishPendingSubDocumentGlobals(DomElement containerElement, JsValue subWindow) =>
-        PublishPendingSubDocumentGlobals(containerElement, subWindow);
 }
 
 // Explicit IIframeElementHost implementation for the IframeElementBinding feature module: the
@@ -542,11 +539,16 @@ public sealed partial class DomBridge : Dom.Features.IIframeElementHost
     // last took it.
     void Dom.Features.IIframeElementHost.InvalidateCachedSubDocument(DomElement element)
     {
+        // The document it leaves, if that is still loading, loads no further.
+        EndFrameDocumentLoad(element);
+
         // Another document for the frame: a new entry of the joint history, as a navigation is.
         NoteFrameNavigation(element, FrameHistoryHandling.Push);
         ForgetFrameNavigation(element);
         InvalidateCachedSubDocument(element);
     }
+    bool Dom.Features.IIframeElementHost.IsSourceFramedInItself(DomElement element) => IsSourceFramedInItself(element);
+    bool Dom.Features.IIframeElementHost.IsInGoneDocument(DomElement element) => IsInGoneDocument(element);
     void Dom.Features.IIframeElementHost.ClearOnloadFired(DomElement element) => _browsingContexts.ClearOnloadFired(element);
     void Dom.Features.IIframeElementHost.FireSubDocumentOnload(DomElement element) => FireSubDocumentOnload(element);
     void Dom.Features.IIframeElementHost.QueueSubDocumentOnload(DomElement element) => _eventLoop.QueueTask(() => FireSubDocumentOnload(element));

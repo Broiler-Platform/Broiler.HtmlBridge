@@ -231,7 +231,7 @@ public sealed partial class DomBridge
         if (_realm is not { } realm || string.IsNullOrEmpty(code) || attrName.Length <= 2) return;
         var eventName = attrName[2..].ToLowerInvariant();
         var windowsHandler = IsWindowReflectingBodyHandler(element, eventName);
-        if (Csp != null && !Csp.AllowsInlineEventHandler(code))
+        if (Csp != null && !Csp.AllowsInlineEventHandler(code) || RunsNoScript(element))
         {
             if (!windowsHandler)
                 GetInlineEventHandlers(element).Remove(eventName);

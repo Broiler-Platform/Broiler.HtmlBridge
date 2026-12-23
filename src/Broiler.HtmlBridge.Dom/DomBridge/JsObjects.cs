@@ -415,10 +415,8 @@ public sealed partial class DomBridge
     /// <para>
     /// Anything else is not the answer by itself: the frame's document is where its response came
     /// from, and a redirect can take it to another origin, whose <c>document.cookie</c> and whose
-    /// identity as a request client the page would otherwise be handed. So the frame is loaded --
-    /// through its window, which is how a frame's document is first built everywhere else, so that
-    /// what its scripts declare is published on that window -- and its document's own origin judged
-    /// (<see cref="IsFrameDocumentCrossOrigin"/>).
+    /// identity as a request client the page would otherwise be handed. So the frame is loaded, and its
+    /// document's own origin judged (<see cref="IsFrameDocumentCrossOrigin"/>).
     /// </para>
     /// </remarks>
     private bool IsCurrentIframeCrossOrigin(DomElement element)

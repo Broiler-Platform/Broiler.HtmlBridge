@@ -145,9 +145,4 @@ internal interface ISubWindowHost : IRealmHost, ISubDocumentFactoryHost
     /// read this replaces produced.
     /// </summary>
     bool TryGetGlobal(string name, out JsValue value);
-
-    /// <summary>Publishes on <paramref name="subWindow"/> whatever this frame's own scripts declared
-    /// while it was being built, so a parent page can reach them as <c>frames[0].window.foo</c>.
-    /// See <c>DomBridge/SubDocuments.Loading.cs</c>.</summary>
-    void PublishPendingSubDocumentGlobals(DomElement containerElement, JsValue subWindow);
 }
