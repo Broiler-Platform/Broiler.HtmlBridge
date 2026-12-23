@@ -160,4 +160,28 @@ public class NestedFrameTests
             Run(Srcdoc("f", "<script>function who() { return 'outer'; }</script>" +
                             Srcdoc("g", "<script>function who() { return 'inner'; } function inside() { return 'inner'; }</script>")),
                 "addEventListener('load', function () { var outer = document.getElementById('f').contentWindow; say(outer.who()); say(outer.frames[0].inside()); });").Said);
+
+    /// <summary>
+    /// No script runs in a frame sandboxed without <c>allow-scripts</c>, nor in the frames in that, whatever they allow, and
+    /// neither does a handler in an attribute there. In the page's own they ran, and in those of its frames they would have
+    /// from when these load.
+    /// </summary>
+    [Theory]
+    [InlineData("sandbox", "", "<f>|page load")]
+    [InlineData("sandbox=\"allow-same-origin allow-forms\"", "", "<f>|page load")]
+    [InlineData("", "sandbox=\"\"", "outer|<g>|outer load|<f>|page load")]
+    [InlineData("sandbox=\"allow-same-origin  ALLOW-SCRIPTS\"", "", "outer|inner|innermost|innermost load|<h>|inner load|<g>|outer load|<f>|page load")]
+    public void ASandboxWithoutAllowScriptsRunsNone(string outer, string inner, string expected) =>
+        Assert.Equal(expected,
+            Run(Srcdoc("f", Tell("outer") + Srcdoc("g", Tell("inner") +
+                Srcdoc("h", Tell("innermost"), "sandbox=\"allow-scripts allow-same-origin\""), inner), outer)).Said);
+
+    /// <summary>Nor does a <c>javascript:</c> URL's script, where the page may read the document. The page's own listeners there hear what happens.</summary>
+    [Fact]
+    public void AJavaScriptUrlRunsNothingInASandboxWithoutAllowScripts() =>
+        Assert.Equal(
+            "<f>|page load|clicked",
+            Run(Srcdoc("f", "<p>text</p>", "sandbox=\"allow-same-origin\""),
+                Later("var f = document.getElementById('f'), p = f.contentDocument.querySelector('p');" +
+                      "f.contentWindow.location.href = 'javascript:top.say(1)'; p.onclick = function () { say('clicked'); }; p.click();")).Said);
 }

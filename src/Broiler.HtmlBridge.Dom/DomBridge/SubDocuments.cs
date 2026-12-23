@@ -518,7 +518,9 @@ public sealed partial class DomBridge
         // at each access, so a document the frame has since replaced is cookie-averse.
         DefineDocumentCookie(doc, () => _frameDocumentContexts.TryGetValue(docRoot, out var context) ? context : null);
         _browsingContexts.SetSubDocument(containerElement, doc);
-        if (executeHtmlScripts && !string.IsNullOrEmpty(htmlToExecute))
+        if (RunsNoScript(docRoot))
+            SetFrameScriptPolicies(docRoot, NoScripts);
+        else if (executeHtmlScripts && !string.IsNullOrEmpty(htmlToExecute))
             ExecuteSubDocumentScripts(containerElement, htmlToExecute, deliveredPolicy, inheritedPolicies);
         else if (xmlScripts is not null)
             ExecuteXmlSubDocumentScripts(containerElement, xmlScripts, xmlPolicies);
@@ -551,6 +553,16 @@ public sealed partial class DomBridge
         // else-empty behaviour that script and CSP already share via UrlResolver.
         var effectiveBaseUrl = string.IsNullOrWhiteSpace(baseUrl) ? _pageUrl : baseUrl;
         return UrlResolver.Resolve(resourceUrl, effectiveBaseUrl)?.AbsoluteUri ?? string.Empty;
+    }
+
+    /// <summary>What binds a document sandboxed without <c>allow-scripts</c>, for what is asked of its policies later: a <c>javascript:</c> URL.</summary>
+    private static readonly ContentSecurityPolicySet NoScripts = new(PolicyOf("script-src 'none'"));
+
+    private static ContentSecurityPolicy PolicyOf(string text)
+    {
+        var policy = new ContentSecurityPolicy();
+        policy.Parse(text);
+        return policy;
     }
 
     /// <param name="deliveredPolicy">
