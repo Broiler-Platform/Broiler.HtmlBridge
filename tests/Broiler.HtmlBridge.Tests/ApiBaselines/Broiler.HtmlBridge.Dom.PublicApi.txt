@@ -216,3 +216,33 @@ TYPE Broiler.HtmlBridge.TextInput : System.IEquatable<Broiler.HtmlBridge.TextInp
   method System.Void Deconstruct(ref System.String)
   property System.String EditedValue { get; set; }
   property System.String Text { get; set; }
+TYPE Broiler.HtmlBridge.WheelInput : System.IEquatable<Broiler.HtmlBridge.WheelInput>
+  ctor (System.Double, System.Double, System.Double, System.Double)
+  method System.Boolean Equals(Broiler.HtmlBridge.WheelInput)
+  method System.Boolean Equals(System.Object)
+  method System.Int32 GetHashCode()
+  method System.String ToString()
+  method System.Void Deconstruct(ref System.Double, ref System.Double, ref System.Double, ref System.Double)
+  property System.Boolean AltKey { get; set; }
+  property System.Boolean CtrlKey { get; set; }
+  property System.Boolean MetaKey { get; set; }
+  property System.Boolean ShiftKey { get; set; }
+  property System.Double DeltaX { get; set; }
+  property System.Double DeltaY { get; set; }
+  property System.Double PixelsPerNotch { get; set; }
+  property System.Double ScrollX { get; set; }
+  property System.Double ScrollY { get; set; }
+  property System.Double X { get; set; }
+  property System.Double Y { get; set; }
+  property System.Int32 Buttons { get; set; }
+TYPE Broiler.HtmlBridge.WheelInputResult : System.IEquatable<Broiler.HtmlBridge.WheelInputResult>
+  ctor (System.Boolean, System.Boolean)
+  method System.Boolean Equals(Broiler.HtmlBridge.WheelInputResult)
+  method System.Boolean Equals(System.Object)
+  method System.Int32 GetHashCode()
+  method System.String ToString()
+  method System.Void Deconstruct(ref System.Boolean, ref System.Boolean)
+  property System.Boolean DefaultPrevented { get; set; }
+  property System.Boolean Delivered { get; set; }
+  property System.Double PageDeltaX { get; set; }
+  property System.Double PageDeltaY { get; set; }

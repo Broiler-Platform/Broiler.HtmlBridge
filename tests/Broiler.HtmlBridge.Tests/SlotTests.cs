@@ -252,6 +252,16 @@ public class SlotTests
         Assert.Equal("null function true true true", page.Ask("[String($('s').onslotchange), typeof $('n').onslotchange, 'onslotchange' in document.body, 'onslotchange' in document, 'onslotchange' in window].join(' ')"));
     }
 
+    /// <summary>It does not leave its component. A slot that has left that for the page is heard there, by the window as well.</summary>
+    [Fact]
+    public void TheWindowHearsASlotThatIsInThePage()
+    {
+        using var page = Page("component('c', '<slot id=\"s\"></slot>', 'x')", "var s = $('s'); addEventListener('slotchange', e => note(e.target.id));");
+
+        Assert.Equal("", page.Do("c.append('y');").Notes());
+        Assert.Equal("s", page.Do("$('stage').append(s);").Notes());
+    }
+
     /// <summary>A listener that throws keeps nobody else from being told.</summary>
     [Fact]
     public void AListenerThatThrowsKeepsNobodyFromBeingTold()

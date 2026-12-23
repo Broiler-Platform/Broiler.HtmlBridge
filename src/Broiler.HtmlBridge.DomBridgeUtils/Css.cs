@@ -60,7 +60,7 @@ public static partial class DomBridgeUtils
     /// caught.
     /// Retry a bounded number of times, then fall back to a tolerant index walk.
     /// </remarks>
-    internal static List<DomElement> SnapshotChildren(DomElement root)
+    internal static List<DomElement> SnapshotChildren(DomNode root)
     {
         for (var attempt = 0; attempt < 4; attempt++)
         {

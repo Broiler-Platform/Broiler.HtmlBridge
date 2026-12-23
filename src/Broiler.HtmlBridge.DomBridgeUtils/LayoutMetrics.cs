@@ -113,13 +113,17 @@ public static partial class DomBridgeUtils
     /// The <c>overflow</c> declared for one axis: its longhand, or what the shorthand has for it, which is one
     /// value for both or one for each; null when neither is declared.
     /// </summary>
-    internal static string? GetOverflowAxisValue(Dictionary<string, string> props, bool vertical)
+    internal static string? GetOverflowAxisValue(Dictionary<string, string> props, bool vertical) =>
+        GetAxisValue(props, "overflow", vertical);
+
+    /// <summary>The same for any <paramref name="property"/> with a longhand for each axis that ends in <c>-x</c> or <c>-y</c>.</summary>
+    internal static string? GetAxisValue(Dictionary<string, string> props, string property, bool vertical)
     {
-        var axisValue = props.GetValueOrDefault(vertical ? "overflow-y" : "overflow-x");
+        var axisValue = props.GetValueOrDefault(property + (vertical ? "-y" : "-x"));
         if (!string.IsNullOrWhiteSpace(axisValue))
             return axisValue;
 
-        var values = props.GetValueOrDefault("overflow")?.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var values = props.GetValueOrDefault(property)?.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         return values is not { Length: > 0 } ? null : vertical ? values[^1] : values[0];
     }
 

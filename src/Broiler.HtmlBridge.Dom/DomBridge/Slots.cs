@@ -147,12 +147,12 @@ public sealed partial class DomBridge : Dom.Features.ISlotHost
         foreach (var slot in slots)
         {
             // Most pages listen to none, and a component may be on one a thousand times.
-            if (new Dom.Features.EventPath(slot, relatedTarget: null, composed: false).Stops.Any(HearsSlotChange))
+            if (_eventDispatch.IsHeard(slot, "slotchange", bubbles: true, composed: false) || HasHandlerInMarkup(slot))
                 DispatchAsScriptOfTarget(slot, NewTrustedEvent(Realm, "slotchange", bubbles: true, cancelable: false, composed: false, InterfacePrototype(Realm, "Event")));
         }
 
-        // The handler of an attribute in the markup is there once the element has a wrapper.
-        bool HearsSlotChange(Dom.Features.EventPath.Stop stop) =>
-            stop.Node is { } node && (HasListenerOrHandler(node, "slotchange") || node is DomElement element && HasAttr(element, "onslotchange"));
+        // Such a handler is made when its element gets a wrapper, which it may not have yet.
+        static bool HasHandlerInMarkup(DomElement slot) =>
+            new Dom.Features.EventPath(slot, relatedTarget: null, composed: false).Stops.Any(static stop => stop.Node is DomElement element && HasAttr(element, "onslotchange"));
     }
 }

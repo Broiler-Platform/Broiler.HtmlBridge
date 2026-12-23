@@ -93,6 +93,13 @@ internal sealed class EventTargetRegistry
 
     public void SetOwnerWindow(JsValue target, JsValue window) => _ownerWindows[target] = window;
 
+    /// <summary>Forgets a frame's window: its listeners, and that it is a target that a window owns.</summary>
+    public void ForgetWindow(JsValue window)
+    {
+        ForgetTargetListeners(window);
+        _ownerWindows.Remove(window);
+    }
+
     /// <summary>The window that owns <paramref name="target"/>, if one was recorded.</summary>
     /// <remarks>
     /// A miss leaves <paramref name="window"/> at <see cref="JsValue.Missing"/>, which is
