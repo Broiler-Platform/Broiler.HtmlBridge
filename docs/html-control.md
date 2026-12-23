@@ -244,7 +244,8 @@ and where the fix would go.
   are drawn where they belong. What an `anchor()` places by another anchor than its `position-anchor` goes along with
   that, where Chromium has it stay. And of what sticks to the end of a box, or of the window, from the start, the layout
   does not say where its own place is, at which it comes loose: that is taken to be by its neighbours and their margins,
-  which is not quite it next to text, to another that sticks to the end, or where margins collapse through one.
+  which is not quite it next to text, to another that sticks to the end, in a box with a `gap`, or where margins collapse
+  through one.
 - **How far a box scrolls** differs in places, measured. In Chromium what is transformed counts by where it is drawn,
   what is placed absolutely and laid out outside of the box does not count, and the padding at the end of the box comes
   after its own content but not after what goes over from further in. Here the first counts by where it is laid out, the
@@ -281,8 +282,9 @@ and where the fix would go.
 - **`offsetTop` under a body that is not in the corner.** The `offsetTop` and `offsetLeft` of what has the body for its
   `offsetParent` count from the edge of that, on a page that is scrolled or not. In Chromium they count from the corner
   of the document unless the body is positioned (measured), so under the margin that a body has when the page says
-  nothing they are 8 pixels short here. The rects are right. The fix would go into `TryGetSharedOffset`
-  (`DomBridge/LayoutMetrics.cs`).
+  nothing they are 8 pixels short here. Those of a frame's body and of what is fixed in a frame count from the corner of
+  the page, where Chromium has them count from the frame's (measured). The rects are right. The fix would go into
+  `TryGetSharedOffset` (`DomBridge/LayoutMetrics.cs`).
 - **Where a scroll to the focus still differs** from Chromium's, measured. A `position: sticky` box is taken to
   be where it is laid out and not where it sticks, by `scrollIntoView()` as well, so a page scrolls up to a field
   in a header that is on the screen already. The layout does not say where text is, so the lines a text area
