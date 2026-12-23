@@ -140,7 +140,8 @@ public sealed partial class DomBridge
         if (shown != Shown.Visible)
             return false;
 
-        if (IsTableStructuralHitTestOnlyElement(element))
+        // A group draws nothing itself: what is in it is hit, and between that what is behind it (measured).
+        if (IsTableStructuralHitTestOnlyElement(element) || IsSvgGroupElement(element))
             return false;
 
         if (OwnPointerEvents(element) == false)
