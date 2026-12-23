@@ -48,7 +48,10 @@ public sealed partial class DomBridge
         try
         {
             if (owner)
+            {
                 BringScrollsIntoRange();
+                BringPageIntoRange();
+            }
 
             return evaluate();
         }
