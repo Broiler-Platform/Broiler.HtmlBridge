@@ -109,6 +109,7 @@ internal sealed class EventDispatchBinding(IEventDispatchHost host)
         var prevented = realm.GetProperty(evt, "defaultPrevented").AsBoolean;
         var currentListenerPassive = false;
         var legacyCancelBubble = false;
+        var isUsersWheel = eventType == "wheel" && realm.GetProperty(evt, "isTrusted").AsBoolean;
 
         // Where the event is on its path, and what it names there; nowhere once it is over.
         var current = -1;
@@ -184,10 +185,21 @@ internal sealed class EventDispatchBinding(IEventDispatchHost host)
             Name(stop.Target, stop.RelatedTarget);
             realm.SetProperty(evt, "eventPhase", JsValue.Number(stop.IsAtTarget ? 2 : capturePhase ? 1 : 3));
             realm.SetProperty(evt, "currentTarget", Wrap(stop.Node));
+
+            // What has a listener for mousewheel and none for wheel hears the user's wheel by that name (measured).
+            var type = isUsersWheel && !HasListenerFor(stop.Node, window, eventType) && HasListenerFor(stop.Node, window, LegacyWheelType)
+                ? LegacyWheelType
+                : eventType;
+            if (type != eventType)
+                realm.SetProperty(evt, "type", JsValue.String(type));
+
             if (stop.Node is { } node)
-                FireListeners(node, eventType, evt, capturePhase, ref immediateStopped, ref currentListenerPassive, ref prevented);
+                FireListeners(node, type, evt, capturePhase, ref immediateStopped, ref currentListenerPassive, ref prevented);
             else
-                FireWindowListeners(window, eventType, evt, capturePhase, ref immediateStopped, ref currentListenerPassive, ref prevented);
+                FireWindowListeners(window, type, evt, capturePhase, ref immediateStopped, ref currentListenerPassive, ref prevented);
+
+            if (type != eventType)
+                realm.SetProperty(evt, "type", JsValue.String(eventType));
         }
 
         void Name(DomNode seen, DomNode? seenRelated)
@@ -251,6 +263,14 @@ internal sealed class EventDispatchBinding(IEventDispatchHost host)
         realm.SetProperty(evt, "eventPhase", JsValue.Number(0));
         return JsValue.Boolean(!prevented);
     }
+
+    /// <summary>What <c>wheel</c> was called before it had a standard. Chromium has it still.</summary>
+    internal const string LegacyWheelType = "mousewheel";
+
+    /// <summary>Whether there is a listener or a handler for <paramref name="type"/> at <paramref name="node"/>, or at <paramref name="window"/> when that is null.</summary>
+    private bool HasListenerFor(DomNode? node, JsValue window, string type) => node is null
+        ? _host.WindowListeners(window, type) is { Count: > 0 } || _host.WindowEventHandler(window, "on" + type).IsObject
+        : _host.GetEventListeners(node).TryGetValue(type, out var listeners) && listeners.Count > 0 || _host.InlineEventHandler(node, type).IsObject;
 
     /// <summary>
     /// Whether anything on the path of an event of <paramref name="eventType"/> at <paramref name="target"/> hears it: a
