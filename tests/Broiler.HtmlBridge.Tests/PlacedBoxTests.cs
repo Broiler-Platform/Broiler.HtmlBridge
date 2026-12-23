@@ -316,6 +316,27 @@ public class PlacedBoxTests
     }
 
     /// <summary>
+    /// The wheel scrolls the list of a menu, and a host is told where that is drawn, so that it need not draw all of it again.
+    /// One that is as high as there is room for it where its button has been scrolled to it has to.
+    /// </summary>
+    [Theory]
+    [InlineData("height: 60px", "div", 60, true)]
+    [InlineData("height: auto; bottom: 8px", "div", 212, false)]
+    [InlineData("height: auto; bottom: 8px", "list", 60, false)]
+    public void TheWheelScrollsTheListOfAMenu(string style, string scroller, int high, bool isToldAnywhere)
+    {
+        var list = scroller == "list" ? "<div id=\"l\" style=\"overflow: auto\"><div id=\"i\"></div></div>" : "<div id=\"i\"></div>";
+        using var page = Page(Button + Menu($"{Below}; {style}; {(scroller == "list" ? "" : "overflow: auto")}", inside: list), "l 0,0,100,60 i 0,0,100,900");
+
+        Assert.Equal(new ScrolledPart(400, 548, 100, high, 0, -50, false), page.Wheel(420, 560, 0, 50).Turned.Scrolled);
+
+        page.Do("scrollTo(0, 300)");
+        var there = page.Wheel(420, 260, 0, 50);
+        Assert.Equal(new WheelInputResult(true, false) { Scrolled = isToldAnywhere ? new ScrolledPart(400, 548, 100, high, 0, -50, false) : null }, there.Turned);
+        Assert.Equal("100", page.Ask($"$('{(scroller == "list" ? "l" : "k")}').scrollTop"));
+    }
+
+    /// <summary>
     /// A menu that ends at the edge of the window is as high as there is room for it where its button has been scrolled to.
     /// In the layout, of a page that is not scrolled, that is a long way down, and the menu has no height.
     /// </summary>
