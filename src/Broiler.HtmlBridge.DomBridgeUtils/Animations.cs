@@ -595,6 +595,15 @@ internal readonly record struct Affine(double A, double B, double C, double D, d
         double.IsFinite(A) && double.IsFinite(B) && double.IsFinite(C) &&
         double.IsFinite(D) && double.IsFinite(E) && double.IsFinite(F);
 
+    /// <summary>
+    /// Where the point (<paramref name="x"/>, <paramref name="y"/>) goes, rounded when it is not only moved: what is
+    /// left of the arithmetic would put it beside the pixel it is on.
+    /// </summary>
+    public (double X, double Y) Map(double x, double y) =>
+        A == 1 && B == 0 && C == 0 && D == 1
+            ? (x + E, y + F)
+            : (Math.Round(A * x + C * y + E, 6), Math.Round(B * x + D * y + F, 6));
+
     /// <summary>The matrix that applies <c>this</c> first and then <paramref name="next"/>.</summary>
     public Affine Then(Affine next) => new(
         next.A * A + next.C * B,

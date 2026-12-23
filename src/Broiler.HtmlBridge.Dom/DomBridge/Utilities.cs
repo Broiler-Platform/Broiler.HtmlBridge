@@ -127,7 +127,10 @@ public sealed partial class DomBridge
         _formState.CopyControlState(source, clone);
         SetIndeterminate(clone, IsIndeterminate(source));
         CopySelectState(source, clone);
-        ScrollStateFor(source).CopyTo(ScrollStateFor(clone));
+        // Where a box is scrolled to is no part of a clone a script makes: that is at the top (measured in
+        // Chromium). A render projection's elements stand for the page's, and are read for theirs.
+        if (_renderProjectionDepth != 0)
+            ScrollStateFor(source).CopyTo(ScrollStateFor(clone));
         DialogStateFor(source).CopyTo(DialogStateFor(clone));
         StyleSheetStateFor(source).CopyTo(StyleSheetStateFor(clone));
         DocumentStateFor(source).CopyTo(DocumentStateFor(clone));

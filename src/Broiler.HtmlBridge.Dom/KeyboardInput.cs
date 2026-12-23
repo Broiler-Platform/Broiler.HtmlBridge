@@ -153,7 +153,8 @@ public readonly record struct KeyboardInputResult(bool Delivered, bool DefaultPr
 /// <summary>
 /// The text field that has focus, for a host that edits text with an editor of its own: what it is,
 /// what it holds, and where its border box is on the page as the host draws it, in CSS pixels: a field that is
-/// fixed in the window is as much further on as the page is scrolled.
+/// fixed in the window is as much further on as the page is scrolled, and one in a box or a frame that is scrolled
+/// is where that has moved it.
 /// </summary>
 /// <param name="InputType">The field's type: <c>"text"</c>, <c>"password"</c>, <c>"search"</c>, … or <c>"textarea"</c>.</param>
 /// <param name="Value">The field's value.</param>

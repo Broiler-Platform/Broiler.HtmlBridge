@@ -584,7 +584,7 @@ public sealed partial class DomBridge : Dom.Features.IElementGeometryHost
     double Dom.Features.IElementGeometryHost.GetOffsetTopForDomElement(DomElement element) => GetOffsetTopForDomElement(element);
     double Dom.Features.IElementGeometryHost.GetOffsetLeftForDomElement(DomElement element) => GetOffsetLeftForDomElement(element);
 
-    double? Dom.Features.IElementGeometryHost.GetElementScrollOffset(DomElement element, bool vertical) => GetElementScrollOffset(element, vertical);
+    double? Dom.Features.IElementGeometryHost.GetElementScrollOffset(DomElement element, bool vertical) => GetScrollOffsetAfterLayout(element, vertical);
 
     void Dom.Features.IElementGeometryHost.SetElementScrollOffsetsWithBehavior(DomElement element,
         double? left, double? top, bool relative, bool clamp, string? behavior)

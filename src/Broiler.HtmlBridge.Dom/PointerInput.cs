@@ -23,8 +23,9 @@ public enum PointerInputKind
 /// <param name="Kind">What the pointer did.</param>
 /// <param name="X">
 /// Where, across the page's layout, in CSS pixels: the point in the viewport plus the viewport's
-/// scroll. The bridge lays its document out at <c>DomBridge.ViewportWidth</c>, so a host that shows
-/// the page at another size sets that first, or the point lands on another element than the one shown.
+/// scroll. What boxes and frames in the page are scrolled to the page counts itself. The bridge lays its
+/// document out at <c>DomBridge.ViewportWidth</c>, so a host that shows the page at another size sets that
+/// first, or the point lands on another element than the one shown.
 /// </param>
 /// <param name="Y">As <paramref name="X"/>, down the page's layout.</param>
 public readonly record struct PointerInput(PointerInputKind Kind, double X, double Y)

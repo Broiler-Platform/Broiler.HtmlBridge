@@ -5,14 +5,18 @@ namespace Broiler.HtmlBridge.Tests;
 /// (<see cref="ScrolledPositionTests"/>): where a host draws them.
 /// </summary>
 /// <remarks>
-/// A host scrolls the page as a whole. It draws the boxes and the frames in it as if they were not scrolled, lets
-/// nothing stick, and leaves what is fixed in the window where it is. A press has to go to what the user sees. One of
-/// these counts the layouts, so they run apart from every other test (<see cref="RetainedLayoutCollection"/>).
+/// A host scrolls the page as a whole, and draws from markup that says where the boxes and the frames in it are scrolled
+/// to (<see cref="ScrolledMarkupTests"/>). It lets nothing stick to the window, and leaves what is fixed in that where it
+/// is. A press has to go to what the user sees. One of these counts the layouts, so they run apart from every other test
+/// (<see cref="RetainedLayoutCollection"/>).
 /// </remarks>
 [Collection(nameof(RetainedLayoutCollection))]
 public class HostDrawnPositionTests
 {
-    /// <summary>A press on something in a box or a frame that a script has scrolled goes to what is drawn there, and says where in that it is.</summary>
+    /// <summary>
+    /// A press on something in a box or a frame that a script has scrolled goes to what is drawn there, which is what that
+    /// is scrolled to, and says where in it it is. What sticks to the window is drawn where it is laid out.
+    /// </summary>
     [Fact]
     public void APressGoesToWhatIsDrawn()
     {
@@ -27,12 +31,46 @@ public class HostDrawnPositionTests
         page.Do("hear($('f').contentDocument); scrollTo(0, 400); $('b').scrollTop = 150; $('f').contentWindow.scrollTo(0, 100)");
 
         Assert.Equal("s 0 c -40 i -90", page.Ask("top($('s')) + ' ' + top($('c')) + ' ' + top($('f').contentDocument.getElementById('i'))"));
-        Assert.Equal("c 5,5", page.Click(15, 515).Notes());
-        Assert.Equal("i 5,5", page.Click(15, 815).Notes());
+        Assert.Equal("d 5,135", page.Click(15, 515).Notes());
+        Assert.Equal("j 5,85", page.Click(15, 815).Notes());
+        Assert.Equal("d j", page.Ask("nameOf(document.elementFromPoint(15, 115)) + ' ' + nameOf($('f').contentDocument.elementFromPoint(5, 15))"));
 
         // The user scrolls back up. The host draws the button where it is laid out, and so it is for a script.
         page.Do("scrollTo(0, 200)");
         Assert.Equal("s 5,5 s 100", page.Click(15, 305).Notes() + " " + page.Ask("top($('s'))"));
+    }
+
+    /// <summary>
+    /// A panel that is fixed in the window is drawn there however the page is scrolled, and what a list in it is scrolled to
+    /// is in it. A script is told the same places.
+    /// </summary>
+    [Fact]
+    public void AScrolledListInAFixedPanel()
+    {
+        using var page = new ComponentPage(
+            "<div id=\"k\" style=\"position: fixed; left: 50px; top: 60px\"><div id=\"b\" style=\"left: 10px; top: 10px; overflow: hidden\"><button id=\"c\" style=\"left: 0; top: 900px\">x</button><div id=\"d\" style=\"left: 0; top: 0\"></div></div></div>",
+            "k 50,60,320,220 b 60,70,300,200 c 60,970,100,20 d 60,70,1,2000", size: "5000,5000");
+        page.Do("scrollTo(0, 400); $('b').scrollTop = 850");
+
+        Assert.Equal("120 c", page.Ask("$('c').getBoundingClientRect().top + ' ' + nameOf(document.elementFromPoint(70, 125))"));
+        Assert.Equal("c", page.Click(70, 525).Ask("focused()"));
+    }
+
+    /// <summary>
+    /// A script is told that the menu of a button is at the button wherever the page is scrolled, as in Chromium. A host
+    /// draws it as far from the top of the window as it is laid out from the top of the page, as all that is fixed there,
+    /// and that is where it is pressed.
+    /// </summary>
+    [Fact]
+    public void AMenuOnAScrolledPage()
+    {
+        using var page = new ComponentPage(
+            "<button id=\"a\" popovertarget=\"k\">x</button><div id=\"k\" popover style=\"position: fixed; left: auto; top: auto; right: auto; bottom: auto; position-area: bottom\"></div>",
+            "a 100,500,100,40 k 100,540,100,60", size: "5000,5000");
+        page.Do("$('a').click(); scrollTo(0, 400); $('k').addEventListener('mousedown', function (e) { note(e.offsetX + ',' + e.offsetY); })");
+
+        Assert.Equal("100 140", page.Ask("$('a').getBoundingClientRect().top + ' ' + $('k').getBoundingClientRect().top"));
+        Assert.Equal("5,10", page.Press(105, 950).Notes());
     }
 
     /// <summary>A host puts its editor on the field with the focus. One that is fixed in the window is as far down the page as that is scrolled.</summary>
