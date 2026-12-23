@@ -1,4 +1,5 @@
-﻿using Broiler.Dom;
+﻿using System.Runtime.CompilerServices;
+using Broiler.Dom;
 using Broiler.JSeal;
 
 namespace Broiler.HtmlBridge.Dom.Runtime;
@@ -79,6 +80,15 @@ internal sealed class BrowsingContextManager
     private readonly Dictionary<DomElement, DomDocument> _contentDocuments = [];
     private readonly Dictionary<DomDocument, DomElement> _documentContainers = [];
 
+    // The frames that went with the document they were in, for a script that still holds the element or the window of
+    // one: what the frame showed, and which frame the window is. Weak, so that they go once no script does; a page whose
+    // frame loads one advertisement after another has many of them.
+    private readonly ConditionalWeakTable<DomElement, GoneFrame> _goneFrames = new();
+    private readonly ConditionalWeakTable<object, DomElement> _goneWindowContainers = new();
+
+    private sealed record GoneFrame(
+        JsValue SubDocument, JsValue SubWindow, DomDocument? ContentDocument, Features.DocumentUrl? Url, string? InheritedBaseUrl, string Name);
+
     // The browsing-context names of frames: what `window.name` reads in a frame and what
     // `frames[name]` finds it by. Per container, and deliberately left alone by
     // RemoveContainerCaches: a frame keeps its name when it navigates, as a browsing context does.
@@ -104,14 +114,26 @@ internal sealed class BrowsingContextManager
     public DomDocument? CurrentScriptDocument { get; set; }
 
     // ── Sub-document JS-object identity ──────────────────────────────────────
-    public bool TryGetSubDocument(DomElement container, out JsValue subDocument) =>
-        _subDocuments.TryGetValue(container, out subDocument);
+    public bool TryGetSubDocument(DomElement container, out JsValue subDocument)
+    {
+        if (_subDocuments.TryGetValue(container, out subDocument))
+            return true;
+        if (_goneFrames.TryGetValue(container, out var gone))
+            subDocument = gone.SubDocument;
+        return subDocument.IsObject;
+    }
     public void SetSubDocument(DomElement container, JsValue subDocument) =>
         _subDocuments[container] = subDocument;
 
     // ── Sub-window JS-object identity (+ reverse container link) ─────────────
-    public bool TryGetSubWindow(DomElement container, out JsValue subWindow) =>
-        _subWindows.TryGetValue(container, out subWindow);
+    public bool TryGetSubWindow(DomElement container, out JsValue subWindow)
+    {
+        if (_subWindows.TryGetValue(container, out subWindow))
+            return true;
+        if (_goneFrames.TryGetValue(container, out var gone))
+            subWindow = gone.SubWindow;
+        return subWindow.IsObject;
+    }
     /// <summary>Records the sub-window object for a container and its reverse container link.</summary>
     /// <remarks>
     /// <para>
@@ -140,9 +162,10 @@ internal sealed class BrowsingContextManager
     /// A handle that is not an object is a miss rather than a defect and needs no guard of its own:
     /// <see cref="SetSubWindow"/> never files one, so nothing that is not an object is in the map.
     /// </remarks>
-    public bool IsSubWindow(JsValue window) => _subWindowContainers.ContainsKey(window);
+    public bool IsSubWindow(JsValue window) => TryGetSubWindowContainer(window, out _);
     public bool TryGetSubWindowContainer(JsValue subWindow, out DomElement container) =>
-        _subWindowContainers.TryGetValue(subWindow, out container!);
+        _subWindowContainers.TryGetValue(subWindow, out container!) ||
+        subWindow.ObjectIdentity is { } identity && _goneWindowContainers.TryGetValue(identity, out container!);
 
     /// <summary>
     /// The window of a frame whose document <see cref="RemoveContainerCaches"/> dropped, until the
@@ -159,9 +182,10 @@ internal sealed class BrowsingContextManager
     /// <summary>The URL of the document <paramref name="container"/> shows, as it is now.</summary>
     public bool TryGetLocation(DomElement container, out string location)
     {
-        var known = _subDocumentUrls.TryGetValue(container, out var url);
-        location = known ? url!.Href : string.Empty;
-        return known;
+        if (!_subDocumentUrls.TryGetValue(container, out var url))
+            url = _goneFrames.TryGetValue(container, out var gone) ? gone.Url : null;
+        location = url?.Href ?? string.Empty;
+        return url is not null;
     }
 
     /// <summary>Puts <paramref name="container"/>'s next document at <paramref name="location"/>.</summary>
@@ -189,8 +213,12 @@ internal sealed class BrowsingContextManager
     }
 
     /// <summary>The base URL the document <paramref name="container"/> shows inherited, when it is at no address of its own.</summary>
-    public bool TryGetInheritedBaseUrl(DomElement container, out string baseUrl) =>
-        _subDocumentBaseUrls.TryGetValue(container, out baseUrl!);
+    public bool TryGetInheritedBaseUrl(DomElement container, out string baseUrl)
+    {
+        if (!_subDocumentBaseUrls.TryGetValue(container, out baseUrl!))
+            baseUrl = _goneFrames.TryGetValue(container, out var gone) ? gone.InheritedBaseUrl! : null!;
+        return baseUrl is not null;
+    }
 
     // ── Browsing-context names ───────────────────────────────────────────────
     /// <summary>
@@ -199,7 +227,9 @@ internal sealed class BrowsingContextManager
     /// created (HTML §4.8.5).
     /// </summary>
     public string NameOf(DomElement container) =>
-        _names.TryGetValue(container, out var name) ? name : container.GetAttribute("name") ?? string.Empty;
+        _names.TryGetValue(container, out var name) ? name
+        : _goneFrames.TryGetValue(container, out var gone) ? gone.Name
+        : container.GetAttribute("name") ?? string.Empty;
 
     /// <summary>Records the name of the frame <paramref name="container"/> holds.</summary>
     public void SetName(DomElement container, string name) => _names[container] = name;
@@ -234,12 +264,18 @@ internal sealed class BrowsingContextManager
 
     // ── Content documents ──────────────────────────────────────────────────
     public DomDocument? GetContentDocument(DomElement container) =>
-        _contentDocuments.TryGetValue(container, out var document) ? document : null;
+        _contentDocuments.TryGetValue(container, out var document) ? document
+        : _goneFrames.TryGetValue(container, out var gone) ? gone.ContentDocument
+        : null;
     public DomElement? GetContainerForDocument(DomDocument document) =>
         _documentContainers.TryGetValue(document, out var container) ? container : null;
     /// <summary>Every nested browsing context's document this session has materialised — what a
     /// render-time pass has to walk to reach frames, which are severed from the main tree.</summary>
     public IEnumerable<DomDocument> ContentDocuments => _contentDocuments.Values;
+    /// <summary>Every container that has a document.</summary>
+    public IEnumerable<DomElement> Frames => _contentDocuments.Keys;
+    /// <summary>How many containers have a document, those that are no longer in the page counted.</summary>
+    public int FrameCount => _contentDocuments.Count;
     public void LinkContentDocument(DomElement container, DomDocument document)
     {
         _contentDocuments[container] = document;
@@ -274,6 +310,39 @@ internal sealed class BrowsingContextManager
         _objectContents.Remove(container);
     }
 
+    /// <summary>
+    /// Lets go of a container whose document is gone, and of its document and window: they are none of the page's any more,
+    /// and are kept only for as long as a script holds the element or the window.
+    /// </summary>
+    /// <remarks>
+    /// The window goes on answering for the document it showed, whose origin is that document's: a function of it that a
+    /// script kept would run as the page's otherwise.
+    /// </remarks>
+    public void Retire(DomElement container)
+    {
+        _goneFrames.AddOrUpdate(container, new GoneFrame(
+            _subDocuments.GetValueOrDefault(container),
+            _subWindows.GetValueOrDefault(container),
+            UnlinkContentDocument(container),
+            _subDocumentUrls.GetValueOrDefault(container),
+            _subDocumentBaseUrls.GetValueOrDefault(container),
+            NameOf(container)));
+        if (_subWindows.TryGetValue(container, out var window))
+        {
+            _subWindowContainers.Remove(window);
+            _goneWindowContainers.AddOrUpdate(window.ObjectIdentity!, container);
+        }
+
+        RemoveContainerCaches(container);
+        _retiredSubWindows.Remove(container);
+        _names.Remove(container);
+        _onloadFired.Remove(container);
+        _objectLoadFailures.Remove(container);
+    }
+
+    /// <summary>Forgets what a container showed in a document that is gone (<see cref="Retire"/>): it is in another now.</summary>
+    public void ForgetGone(DomElement container) => _goneFrames.Remove(container);
+
     /// <summary>Session reset (re-parse / disposal). Called from
     /// <c>DomBridge.ClearRuntimeSessionState</c>: bulk-clears the reverse sub-window→container map and
     /// the current-window override. The per-container caches keep their own lifecycle (dropped via
@@ -281,6 +350,8 @@ internal sealed class BrowsingContextManager
     public void ResetSession()
     {
         _subWindowContainers.Clear();
+        _goneFrames.Clear();
+        _goneWindowContainers.Clear();
         _retiredSubWindows.Clear();
         _names.Clear();
         CurrentWindowOverride = JsValue.Missing;

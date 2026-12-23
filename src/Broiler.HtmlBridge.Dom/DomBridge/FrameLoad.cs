@@ -18,10 +18,16 @@ namespace Broiler.HtmlBridge;
 /// </para>
 /// <para>
 /// <b>In Chromium's order, measured.</b> The frame's scripts run with the document <c>loading</c>. Then
-/// it goes <c>interactive</c>, gets <c>DOMContentLoaded</c> (which bubbles to the frame's window), goes
-/// <c>complete</c>, and the frame's window gets <c>load</c>, whose target is the document, and its
-/// <c>onload</c>. The page's frame element gets <c>load</c> next (<see cref="FireSubDocumentOnload"/>),
-/// and the frame's window gets <c>pageshow</c> last. Each runs as the frame's script.
+/// it goes <c>interactive</c> and gets <c>DOMContentLoaded</c> (which bubbles to the frame's window). The
+/// frames in it load (DomBridge/NestedFrames.cs), it goes <c>complete</c>, and the frame's window gets
+/// <c>load</c>, whose target is the document, and its <c>onload</c>. The page's frame element gets
+/// <c>load</c> next (<see cref="FireSubDocumentOnload"/>), and the frame's window gets <c>pageshow</c>
+/// last. Each runs as the frame's script.
+/// </para>
+/// <para>
+/// <b>A script can end it before that</b>, by sending the frame elsewhere or taking it out of the page while
+/// the document loads. The document goes <c>complete</c> at once, and there is no more to it: its later scripts
+/// do not run, and it gets none of the events it has not had, nor its element a <c>load</c>.
 /// </para>
 /// <para>
 /// The frame's document is built and its scripts run at once, when the page first reaches the frame,
@@ -39,6 +45,15 @@ public sealed partial class DomBridge
 
         /// <summary>Whether the frame's window is owed its <c>pageshow</c>, which follows the frame element's <c>load</c>.</summary>
         public bool PageShowPending;
+
+        /// <summary>Whether the frame was in the page when the document began to load, and when that was last asked.</summary>
+        public bool BeganInPage;
+
+        /// <inheritdoc cref="BeganInPage"/>
+        public bool InPage;
+
+        /// <summary>Whether the load ended before the document had loaded, or there was nothing for the frame to load.</summary>
+        public bool Ended;
     }
 
     /// <summary>Each frame document's load, weakly keyed so a document a frame navigated away from goes.</summary>
@@ -55,38 +70,109 @@ public sealed partial class DomBridge
     }
 
     /// <summary>Starts a frame document's load, before its scripts run; a document already started keeps its state.</summary>
-    private void BeginFrameDocumentLoad(DomDocument document) =>
-        _frameDocumentLoads.GetValue(document, static _ => new FrameDocumentLoad());
+    /// <param name="empty">Whether the frame was left without the document it was to load, whose <c>load</c> then never comes.</param>
+    private void BeginFrameDocumentLoad(DomElement container, DomDocument document, bool empty = false) =>
+        _frameDocumentLoads.GetValue(document, _ =>
+        {
+            var inPage = IsFrameInPage(container);
+            return new FrameDocumentLoad
+            {
+                BeganInPage = inPage,
+                InPage = inPage,
+                ReadyState = empty ? "complete" : "loading",
+                Ended = empty,
+            };
+        });
+
+    /// <summary>
+    /// Whether the load of <paramref name="document"/> in <paramref name="container"/>'s frame has ended before it had
+    /// loaded: the frame shows another document or was sent to one, or was taken out of the page since this was last
+    /// asked, which ends the load here.
+    /// </summary>
+    private bool HasFrameDocumentLoadEnded(DomElement container, DomDocument document)
+    {
+        if (!ReferenceEquals(GetContentDocument(container), document) || !_frameDocumentLoads.TryGetValue(document, out var load) || load.Ended)
+            return true;
+
+        if (!load.InPage || IsFrameInPage(container))
+            return false;
+
+        EndFrameDocumentLoad(container, document, load);
+        return true;
+    }
+
+    /// <summary>A script sends <paramref name="container"/>'s frame elsewhere: a document still loading there loads no further.</summary>
+    private void EndFrameDocumentLoad(DomElement container)
+    {
+        if (GetContentDocument(container) is { } document &&
+            _frameDocumentLoads.TryGetValue(document, out var load) && load.ReadyState != "complete")
+        {
+            EndFrameDocumentLoad(container, document, load);
+        }
+    }
+
+    private void EndFrameDocumentLoad(DomElement container, DomDocument document, FrameDocumentLoad load)
+    {
+        load.Ended = true;
+        if (load.ReadyState == "complete")
+            return;
+
+        load.ReadyState = "complete";
+        TellFrame(container, _ => DispatchFrameDocumentEvent(document, FrameLoadEvent("readystatechange", bubbles: false)));
+    }
 
     /// <summary>
     /// Finishes a frame document's load once its scripts have run: <c>interactive</c> and
-    /// <c>DOMContentLoaded</c>, then <c>complete</c> and the frame window's <c>load</c>.
+    /// <c>DOMContentLoaded</c>, then the frames in it, then <c>complete</c> and the frame window's <c>load</c>.
     /// </summary>
     private void CompleteFrameDocumentLoad(DomElement container, DomDocument document)
     {
-        if (_realm is null || !_frameDocumentLoads.TryGetValue(document, out var load) || load.ReadyState != "loading")
+        if (_realm is null || !_frameDocumentLoads.TryGetValue(document, out var load) || load.ReadyState != "loading" ||
+            HasFrameDocumentLoadEnded(container, document))
             return;
 
         // A frame that loads after the page has can still have the element that gets the focus (DomBridge/Autofocus.cs).
         AddAutofocusCandidates(document);
 
-        // A frame whose window nothing has built ran no script, so nothing listens to it.
-        if (!_browsingContexts.TryGetSubWindow(container, out var window) || !window.IsObject ||
-            !_browsingContexts.TryGetSubDocument(container, out var documentObject))
+        load.ReadyState = "interactive";
+        TellFrame(container, _ =>
         {
-            load.ReadyState = "complete";
+            DispatchFrameDocumentEvent(document, FrameLoadEvent("readystatechange", bubbles: false));
+            if (!load.Ended)
+                DispatchFrameDocumentEvent(document, FrameLoadEvent("DOMContentLoaded", bubbles: true));
+        });
+        if (HasFrameDocumentLoadEnded(container, document))
             return;
-        }
 
-        RunWithWindowContext(window, () =>
+        // One of them can take this frame out of the page, which does not keep it from having loaded (Chromium, measured).
+        LoadFramesOf(document);
+        load.InPage = IsFrameInPage(container);
+        if (HasFrameDocumentLoadEnded(container, document))
+            return;
+
+        // Nor does it get its load in a frame that is on its way elsewhere.
+        load.Ended = IsFrameAroundLeaving(container);
+        load.ReadyState = "complete";
+        TellFrame(container, window =>
         {
-            SetFrameReadyState(document, load, "interactive");
-            DispatchFrameDocumentEvent(document, FrameLoadEvent("DOMContentLoaded", bubbles: true));
-            SetFrameReadyState(document, load, "complete");
+            DispatchFrameDocumentEvent(document, FrameLoadEvent("readystatechange", bubbles: false));
+            if (load.Ended || !_browsingContexts.TryGetSubDocument(container, out var documentObject))
+                return;
+
+            load.PageShowPending = true;
             DispatchFrameWindowLoadEvent(window, FrameLoadEvent("load", bubbles: false), documentObject);
         });
+        HasFrameDocumentLoadEnded(container, document);
+    }
 
-        load.PageShowPending = true;
+    /// <summary>
+    /// Runs <paramref name="tell"/> as the script of <paramref name="container"/>'s frame, with its window. Not for a frame
+    /// whose window nothing has built: it ran no script, so nothing listens to it.
+    /// </summary>
+    private void TellFrame(DomElement container, Action<JsValue> tell)
+    {
+        if (_browsingContexts.TryGetSubWindow(container, out var window) && window.IsObject)
+            RunWithWindowContext(window, () => tell(window));
     }
 
     /// <summary>The frame window's <c>pageshow</c>, after the page's frame element has had its <c>load</c>.</summary>
@@ -105,12 +191,6 @@ public sealed partial class DomBridge
         var evt = FrameLoadEvent("pageshow", bubbles: false, "PageTransitionEvent");
         Realm.DefineValue(evt, "persisted", JsValue.False);
         RunWithWindowContext(window, () => DispatchFrameWindowLoadEvent(window, evt, documentObject));
-    }
-
-    private void SetFrameReadyState(DomDocument document, FrameDocumentLoad load, string state)
-    {
-        load.ReadyState = state;
-        DispatchFrameDocumentEvent(document, FrameLoadEvent("readystatechange", bubbles: false));
     }
 
     private void DispatchFrameDocumentEvent(DomDocument document, JsValue evt)

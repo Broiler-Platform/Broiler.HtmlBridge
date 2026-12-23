@@ -5,7 +5,8 @@ using static Broiler.HtmlBridge.DomBridgeUtils;
 namespace Broiler.HtmlBridge;
 
 /// <summary>
-/// Which boxes and frames are scrolled: what a script or the focus has them scrolled to, and how long they stay there.
+/// Which boxes and frames are scrolled: what a script, the focus or the user's wheel has them scrolled to, and how long
+/// they stay there.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -211,7 +212,7 @@ public sealed partial class DomBridge
             return;
 
         StoreScrollOffset(root, back.Left, back.Top);
-        if (ViewportScrollIsHeard())
+        if (ScrollIsHeard(root))
         {
             PendScrollEvent(_pendingScrollTargets, root);
             PendScrollEvent(_pendingScrollEndTargets, root);

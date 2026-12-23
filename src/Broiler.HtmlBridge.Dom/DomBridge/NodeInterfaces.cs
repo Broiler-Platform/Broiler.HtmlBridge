@@ -44,6 +44,9 @@ public sealed partial class DomBridge
         // SelectBinding feature module).
         _select.Install(handle, element, tag);
 
+        // HTMLSlotElement.assignedNodes() and assignedElements().
+        Dom.Features.SlotBinding.Install(this, handle, element, tag);
+
         // HTMLMediaElement.canPlayType() on <video>/<audio> — the capability question a media player
         // asks before it commits to a source (co-located MediaCapabilityBinding module,
         // shared with the MediaSource.isTypeSupported that answers it statically).
@@ -410,6 +413,9 @@ public sealed partial class DomBridge
         Realm.DefineMethod(textProto, "splitText", 1,
             (in call) => Dom.Features.CharacterDataBinding.SplitText(
                 this, RequireNode(in call, "Text", "splitText"), in call));
+        // Nor is a comment ever in a slot.
+        Realm.DefineAccessor(textProto, "assignedSlot",
+            (in call) => Dom.Features.SlotBinding.AssignedSlot(this, RequireNode(in call, "Text", "assignedSlot")), null);
 
         _nodeInterfacePrototypesReady = true;
 

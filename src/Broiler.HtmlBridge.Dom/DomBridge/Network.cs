@@ -47,6 +47,9 @@ public sealed partial class DomBridge
     // frame has replaced stays: a frame put in that document now is sandboxed as well.
     private readonly HashSet<DocumentRequestContext> _sandboxedDocumentContexts = new(ReferenceEqualityComparer.Instance);
 
+    // Contexts whose document is sandboxed without allow-scripts, and so runs none; nor do the frames in it.
+    private readonly HashSet<DocumentRequestContext> _scriptlessDocumentContexts = new(ReferenceEqualityComparer.Instance);
+
     // Frame document → the Content-Security-Policies its scripts were checked against when it loaded,
     // for the module scripts it asks for later (a classic script's import()).
     private readonly Dictionary<DomDocument, Scripting.ContentSecurityPolicySet> _frameScriptPolicies = [];
@@ -308,7 +311,9 @@ public sealed partial class DomBridge
             _resources.BeginDocument();
             _frameDocumentContexts.Clear();
             _sandboxedDocumentContexts.Clear();
+            _scriptlessDocumentContexts.Clear();
             _frameScriptPolicies.Clear();
+            _globalOwners.Clear();
             _styleSheetResponses.Clear();
         }
 
@@ -336,14 +341,15 @@ public sealed partial class DomBridge
     /// <param name="opaque">True when the load failed with a network error: the error document is opaque.</param>
     /// <remarks>
     /// A frame sandboxed without <c>allow-same-origin</c> — by its own attribute or its container
-    /// document's — has a fresh opaque origin whatever it loads. A <c>data:</c> document always does.
+    /// document's — has a fresh opaque origin whatever it loads, and one sandboxed without
+    /// <c>allow-scripts</c> runs no script (<see cref="RunsNoScript"/>). A <c>data:</c> document always does.
     /// A <c>srcdoc</c> or <c>about:blank</c> document takes its container document's URL as its cookie
     /// URL and that document's origin; any other document takes its URL's origin.
     /// </remarks>
     private DocumentRequestContext CreateFrameDocumentContext(DomElement container, string? documentUrl, bool opaque = false)
     {
         var parent = DocumentContextFor(container);
-        var sandboxed = _sandboxedDocumentContexts.Contains(parent) || IsSandboxedWithoutSameOrigin(container);
+        var sandboxed = _sandboxedDocumentContexts.Contains(parent) || IsSandboxedWithout(container, "allow-same-origin");
 
         DocumentRequestContext context;
         if (string.IsNullOrWhiteSpace(documentUrl) ||
@@ -367,6 +373,8 @@ public sealed partial class DomBridge
 
         if (sandboxed)
             _sandboxedDocumentContexts.Add(context);
+        if (_scriptlessDocumentContexts.Contains(parent) || IsSandboxedWithout(container, "allow-scripts"))
+            _scriptlessDocumentContexts.Add(context);
         return context;
 
         static bool IsDataUrl(string value) => value.StartsWith("data:", StringComparison.OrdinalIgnoreCase);
@@ -393,7 +401,7 @@ public sealed partial class DomBridge
     /// </summary>
     internal DocumentRequestContext FrameDocumentContext(DomElement container) =>
         GetContentDocument(container) is { } frameDocument &&
-        _frameDocumentContexts.TryGetValue(frameDocument, out var context)
+        (_frameDocumentContexts.TryGetValue(frameDocument, out var context) || _replacedDocumentContexts.TryGetValue(frameDocument, out context))
             ? context
             : DocumentContextFor(container);
 
@@ -417,11 +425,19 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Whether an iframe's <c>sandbox</c> attribute is present without the <c>allow-same-origin</c>
-    /// keyword, which gives the frame's document an opaque origin (HTML "sandboxed origin browsing
-    /// context flag"). Tokens are ASCII-whitespace separated and compared ASCII case-insensitively.
+    /// Whether the document that owns <paramref name="node"/> is sandboxed without <c>allow-scripts</c> (HTML "sandboxed
+    /// scripts browsing context flag"): none of the scripts in it run, nor the handlers in its attributes.
     /// </summary>
-    private static bool IsSandboxedWithoutSameOrigin(DomElement container)
+    private bool RunsNoScript(DomNode node) =>
+        _scriptlessDocumentContexts.Count > 0 && _scriptlessDocumentContexts.Contains(DocumentContextFor(node));
+
+    /// <summary>
+    /// Whether an iframe's <c>sandbox</c> attribute is present without <paramref name="keyword"/>:
+    /// <c>allow-same-origin</c>, without which the frame's document has an opaque origin (HTML "sandboxed
+    /// origin browsing context flag"), or <c>allow-scripts</c>. Tokens are ASCII-whitespace separated and
+    /// compared ASCII case-insensitively.
+    /// </summary>
+    private static bool IsSandboxedWithout(DomElement container, string keyword)
     {
         if (!string.Equals(container.TagName, "iframe", StringComparison.OrdinalIgnoreCase) ||
             !TryGetAttribute(container, "sandbox", out var sandbox))
@@ -429,7 +445,7 @@ public sealed partial class DomBridge
 
         foreach (var token in sandbox.Split([' ', '\t', '\n', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries))
         {
-            if (string.Equals(token, "allow-same-origin", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(token, keyword, StringComparison.OrdinalIgnoreCase))
                 return false;
         }
 

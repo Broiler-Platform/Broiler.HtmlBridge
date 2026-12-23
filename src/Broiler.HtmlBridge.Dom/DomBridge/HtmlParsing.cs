@@ -110,7 +110,12 @@ public sealed partial class DomBridge
         // that has never attached one — a flag only attachShadow() used to set, and which the
         // post-parse pass this replaces set as it attached. Asking the finished tree once is
         // strictly less work than that walk-plus-attach was.
-        _hasShadowRoots |= GetDescendantShadowRoots(DocumentElement).Any();
+        foreach (var tree in GetDescendantShadowRoots(DocumentElement))
+        {
+            _hasShadowRoots = true;
+            // What its slots got came with the page, and is no change (DomBridge/Slots.cs).
+            _firstSlots.AddOrUpdate(tree, FirstSlotsOf(tree));
+        }
 
         // Stylesheet discovery is document-scoped and lazy through the shared
         // CssStyleEngine. A rebuilt document must not retain the prior engines.

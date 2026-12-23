@@ -53,6 +53,18 @@ public class ScrolledBoxTests
             " return [$('c').offsetTop, $('c').getClientRects()[0].top, r.getBoundingClientRect().top].join(' '); })()"));
     }
 
+    /// <summary>The <c>scroll</c> of a box and that of the page are trusted events of the page's own kind. They were plain objects.</summary>
+    [Fact]
+    public void AScrollIsHeardAsAnEvent()
+    {
+        using var page = Page("<div id=\"b\" style=\"overflow: auto\"><div id=\"c\"></div></div>", "b 20,100,300,200 c 20,100,100,900",
+            "[$('b'), document].forEach(function (target) { ['scroll', 'scrollend'].forEach(function (type) { target.addEventListener(type, function (e) {" +
+            " note([e.type, nameOf(e.target), e instanceof Event, e.isTrusted, e.bubbles, e.cancelable].join(' ')); }); }); });");
+
+        Assert.Equal("scroll b true true false false, scrollend b true true false false", page.Do("$('b').scrollTop = 50").Notes());
+        Assert.Equal("scroll document true true true false, scrollend document true true true false", page.Do("scrollTo(0, 50)").Notes());
+    }
+
     /// <summary>A box in a box is moved by the one around it, and moves what is in it further.</summary>
     [Fact]
     public void BoxesInBoxesAddUp()
