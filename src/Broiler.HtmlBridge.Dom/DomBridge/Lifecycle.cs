@@ -527,7 +527,8 @@ public sealed partial class DomBridge
         {
             Dom.Features.EventListenerBinding.InvokeListeners(listeners,
                 listener => InvokeEventListener(realm, listener, evt, "DomBridge.window.dispatchEvent"),
-                ref immediateStopped, ref currentListenerPassive);
+                ref immediateStopped, ref currentListenerPassive,
+                passiveByDefault: Dom.Features.EventListenerBinding.IsPassiveByDefault(eventType, null));
         }
 
         // The page's on… handler, after its listeners, as an element's runs after its own -- onmessage,
@@ -535,7 +536,7 @@ public sealed partial class DomBridge
         // in the load sequence (FireWindowLoadEvent).
         if (!immediateStopped && eventType != "load" && PageWindowHandler("on" + eventType) is { IsFunction: true } handler)
         {
-            currentListenerPassive = false;
+            currentListenerPassive = Dom.Features.EventListenerBinding.IsPassiveByDefault(eventType, null);
             try
             {
                 var returned = realm.Invoke(handler, window, [evt]);

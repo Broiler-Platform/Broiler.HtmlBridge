@@ -119,6 +119,45 @@ public sealed class InteractiveSession : IDisposable
     }
 
     /// <summary>
+    /// Delivers a turn of the user's wheel to the page: its scripts hear a trusted <c>wheel</c> event, and unless one of
+    /// them cancels it, the innermost box or frame under the pointer that can still go that way scrolls. What none of
+    /// them takes is the page's, which the host scrolls: by <see cref="WheelInputResult.PageDeltaX"/> and
+    /// <see cref="WheelInputResult.PageDeltaY"/>, and says so with <see cref="ScrollViewportTo"/>.
+    /// </summary>
+    /// <remarks>
+    /// A box or a frame has scrolled when this returns, and hears its <c>scroll</c> as a task the host's next steps run.
+    /// What that and the event change is seen by <see cref="RenderVersion"/>, as after a move. When it is only that what
+    /// is in the box moved, <see cref="WheelInputResult.Scrolled"/> says by how much. A page that listens for none of
+    /// these is given no task, and so no step.
+    /// </remarks>
+    public WheelInputResult DispatchWheel(WheelInput input)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_bridge is not DomBridge bridge)
+            return WheelInputResult.NotDelivered(input);
+
+        WheelInputResult result;
+        bool heard;
+        ScriptEngine.StartTask(bridge);
+        try
+        {
+            result = bridge.DispatchWheelInput(input, out heard);
+            var version = bridge.RenderVersion;
+            _microTasks.Drain();
+            if (bridge.RenderVersion != version)
+                result = result with { Scrolled = null };
+        }
+        finally
+        {
+            ScriptEngine.EndTask(bridge);
+        }
+
+        if (heard)
+            _horizonMs = Math.Max(_horizonMs, bridge.VirtualNowMs + DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs);
+        return result;
+    }
+
+    /// <summary>
     /// Delivers a user's press or release of a key to the page's scripts, as a browser delivers it.
     /// Answers whether they were given it, whether they cancelled what it does by default, and whether
     /// the page acted on it itself.

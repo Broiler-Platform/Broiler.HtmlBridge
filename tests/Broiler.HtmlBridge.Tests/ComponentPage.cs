@@ -55,6 +55,7 @@ internal sealed class ComponentPage : IDisposable
         "function focused() { var e = document.activeElement, path = nameOf(e); while (e && e.shadowRoot && e.shadowRoot.activeElement) { e = e.shadowRoot.activeElement; path += '>' + nameOf(e); } return path; }";
 
     private readonly InteractiveSession _session;
+    private readonly RectangleF _size;
     private int _read;
     private int _buttons;
 
@@ -68,6 +69,7 @@ internal sealed class ComponentPage : IDisposable
         Action<Broiler.Dom.DomDocument>? laidOut = null)
     {
         var declared = Boxes(size is null ? boxes : $"{boxes} root 0,0,{size}");
+        _size = declared.GetValueOrDefault("root");
         var engine = new ScriptEngine(new DomBridgeFactory(new DomBridgeSessionOptions
         {
             LayoutViewFactory = () => new DeclaredFrameLayoutView(declared)
@@ -133,6 +135,34 @@ internal sealed class ComponentPage : IDisposable
         Point(new PointerInput(PointerInputKind.Up, x, y) { Buttons = _buttons = 0, ClickCount = clicks });
 
     internal ComponentPage Click(double x, double y) => Press(x, y).Release(x, y);
+
+    /// <summary>What the host was told of the last turn of the wheel.</summary>
+    internal WheelInputResult Wheel { get; private set; }
+
+    /// <summary>
+    /// Turns the wheel over a point of the page, and scrolls the page by what that leaves, as far as it goes, as a host
+    /// does.
+    /// </summary>
+    internal ComponentPage Turn(double x, double y, double down, double across = 0, bool shift = false, bool goesOn = false)
+    {
+        var (left, top) = Scrolled;
+        Wheel = _session.DispatchWheel(new WheelInput(x, y, across, down) { ScrollX = left, ScrollY = top, ShiftKey = shift, Continues = goesOn });
+        if (Wheel.PageDeltaX != 0 || Wheel.PageDeltaY != 0)
+        {
+            _session.ScrollViewportTo(
+                Math.Clamp(left + Wheel.PageDeltaX, 0, Math.Max(0, _size.Width - 1024)),
+                Math.Clamp(top + Wheel.PageDeltaY, 0, Math.Max(0, _size.Height - 768)));
+        }
+
+        Settle();
+        return this;
+    }
+
+    /// <summary>Moves the pointer off the page.</summary>
+    internal ComponentPage Leave() => Point(new PointerInput(PointerInputKind.Leave, 0, 0));
+
+    /// <summary>Tells the page that something else is under the pointer now, which has not moved.</summary>
+    internal ComponentPage Rest(double x, double y) => Point(new PointerInput(PointerInputKind.ContentMoved, x, y));
 
     /// <summary>Presses a key, with a letter's text.</summary>
     internal ComponentPage Key(string key, bool shift = false)

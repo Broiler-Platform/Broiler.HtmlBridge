@@ -8,12 +8,15 @@ namespace Broiler.HtmlBridge.Dom.Runtime;
 /// A listener registration with identity independent of its callback and options.
 /// Dispatch snapshots share its removal state; re-adding a callback creates a new registration.
 /// </summary>
-internal sealed class EventListenerRegistration(JsValue listener, bool capture, bool once = false, bool passive = false)
+internal sealed class EventListenerRegistration(JsValue listener, bool capture, bool once = false, bool? passive = null)
 {
     public JsValue Listener { get; } = listener;
     public bool Capture { get; } = capture;
     public bool Once { get; } = once;
-    public bool Passive { get; } = passive;
+
+    /// <summary>Whether it cannot cancel an event; null when it does not say (<see cref="Features.EventListenerBinding.IsPassiveByDefault"/>).</summary>
+    public bool? Passive { get; } = passive;
+
     public bool Removed { get; set; }
 }
 

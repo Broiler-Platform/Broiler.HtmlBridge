@@ -1,4 +1,5 @@
-﻿using Broiler.JSeal;
+﻿using Broiler.Dom;
+using Broiler.JSeal;
 using Broiler.HtmlBridge.Dom.Runtime;
 
 namespace Broiler.HtmlBridge.Dom.Features;
@@ -137,9 +138,10 @@ internal static class EventListenerBinding
     /// — the default, and what the document, form-submission and message-port callers pass — every
     /// registration fires regardless of its capture flag.
     /// </param>
+    /// <param name="passiveByDefault">Whether a listener that does not say so is passive (<see cref="IsPassiveByDefault"/>).</param>
     internal static void InvokeListeners(
         List<EventListenerRegistration> listeners, Action<JsValue> invoke,
-        ref bool immediateStopped, ref bool currentListenerPassive, bool? capturePhase = null)
+        ref bool immediateStopped, ref bool currentListenerPassive, bool? capturePhase = null, bool passiveByDefault = false)
     {
         foreach (var registration in listeners.ToArray())
         {
@@ -157,11 +159,22 @@ internal static class EventListenerBinding
                 listeners.Remove(registration);
             }
 
-            currentListenerPassive = registration.Passive;
+            currentListenerPassive = registration.Passive ?? passiveByDefault;
             try { invoke(registration.Listener); }
             finally { currentListenerPassive = false; }
         }
     }
+
+    /// <summary>
+    /// Whether a listener for <paramref name="type"/> at <paramref name="node"/>, or at the window when that is null, is
+    /// passive unless it says that it is not: one for the wheel or a touch at the window, the document, its root element
+    /// or its body (DOM §2.7, "default passive value"). So is an <c>on…</c> handler there, which cannot say it (measured).
+    /// </summary>
+    internal static bool IsPassiveByDefault(string type, DomNode? node) =>
+        type is "wheel" or "mousewheel" or "touchstart" or "touchmove" &&
+        (node is null or DomDocument || node is DomElement element &&
+            (DomBridgeUtils.IsDocumentElement(element) ||
+             DomBridgeUtils.ParentEl(element) is { } root && DomBridgeUtils.IsDocumentElement(root) && DomBridgeUtils.IsViewportBodyElement(element, root)));
 
     private static EventListenerRegistration CreateEventListenerRegistration(
         IJsRealm realm, JsValue listener, JsValue options)
@@ -172,7 +185,7 @@ internal static class EventListenerBinding
                 listener,
                 GetBooleanOption(realm, options, "capture"),
                 GetBooleanOption(realm, options, "once"),
-                GetBooleanOption(realm, options, "passive"));
+                realm.GetProperty(options, "passive") is var passive && (passive.IsMissing || passive.IsUndefined) ? null : realm.ToBoolean(passive));
         }
 
         return new EventListenerRegistration(listener, realm.ToBoolean(options));

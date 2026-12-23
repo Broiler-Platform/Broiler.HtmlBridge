@@ -504,13 +504,28 @@ public sealed partial class DomBridge
     /// asking for the keyword made <c>direction: rtl</c> alone count for nothing. The viewport runs as the
     /// body does, not as the root element (CSS Writing Modes 4 §8, "the principal writing mode"; measured).
     /// </para>
+    /// <para>
+    /// A flex box whose items follow each other backwards has the first of them at the other end, and overflows at this
+    /// one. So a chat with <c>flex-direction: column-reverse</c> shows its end, and is scrolled up from there (measured).
+    /// The layout has <c>row-reverse</c> overflow to the left from right to left as well, where Chromium has it the other
+    /// way, and <c>wrap-reverse</c> not at all, so that does not count here.
+    /// </para>
     /// </remarks>
     private bool AxisUsesReversedScrollDirection(DomElement element, bool vertical)
     {
-        if (IsDocumentElement(element))
+        var isViewport = IsDocumentElement(element);
+        if (isViewport)
             element = DomBridgeUtils.FindBodyElement(element) ?? element;
 
-        var writingMode = CssWritingMode.Normalize(GetComputedProps(element).GetValueOrDefault("writing-mode"));
+        var props = GetComputedProps(element);
+        var writingMode = CssWritingMode.Normalize(props.GetValueOrDefault("writing-mode"));
+        if (!isViewport && !CssWritingMode.IsVertical(writingMode) && DisplayOf(props) is "flex" or "inline-flex" &&
+            (props.GetValueOrDefault("flex-direction") ?? props.GetValueOrDefault("flex-flow")) is { } direction &&
+            direction.Contains(vertical ? "column-reverse" : "row-reverse", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
         return vertical == CssWritingMode.IsVertical(writingMode)
             ? IsRightToLeft(element)
             : writingMode is "vertical-rl" or "sideways-rl";

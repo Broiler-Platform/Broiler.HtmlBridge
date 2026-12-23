@@ -614,6 +614,10 @@ public sealed partial class DomBridge
                     inherit(InputEvent, UIEvent);
                     inherit(CompositionEvent, UIEvent);
                     inherit(WheelEvent, MouseEvent);
+                    ['DOM_DELTA_PIXEL', 'DOM_DELTA_LINE', 'DOM_DELTA_PAGE'].forEach(function (name, mode) {
+                        Object.defineProperty(WheelEvent, name, { value: mode, enumerable: true });
+                        Object.defineProperty(WheelEvent.prototype, name, { value: mode, enumerable: true });
+                    });
                     inherit(PointerEvent, MouseEvent);
                     inherit(SubmitEvent, Event);
                     inherit(FormDataEvent, Event);

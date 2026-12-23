@@ -91,6 +91,8 @@ public class ElementEventHandlerTests
         ["contextmenu"] = new(Div, Input: static session => Click(session, button: 2)),
         ["gotpointercapture"] = new(Div, CaptureOnPress, static session => Click(session)),
         ["lostpointercapture"] = new(Div, CaptureOnPress, static session => Click(session)),
+        ["wheel"] = new(Div, Input: static session => session.DispatchWheel(new WheelInput(20, 20, 0, 60))),
+        ["mousewheel"] = new(Div, Input: static session => session.DispatchWheel(new WheelInput(20, 20, 0, 60))),
 
         ["scroll"] = new(Scroller, "t.scrollTop = 20;"),
         ["scrollend"] = new(Scroller, "t.scrollTop = 20;"),

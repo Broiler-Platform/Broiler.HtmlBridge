@@ -366,20 +366,9 @@ public sealed partial class DomBridge
     /// </remarks>
     private void DispatchScrollEvent(DomElement element, string eventType)
     {
-        if (element.ParentNode is DomDocument document)
-            DispatchAsScriptOfTarget(document, SimpleEvent(eventType, bubbles: true));
-        else
-            DispatchElementEvent(element, eventType);
-    }
-
-    private void DispatchElementEvent(DomElement element, string eventType)
-    {
-        var evt = Realm.NewObject();
-        Realm.DefineValue(evt, "type", JsValue.String(eventType));
-        Realm.DefineValue(evt, "bubbles", JsValue.False);
-        // The dispatcher takes the handle as it is, so the listeners see the object built here. (This
-        // said element dispatch had not migrated and the event crossed back as the engine's object.)
-        DispatchAsScriptOfTarget(element, evt);
+        DomNode target = element.ParentNode is DomDocument document ? document : element;
+        DispatchAsScriptOfTarget(target, NewTrustedEvent(Realm, eventType, bubbles: target is DomDocument, cancelable: false,
+            composed: false, InterfacePrototype(Realm, "Event")));
     }
 
     private string ResolveScrollBehavior(DomElement element, string? requestedBehavior)
@@ -666,7 +655,12 @@ public sealed partial class DomBridge
     /// has no snap areas.
     /// </summary>
     /// <param name="proposedOffset">The already-clamped offset the scroll would land on.</param>
-    private double ResolveScrollSnapPosition(DomElement scrollContainer, bool vertical, double proposedOffset)
+    /// <param name="direction">
+    /// The way that the wheel goes, below 0 or above it, for the closest position from there on, if there is one: a turn
+    /// moves on by one position at least, or the user would not get away from the first one (measured). 0 for a scroll to
+    /// a place.
+    /// </param>
+    private double ResolveScrollSnapPosition(DomElement scrollContainer, bool vertical, double proposedOffset, int direction = 0)
     {
         if (!double.IsFinite(proposedOffset) || !HasMandatoryScrollSnapOnAxis(scrollContainer, vertical))
             return proposedOffset;
@@ -677,6 +671,7 @@ public sealed partial class DomBridge
 
         var best = proposedOffset;
         var bestDistance = double.PositiveInfinity;
+        var bestIsAhead = false;
 
         foreach (var descendant in EnumerateRenderedDescendants(scrollContainer))
         {
@@ -696,10 +691,12 @@ public sealed partial class DomBridge
             candidate = Math.Clamp(candidate, min, max);
 
             var distance = Math.Abs(candidate - proposedOffset);
-            if (distance < bestDistance)
+            var isAhead = direction != 0 && (candidate - proposedOffset) * direction > -0.5;
+            if (isAhead == bestIsAhead ? distance < bestDistance : isAhead)
             {
                 bestDistance = distance;
                 best = candidate;
+                bestIsAhead = isAhead;
             }
         }
 
