@@ -186,8 +186,9 @@ and where the fix would go.
 - **What the page keeps in a global is every frame's to read.** Every document shares the one global object, so
   a frame's script, of another origin too, sees what the page's declares, and a node among it leads to the
   page's document; `document.cookie` alone asks whose script reads it (`DomBridge/Network.cs`). What the bridge
-  itself hands a frame does not lead there (`DomBridge/DocumentOwnership.cs`). A realm for each document would
-  close it.
+  itself hands a frame does not lead there (`DomBridge/DocumentOwnership.cs`). A function of the page that a
+  frame's script calls runs as that script: its `window`, its `document` and a bare `scrollTo()` or
+  `addEventListener()` in it are the frame's. A realm for each document would close it.
 - **What a `<base>` does not move.** The scripts in a page's markup, and those its script inserts, come from
   beside the page (`ScriptExtractionService`, `ScriptInsertionRunner`); the ones in a frame's markup come from
   the frame's base. A relative `<base>` is resolved anew after `pushState`, where a browser resolves it once.
