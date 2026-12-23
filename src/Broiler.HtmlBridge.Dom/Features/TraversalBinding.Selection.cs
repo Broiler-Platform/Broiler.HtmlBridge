@@ -52,9 +52,9 @@ internal sealed partial class TraversalBinding
     /// <summary>
     /// The one <c>Selection</c> object per document, so <c>window.getSelection() ===
     /// document.getSelection()</c> and two calls answer the same object — which a browser guarantees
-    /// and which a page relies on when it stashes the selection and comes back to it.
+    /// and which a page relies on when it stashes the selection and comes back to it. An entry goes with its document.
     /// </summary>
-    private readonly Dictionary<DomNode, JsValue> _selections = [];
+    private readonly ConditionalWeakTable<DomNode, StrongBox<JsValue>> _selections = [];
 
     private readonly ConditionalWeakTable<object, SelectionState> _selectionStates = new();
 
@@ -164,13 +164,13 @@ internal sealed partial class TraversalBinding
             return JsValue.Null;
 
         if (_selections.TryGetValue(root, out var existing))
-            return existing;
+            return existing.Value;
 
         var selection = realm.NewObject();
         _selectionStates.Add(IdentityOf(selection), new SelectionState(root));
         if (_selectionPrototype is { } prototype)
             realm.SetPrototype(selection, prototype);
-        _selections[root] = selection;
+        _selections.Add(root, new StrongBox<JsValue>(selection));
         return selection;
     }
 

@@ -80,8 +80,8 @@ internal sealed class ElementInternalsBinding(IElementInternalsHost host)
     private readonly ConditionalWeakTable<object, InternalsState> _states = new();
 
     /// <summary>The internals already attached to an element, so a second <c>attachInternals()</c>
-    /// can refuse the way a browser does.</summary>
-    private readonly Dictionary<DomElement, JsValue> _byElement = [];
+    /// can refuse the way a browser does. An entry goes with its element.</summary>
+    private readonly ConditionalWeakTable<DomElement, StrongBox<JsValue>> _byElement = [];
 
     /// <summary>
     /// The validity flag names, in the order <c>ValidityState</c> exposes them — measured from
@@ -258,7 +258,7 @@ internal sealed class ElementInternalsBinding(IElementInternalsHost host)
     {
         var realm = _host.Realm;
 
-        if (_byElement.ContainsKey(element))
+        if (_byElement.TryGetValue(element, out _))
         {
             throw realm.DomError(
                 "NotSupportedError",
@@ -277,7 +277,7 @@ internal sealed class ElementInternalsBinding(IElementInternalsHost host)
             realm.SetPrototype(internals, _internalsPrototype);
 
         _states.Add(IdentityOf(internals), new InternalsState(element));
-        _byElement[element] = internals;
+        _byElement.Add(element, new StrongBox<JsValue>(internals));
         return internals;
     }
 
@@ -307,14 +307,10 @@ internal sealed class ElementInternalsBinding(IElementInternalsHost host)
     internal bool IsValid(DomElement element) =>
         !TryGetState(element, out var state) || state.Flags.Count == 0;
 
-    /// <summary>Forgets an element's internals — used when its shadow of state must not outlive it in
-    /// the by-element table.</summary>
-    internal void Forget(DomElement element) => _byElement.Remove(element);
-
     private bool TryGetState(DomElement element, out InternalsState state)
     {
         if (_byElement.TryGetValue(element, out var internals) &&
-            _states.TryGetValue(IdentityOf(internals), out var found))
+            _states.TryGetValue(IdentityOf(internals.Value), out var found))
         {
             state = found;
             return true;

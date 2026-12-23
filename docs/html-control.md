@@ -249,9 +249,15 @@ and where the fix would go.
   tree of a `<template shadowrootmode>` with the document it was parsed in, so the bridge is not told of a
   change in it: a field in one that is removed loses the focus with no `blur`, one that is disabled keeps
   it, a `<details>` in one opens without a `toggle` and without closing the others with its `name`, the
-  styles in one stay as they are when the text of its `<style>` changes or that is taken out, and there is no
-  `slotchange` when a slot in one comes, goes or gets another `name`. In a component made by a script all of
-  this is right. Broiler.DOM has the fix, unreleased.
+  styles in one stay as they are when the text of its `<style>` changes or that is taken out, there is no
+  `slotchange` when a slot in one comes, goes or gets another `name`, and a component that comes into one or
+  leaves it does not hear of that. In a component made by a script all of this is right. Broiler.DOM has the
+  fix, unreleased.
+- **When a component is made and told.** One in the content of a `<template>`, or in a document without a
+  window, is made there, and one that has been moved about outside the document is made at once; in Chromium
+  they wait until they come into the page. A component is told in the middle of a call such as `append()` that
+  moves it, so what it changes then can get in the call's way. With `innerHTML`, `outerHTML`, `innerText` and
+  `outerText` it is told when they are done, as in Chromium (`DomBridge.ChangeChildren`).
 - **A component that fills its slots itself.** A slot has no `assign()`. In a shadow tree that is attached with
   `slotAssignment: 'manual'` its `assignedNodes()` is empty, and what is hit and focused goes by the names of
   the slots all the same.

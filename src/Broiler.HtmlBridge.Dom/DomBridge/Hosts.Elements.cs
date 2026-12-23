@@ -65,19 +65,19 @@ public sealed partial class DomBridge : Dom.Features.IFormAssociationHost
 public sealed partial class DomBridge : Dom.Features.IFormControlHost
 {
     /// <summary>One <c>FileList</c> per file input, cached so <c>input.files === input.files</c>, live over
-    /// the files the user chose for it (DomBridge/FileInputs.cs).</summary>
-    private readonly Dictionary<DomElement, JsValue> _fileLists = [];
+    /// the files the user chose for it (DomBridge/FileInputs.cs). An entry goes with its element.</summary>
+    private readonly ConditionalWeakTable<DomElement, StrongBox<JsValue>> _fileLists = [];
 
     JsValue Dom.Features.IFormControlHost.GetFileList(DomElement element)
     {
         if (_fileLists.TryGetValue(element, out var existing))
-            return existing;
+            return existing.Value;
 
         // DomCollectionBinding.FileList's only overload, which takes the realm and answers a JsValue.
         // A file input never asks the bridge for a script context, so it cannot throw "asked for
         // before the bridge was attached" when there is a realm but no context to hand it.
         var files = Dom.Features.DomCollectionBinding.FileList(Realm, () => ChosenFilesOf(element).Select(static file => file.Object).ToList());
-        _fileLists[element] = files;
+        _fileLists.Add(element, new StrongBox<JsValue>(files));
         return files;
     }
 

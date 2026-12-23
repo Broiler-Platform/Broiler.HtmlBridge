@@ -1,4 +1,5 @@
-﻿using Broiler.Dom;
+﻿using System.Runtime.CompilerServices;
+using Broiler.Dom;
 using Broiler.JSeal;
 
 namespace Broiler.HtmlBridge.Dom.Runtime;
@@ -20,13 +21,23 @@ namespace Broiler.HtmlBridge.Dom.Runtime;
 /// <see cref="JsValue.Equals(JsValue)"/> this file's <see cref="List{T}.RemoveAll"/> predicates reach
 /// is reference identity for two object handles.
 /// </para>
+/// <para>
+/// The registrations belong to the node that is observed, as in the DOM standard, and go with it. So an element that
+/// nobody else holds is not kept by an observer that nobody disconnects, whose callback knows the element more often than not.
+/// </para>
 /// </remarks>
 internal sealed class MutationObserverHub
 {
-    private readonly List<(JsValue Observer, DomNode Target, DomMutationObserverOptions Options)> _observers = [];
+    private sealed record Registration(JsValue Observer, DomMutationObserverOptions Options, long Order);
 
-    /// <summary>The number of registered observers (a fast pre-check before building a record).</summary>
-    public int Count => _observers.Count;
+    private readonly ConditionalWeakTable<DomNode, List<Registration>> _observers = [];
+    private long _nextOrder;
+
+    /// <summary>Whether no observer is registered (a fast pre-check before building a record).</summary>
+    public bool IsEmpty { get; private set; } = true;
+
+    /// <summary>The number of registrations.</summary>
+    public int Count => _observers.Sum(static entry => entry.Value.Count);
 
     /// <summary>
     /// Registers <paramref name="observer"/> for <paramref name="target"/>. A repeat
@@ -35,19 +46,38 @@ internal sealed class MutationObserverHub
     /// </summary>
     public void Register(JsValue observer, DomNode target, DomMutationObserverOptions options)
     {
-        _observers.RemoveAll(entry =>
-            entry.Observer.Equals(observer) &&
-            ReferenceEquals(entry.Target, target));
-        _observers.Add((observer, target, options));
+        var registered = _observers.GetOrCreateValue(target);
+        registered.RemoveAll(entry => entry.Observer.Equals(observer));
+        registered.Add(new Registration(observer, options, _nextOrder++));
+        IsEmpty = false;
     }
 
     /// <summary>Removes every registration for <paramref name="observer"/> (its <c>disconnect()</c>).</summary>
-    public void Unregister(JsValue observer) =>
-        _observers.RemoveAll(entry => entry.Observer.Equals(observer));
+    public void Unregister(JsValue observer)
+    {
+        foreach (var (target, registered) in _observers.ToList())
+        {
+            registered.RemoveAll(entry => entry.Observer.Equals(observer));
+            if (registered.Count == 0)
+                _observers.Remove(target);
+        }
 
-    /// <summary>A snapshot of the registrations, safe to iterate while delivery mutates the set.</summary>
-    public (JsValue Observer, DomNode Target, DomMutationObserverOptions Options)[] Snapshot() => _observers.ToArray();
+        IsEmpty = !_observers.Any();
+    }
+
+    /// <summary>A snapshot of the registrations in the order they were made, safe to iterate while delivery mutates the set.</summary>
+    public (JsValue Observer, DomNode Target, DomMutationObserverOptions Options)[] Snapshot() =>
+    [
+        .. _observers
+            .SelectMany(static entry => entry.Value.Select(registration => (Target: entry.Key, Registration: registration)))
+            .OrderBy(static entry => entry.Registration.Order)
+            .Select(static entry => (entry.Registration.Observer, entry.Target, entry.Registration.Options)),
+    ];
 
     /// <summary>Drops every registration.</summary>
-    public void Clear() => _observers.Clear();
+    public void Clear()
+    {
+        _observers.Clear();
+        IsEmpty = true;
+    }
 }

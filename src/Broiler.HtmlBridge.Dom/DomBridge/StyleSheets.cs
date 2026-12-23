@@ -23,8 +23,8 @@ namespace Broiler.HtmlBridge;
 /// </summary>
 public sealed partial class DomBridge
 {
-    /// <summary>Cache for stylesheet objects, keyed by the owning style element.</summary>
-    private readonly Dictionary<DomElement, JsValue> _styleSheetCache = [];
+    /// <summary>Cache for stylesheet objects, keyed by the owning style element. An entry goes with its element.</summary>
+    private readonly ConditionalWeakTable<DomElement, StrongBox<JsValue>> _styleSheetCache = [];
 
     /// <summary>
     /// Whether the element has an associated CSS style sheet, and so belongs in a document's
@@ -101,7 +101,7 @@ public sealed partial class DomBridge
     private JsValue BuildStyleSheet(DomElement styleElement)
     {
         if (_styleSheetCache.TryGetValue(styleElement, out var cached))
-            return cached;
+            return cached.Value;
 
         var realm = Realm;
         var sheet = realm.NewObject();
@@ -205,7 +205,7 @@ public sealed partial class DomBridge
                 return Dom.Features.StyleSheetBinding.JsStyleSheetsDeleteRule006Core(CurrentRules, MarkRulesMutated, SyncLiveCssRulesIndices, in call);
             });
 
-        _styleSheetCache[styleElement] = sheet;
+        _styleSheetCache.AddOrUpdate(styleElement, new StrongBox<JsValue>(sheet));
         return sheet;
     }
 

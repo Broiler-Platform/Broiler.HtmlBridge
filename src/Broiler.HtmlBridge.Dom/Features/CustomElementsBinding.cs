@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Broiler.Dom;
 using Broiler.JSeal;
@@ -131,7 +132,7 @@ internal sealed partial class CustomElementsBinding(ICustomElementsHost host)
     /// <c>is="fancy-b"</c> is not in this table — its attribute is the is value — which is why
     /// <see cref="IsValueOf"/> reads both.
     /// </remarks>
-    private readonly Dictionary<DomElement, string> _isValues = [];
+    private readonly ConditionalWeakTable<DomElement, string> _isValues = [];
 
     /// <summary>
     /// One definition. <paramref name="Name"/> is the custom element name the registry is keyed by;
@@ -157,7 +158,7 @@ internal sealed partial class CustomElementsBinding(ICustomElementsHost host)
 
     /// <summary>Whether the element is a custom element — the gate <c>attachInternals</c> applies,
     /// which a browser refuses for an ordinary one.</summary>
-    internal bool IsCustom(DomElement element) => _upgraded.ContainsKey(element);
+    internal bool IsCustom(DomElement element) => _upgraded.TryGetValue(element, out _);
 
     /// <summary>Whether the element is an upgraded custom element whose definition declared
     /// <c>static formAssociated = true</c>.</summary>
@@ -184,7 +185,7 @@ internal sealed partial class CustomElementsBinding(ICustomElementsHost host)
     /// is not defined yet — the value has to survive so a later <c>define</c> can upgrade it, and so
     /// serialization can report it.
     /// </summary>
-    internal void RecordIsValue(DomElement element, string isValue) => _isValues[element] = isValue;
+    internal void RecordIsValue(DomElement element, string isValue) => _isValues.AddOrUpdate(element, isValue);
 
     /// <summary>The is value serialization should report for <paramref name="element"/>, or
     /// <see langword="null"/> when the element has none of its own.</summary>
@@ -457,8 +458,6 @@ internal sealed partial class CustomElementsBinding(ICustomElementsHost host)
             _upgraded.Remove(element);
             _isValues.Remove(element);
             _formAssociated.Remove(element);
-            _formOwners.Remove(element);
-            _disabled.Remove(element);
         }
     }
 }
