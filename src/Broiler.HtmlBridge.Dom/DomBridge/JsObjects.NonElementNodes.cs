@@ -489,6 +489,18 @@ public sealed partial class DomBridge
         });
 
         // -- Query --
+        // The first one with the id in this tree alone. What is in the shadow tree of something in it, or in the content of a
+        // template there, is in another tree, and so is what is written in the host of a shadow root (measured). It was
+        // missing, and a component that looks for its parts by shadowRoot.getElementById stopped with a TypeError.
+        Realm.DefineMethod(handle, "getElementById", 1, (in call) =>
+        {
+            if (call.Length == 0)
+                throw call.Realm.Error(JsErrorKind.TypeError, "Failed to execute 'getElementById' on 'DocumentFragment': 1 argument required, but only 0 present.");
+
+            var id = call.Realm.ToJsString(call[0]);
+            return id.Length > 0 && FindInSubTree(fragment, element => element.Id == id) is { } found ? WrapNode(found) : JsValue.Null;
+        });
+
         // The descendant search answers a handle — a wrapper, a static NodeList, or null — and
         // FromEngineResult, the object-or-null filter the element forms share, passes it through as it
         // is. The selector is read with the realm's ToString, so a selector object runs its own
