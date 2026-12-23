@@ -5,6 +5,7 @@ using Broiler.HtmlBridge.Dom.Runtime;
 using Broiler.JSeal;
 using Broiler.HtmlBridge.Logging;
 using Broiler.HtmlBridge.Scripting;
+using Broiler.Net.Http;
 using static Broiler.HtmlBridge.DomBridgeUtils;
 
 namespace Broiler.HtmlBridge;
@@ -175,7 +176,7 @@ public sealed partial class DomBridge
         var admitted = scripts.Where(scriptCode => policies.AllowsInlineScript(scriptText: scriptCode)).ToList();
         if (admitted.Count > 0)
         {
-            RunAsFramesScripts(containerElement, frameDocument,
+            RunAsFramesScripts(containerElement, frameDocument, admitted,
                 _ => RunSubDocumentScripts(Realm, containerElement, frameDocument, admitted, "subdocument:xml:"));
         }
     }
@@ -245,32 +246,49 @@ public sealed partial class DomBridge
         return names;
     }
 
+    // The names that the global object has before a script of the page runs, and which document's scripts declared those
+    // that have come since; the page's, where this does not say.
+    private HashSet<string> _globalsOfTheBridge = [];
+    private readonly Dictionary<string, DocumentRequestContext> _globalOwners = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Those of <paramref name="names"/> that a document of another origin than <paramref name="context"/>'s has declared,
+    /// and that a frame's scripts are not to take from it (<see cref="Dom.Runtime.RedeclaredGlobals"/>).
+    /// </summary>
+    private IEnumerable<string> GlobalsOfOtherOrigins(IEnumerable<string> names, DocumentRequestContext context) =>
+        names.Where(name => !_globalsOfTheBridge.Contains(name) &&
+            !_globalOwners.GetValueOrDefault(name, TopDocumentContext).Origin.IsSameOrigin(context.Origin));
+
     /// <summary>
     /// Publishes on <paramref name="subWindow"/>, a frame's, the globals its scripts have just declared: the names
-    /// present now that were not in <paramref name="namesBefore"/>.
+    /// present now that were not in <paramref name="namesBefore"/>, which are those of <paramref name="context"/> from now
+    /// on, and those in <paramref name="redeclared"/>, which a document of another origin has too.
     /// <para>Names the frame's window already carries are left alone, so the bridge's own window
     /// members always win over a page's same-named declaration.</para>
     /// </summary>
     /// <remarks>
-    /// Right after the scripts have run, and before anything of the document's load does. The frames in it load next, and
-    /// a function of theirs replaces one of the same name in the global object they all share: published after that, it was
-    /// theirs that the outer window had. And a frame that is loaded by its element's <c>load</c>, as those in frames and
-    /// those a script adds are, not by a script that reaches for its window, had none of its declarations.
+    /// Right after the scripts have run, and before anything of the document's load does. A frame that is loaded by its
+    /// element's <c>load</c>, as those in frames and those a script adds are, not by a script that reaches for its window,
+    /// had none of its declarations.
     /// </remarks>
-    private void PublishSubDocumentGlobals(JsValue subWindow, List<string> namesBefore)
+    private void PublishSubDocumentGlobals(
+        JsValue subWindow, List<string> namesBefore, IReadOnlyDictionary<string, JsValue> redeclared, DocumentRequestContext context)
     {
         if (_realm is not { } realm)
             return;
 
         var before = new HashSet<string>(namesBefore, StringComparer.Ordinal);
-        foreach (var name in GlobalOwnPropertyNames().Where(name => !before.Contains(name)))
+        foreach (var name in GlobalOwnPropertyNames().Where(name => !before.Contains(name)).Concat(redeclared.Keys))
         {
+            if (!redeclared.ContainsKey(name))
+                _globalOwners[name] = context;
             if (!realm.GetProperty(subWindow, name).IsUndefined)
                 continue;
 
             try
             {
-                var value = realm.GetProperty(realm.Global, name);
+                if (!redeclared.TryGetValue(name, out var value))
+                    value = realm.GetProperty(realm.Global, name);
                 if (value.IsUndefined)
                     continue;
 

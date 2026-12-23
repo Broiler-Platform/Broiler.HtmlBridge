@@ -1,5 +1,7 @@
 ﻿using System;
+using System.Runtime.CompilerServices;
 using System.Threading;
+using Broiler.Dom;
 using Broiler.JSeal;
 
 namespace Broiler.HtmlBridge.Dom.Runtime;
@@ -43,6 +45,10 @@ internal sealed class WindowContextManager(
     private readonly IWindowContextHost _host = host;
     private readonly BrowsingContextManager _browsingContexts = browsingContexts;
     private readonly EventTargetRegistry _eventTargets = eventTargets;
+
+    // What the scripts of each frame's document redeclared, and whose values are in the global object now.
+    private readonly ConditionalWeakTable<DomDocument, RedeclaredGlobals> _redeclared = new();
+    private RedeclaredGlobals? _redeclaredIn;
 
     /// <summary>
     /// Called each time a window's context is entered, once the switch has made it the current one,
@@ -220,6 +226,33 @@ internal sealed class WindowContextManager(
         return true;
     }
 
+    /// <summary>
+    /// Runs the scripts of <paramref name="document"/>'s markup, <paramref name="sources"/>, by <paramref name="run"/> in the
+    /// context of <paramref name="window"/>, whose frame shows it. Answers what of <paramref name="globals"/>, the names that
+    /// documents of other origins had declared before, they declared anew: that is the frame's alone from then on.
+    /// </summary>
+    public RedeclaredGlobals RunDocumentScripts(
+        JsValue window, DomDocument document, IEnumerable<string> globals, IEnumerable<string> sources, Action run)
+    {
+        var redeclared = new RedeclaredGlobals();
+        _redeclared.AddOrUpdate(document, redeclared);
+        try
+        {
+            RunWithWindowContext(window, () =>
+            {
+                if (_host.Realm is { } realm)
+                    redeclared.BeginDeclaring(realm, globals);
+                run();
+            });
+        }
+        finally
+        {
+            redeclared.EndDeclaring(sources);
+        }
+
+        return redeclared;
+    }
+
     public void RunWithWindowContext(JsValue targetWindow, Action callback)
     {
         if (_host.Realm is not { } realm)
@@ -238,6 +271,7 @@ internal sealed class WindowContextManager(
         var previousTop = JsValue.Undefined;
         var previousCurrentWindow = _browsingContexts.CurrentWindowOverride;
         var previousScriptDocument = _browsingContexts.CurrentScriptDocument;
+        var previousRedeclared = _redeclaredIn;
 
         // The jobs the callback queues belong to this window: installed for the length of the switch,
         // so a promise or an await created inside captures it, and restored with the globals. A frame
@@ -284,6 +318,7 @@ internal sealed class WindowContextManager(
             // script it is, and for a frame that is a view of the top window rather than the global.
             SetGlobal(realm, "parent", GetWindowParent(targetWindow));
             SetGlobal(realm, "top", GetWindowTop(targetWindow));
+            EnterRedeclared(realm, _browsingContexts.CurrentScriptDocument is { } document && _redeclared.TryGetValue(document, out var redeclared) ? redeclared : null);
             if (pump is not null)
                 WindowJobPump.Active = pump;
             if (engineJobs is not null)
@@ -306,6 +341,7 @@ internal sealed class WindowContextManager(
             if (pump is not null)
                 WindowJobPump.Active = previousPump;
 
+            EnterRedeclared(realm, previousRedeclared);
             SetGlobal(realm, "window", previousWindow);
             SetGlobal(realm, "document", previousDocument);
             SetGlobal(realm, "parent", previousParent);
@@ -315,6 +351,20 @@ internal sealed class WindowContextManager(
             _browsingContexts.CurrentWindowOverride = previousCurrentWindow;
             _browsingContexts.CurrentScriptDocument = previousScriptDocument;
         }
+    }
+
+    /// <summary>
+    /// Puts <paramref name="next"/>, what the scripts of a frame redeclared, into the global object, once what another
+    /// frame's did is out of it. For a script of the page there is none: it finds what is there otherwise.
+    /// </summary>
+    private void EnterRedeclared(IJsRealm realm, RedeclaredGlobals? next)
+    {
+        if (ReferenceEquals(_redeclaredIn, next))
+            return;
+
+        _redeclaredIn?.Leave(realm);
+        _redeclaredIn = next;
+        next?.Enter(realm);
     }
 
     /// <summary>

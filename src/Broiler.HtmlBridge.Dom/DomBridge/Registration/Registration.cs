@@ -100,6 +100,7 @@ public sealed partial class DomBridge
         try
         {
             RegisterDocumentCore(context);
+            _globalsOfTheBridge = [.. GlobalOwnPropertyNames()];
         }
         finally
         {

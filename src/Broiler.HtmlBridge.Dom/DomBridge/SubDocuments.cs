@@ -621,7 +621,7 @@ public sealed partial class DomBridge
         // that would otherwise re-test a field it cannot see change.
         var realm = Realm;
 
-        RunAsFramesScripts(containerElement, frameDocument, subWindow =>
+        RunAsFramesScripts(containerElement, frameDocument, [.. extraction.Scripts, .. extraction.AsyncScripts, .. extraction.DeferredScripts], subWindow =>
         {
             // The three buckets run in three passes rather than in document order, and each pass
             // numbers its own scripts from zero -- see RunSubDocumentScripts for what the label says.
@@ -648,26 +648,27 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Runs <paramref name="scripts"/>, which evaluates the scripts of <paramref name="frameDocument"/>, which
-    /// <paramref name="containerElement"/> shows, and is handed the frame's window, as that document's script:
+    /// Runs <paramref name="run"/>, which evaluates <paramref name="scripts"/>, those of <paramref name="frameDocument"/>,
+    /// which <paramref name="containerElement"/> shows, and is handed the frame's window, as that document's script:
     /// with the frame's <c>document</c>, <c>window</c> and <c>location</c>, of its origin. What they declare is on the
     /// frame's window then.
     /// </summary>
-    private void RunAsFramesScripts(DomElement containerElement, DomDocument frameDocument, Action<JsValue> scripts)
+    private void RunAsFramesScripts(DomElement containerElement, DomDocument frameDocument, IReadOnlyList<string> scripts, Action<JsValue> run)
     {
         var subWindow = _subWindows.GetOrCreate(containerElement);
 
         // What the frame's scripts declare has to end up on the frame's own window, so a parent page
         // can reach it as frames[0].window.foo. They are evaluated in the shared context, so the
-        // globals they add are identified by diffing against this snapshot.
-        // See DomBridge/SubDocuments.Loading.cs.
+        // globals they add are identified by diffing against this snapshot, and those that a document of
+        // another origin has too by their values. See DomBridge/SubDocuments.Loading.cs.
         var globalsBefore = GlobalOwnPropertyNames();
-
-        RunWithWindowContext(subWindow, () => scripts(subWindow));
+        var context = DocumentContextFor(frameDocument);
+        var redeclared = _windowContext.RunDocumentScripts(
+            subWindow, frameDocument, GlobalsOfOtherOrigins(globalsBefore, context), scripts, () => run(subWindow));
 
         // Not when they sent the frame elsewhere at once: the window is its next document's.
         if (ReferenceEquals(GetContentDocument(containerElement), frameDocument))
-            PublishSubDocumentGlobals(subWindow, globalsBefore);
+            PublishSubDocumentGlobals(subWindow, globalsBefore, redeclared.Values, context);
     }
 
     /// <summary>

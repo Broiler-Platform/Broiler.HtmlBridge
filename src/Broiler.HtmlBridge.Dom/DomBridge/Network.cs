@@ -313,6 +313,7 @@ public sealed partial class DomBridge
             _sandboxedDocumentContexts.Clear();
             _scriptlessDocumentContexts.Clear();
             _frameScriptPolicies.Clear();
+            _globalOwners.Clear();
             _styleSheetResponses.Clear();
         }
 
