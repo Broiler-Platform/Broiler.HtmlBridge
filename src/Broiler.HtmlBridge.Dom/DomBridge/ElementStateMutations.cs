@@ -9,6 +9,7 @@ namespace Broiler.HtmlBridge;
 /// of its document, which leaves it (DomBridge/ElementStates.cs); any change that can leave the
 /// focused element unable to have focus, which the focus fixup checks at the next frame (DomBridge/Focus.cs);
 /// a scrolled box taken out of its document, which is at the top when it comes back (DomBridge/ScrolledBoxes.cs);
+/// a frame that comes into the page or into another frame's document, and loads (DomBridge/NestedFrames.cs);
 /// a details that comes, or whose <c>open</c> or <c>name</c> changes (DomBridge/Details.cs); an element with an
 /// <c>autofocus</c> attribute that comes into the page (DomBridge/Autofocus.cs); and options added to or taken
 /// out of a select, or their <c>selected</c> attribute, or the select's <c>multiple</c>, which change which of
@@ -40,6 +41,7 @@ public sealed partial class DomBridge
                 {
                     OnDetailsAdded(added);
                     AddAutofocusCandidates(added);
+                    QueueFrameLoadsIn(added);
                 }
 
                 OnSelectChildListMutation(record);
