@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -48,7 +49,10 @@ public sealed partial class DomBridge
         try
         {
             if (owner)
+            {
                 BringScrollsIntoRange();
+                BringPageIntoRange();
+            }
 
             return evaluate();
         }
@@ -73,7 +77,7 @@ public sealed partial class DomBridge
             // reported in the element's own unzoomed CSS pixels (the shared snapshot is
             // in zoom-baked space, so divide out the element's own used zoom). An element
             // with no shared box (detached / display:none) reports zero.
-            if (TryGetSharedLayoutGeometry(element, out var shared))
+            if (TryGetDisplayedBox(element, out var shared))
                 return UnzoomSharedExtent(shared.PaddingBox.Width, element);
 
             return 0;
@@ -88,7 +92,7 @@ public sealed partial class DomBridge
             // clientHeight is the padding-box height (content + padding),
             // reported in the element's own unzoomed CSS pixels (see GetClientWidth). An
             // element with no shared box (detached / display:none) reports zero.
-            if (TryGetSharedLayoutGeometry(element, out var shared))
+            if (TryGetDisplayedBox(element, out var shared))
                 return UnzoomSharedExtent(shared.PaddingBox.Height, element);
 
             return 0;
@@ -118,7 +122,7 @@ public sealed partial class DomBridge
             // Anchor sizing (position-area / anchor-size() / position-try / opposing-inset auto) is
             // resolved natively in the shared snapshot (HeadlessLayoutView's NativeAnchorPlacement pass),
             // so the snapshot border box already carries the used size.
-            if (TryGetSharedLayoutGeometry(element, out var shared))
+            if (TryGetDisplayedBox(element, out var shared))
                 return UnzoomSharedExtent(shared.BorderBox.Width, element);
 
             return 0;
@@ -134,7 +138,7 @@ public sealed partial class DomBridge
                 return 0;
 
             // See GetOffsetWidthForDomElement: anchor sizing is resolved natively in the shared snapshot.
-            if (TryGetSharedLayoutGeometry(element, out var shared))
+            if (TryGetDisplayedBox(element, out var shared))
                 return UnzoomSharedExtent(shared.BorderBox.Height, element);
 
             return 0;
@@ -176,7 +180,7 @@ public sealed partial class DomBridge
     private bool TryGetSharedOffset(DomElement element, DomElement offsetParent, bool vertical, out double offset)
     {
         offset = 0;
-        if (!UseSharedLayoutGeometry || !TryGetSharedLayoutGeometry(element, out var elementGeometry))
+        if (!UseSharedLayoutGeometry || !TryGetDisplayedBox(element, out var elementGeometry))
             return false;
 
         double elementEdge = vertical ? elementGeometry.BorderBox.Top : elementGeometry.BorderBox.Left;
@@ -371,9 +375,26 @@ public sealed partial class DomBridge
     private bool TryGetSharedScrollExtent(DomElement element, bool vertical, out double extent)
     {
         extent = 0;
-        if (!TryGetSharedLayoutGeometry(element, out var box))
+        if (!TryGetDisplayedBox(element, out var box))
             return false;
 
+        if (!ReferenceEquals(_scrollExtentsOf, _sharedGeometrySnapshot))
+        {
+            _scrollExtents.Clear();
+            _scrollExtentsOf = _sharedGeometrySnapshot;
+        }
+
+        extent = _scrollExtents.GetOrAdd((element, vertical), _ => MeasureScrollExtent(element, vertical, box));
+        return true;
+    }
+
+    // The scrolling areas by the layout that is _scrollExtentsOf, whose styles and boxes alone they go by. All that is on
+    // a page has a say in how far it goes, and each scrollTo() of a script is kept in range by that.
+    private readonly ConcurrentDictionary<(DomElement Element, bool Vertical), double> _scrollExtents = new();
+    private object? _scrollExtentsOf;
+
+    private double MeasureScrollExtent(DomElement element, bool vertical, Broiler.Layout.BoxGeometry box)
+    {
         var paddingBox = box.PaddingBox;
         var contentBox = box.ContentBox;
 
@@ -454,8 +475,7 @@ public sealed partial class DomBridge
         // The snapshot is in zoom-baked space; report the extent in the element's own
         // unzoomed CSS pixels. Only the element's own used zoom is divided out, so a
         // zoomed descendant's larger baked extent still counts as overflow.
-        extent = max / ScrollZoomOf(element);
-        return true;
+        return max / ScrollZoomOf(element);
     }
 
     /// <summary>

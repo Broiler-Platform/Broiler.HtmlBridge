@@ -38,7 +38,8 @@ internal static class LaidOutPage
     /// <param name="script">The function's body.</param>
     /// <param name="css">The page's style sheet, after one that takes the margins and borders from what is on it.</param>
     /// <param name="html">The attributes of its root element.</param>
-    internal static string Run(string body, string boxes, string script, string css = "", string html = "")
+    /// <param name="during">What the page's host does before the answer is read: the user's input.</param>
+    internal static string Run(string body, string boxes, string script, string css = "", string html = "", Action<InteractiveSession>? during = null)
     {
         var engine = new ScriptEngine(new DomBridgeFactory(new DomBridgeSessionOptions
         {
@@ -47,7 +48,12 @@ internal static class LaidOutPage
         using var session = engine.ExecuteInteractive(
             [Helpers, $"$('out').textContent = (function () {{ {script} }})();"], [], Markup(body, css, html), PageUrl);
         Assert.NotNull(session);
-        return PageProbe.OutOf(session!.SettleLoadWindow(), decode: true);
+        var settled = session!.SettleLoadWindow();
+        if (during is null)
+            return PageProbe.OutOf(settled, decode: true);
+
+        during(session);
+        return PageProbe.OutOf(session.CurrentHtml(), decode: true);
     }
 
     internal static string Markup(string body, string css, string html) =>

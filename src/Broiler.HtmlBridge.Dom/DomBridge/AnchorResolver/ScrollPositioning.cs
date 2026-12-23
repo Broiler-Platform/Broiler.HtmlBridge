@@ -396,8 +396,7 @@ public sealed partial class DomBridge
     /// <remarks>
     /// <para>
     /// The anchor is where a script is told that it is (<see cref="Shifts"/>), and the box goes along with what it is laid
-    /// out in, when the anchor is in that as well. A box on the page does not go along with an anchor that is fixed in the
-    /// window (Chromium, measured).
+    /// out in, when the anchor is in that as well (<see cref="IsMovedWithout"/>).
     /// </para>
     /// <para>
     /// On the page of a host that draws it once, the layout engine moves a box with all that it is in, laid out there or
@@ -414,11 +413,10 @@ public sealed partial class DomBridge
 
         (anchor, box) = (ResolveRenderSource(anchor), ResolveRenderSource(box));
         _anchorShifts ??= Shifts.ForScripts(this);
-        var container = _anchorPassAppliedToLiveTree ? null : BoxesAround(box).Select(static around => around.Box).FirstOrDefault();
-        var along = container is not null && BoxesAround(anchor).Any(around => ReferenceEquals(around.Box, container))
-            ? _anchorShifts.ByWhatIsAround(box)
-            : default;
-        var away = along + -_anchorShifts.Of(anchor);
+
+        // A host draws what is fixed in the window there, also when the root element is transformed.
+        var goesAlong = !_anchorPassAppliedToLiveTree && BoxesAround(box).Any() && !IsMovedWithout(box, anchor);
+        var away = (goesAlong ? _anchorShifts.ByWhatIsAround(box) : default) + -_anchorShifts.Of(anchor);
         return (away.X, away.Y);
     }
 

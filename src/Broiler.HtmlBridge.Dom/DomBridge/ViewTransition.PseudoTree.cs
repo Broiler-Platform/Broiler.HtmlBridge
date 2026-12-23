@@ -551,7 +551,7 @@ public sealed partial class DomBridge
             if (name is null || string.Equals(name, rootName, System.StringComparison.Ordinal))
                 continue;
 
-            var (l, t, w, h) = DocumentRectOf(element);
+            var (l, t, w, h) = SnapshotRectOf(element);
             AddNew(name, new NamedSnapshot(l, t, w, h,
                 style.GetValueOrDefault("background-color") ?? "transparent",
                 BuildViewTransitionSnapshotContent(element)));

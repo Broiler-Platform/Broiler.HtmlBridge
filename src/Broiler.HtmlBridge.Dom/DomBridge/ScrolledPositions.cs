@@ -164,13 +164,18 @@ public sealed partial class DomBridge
 
             var moved = MovedBy(around, element);
             var shift = new Shift(
-                across is null ? 0 : WhereItGoes(across).X - moved.X,
-                down is null ? 0 : WhereItGoes(down).Y - moved.Y);
+                across is null ? 0 : Besides(across).X,
+                down is null ? 0 : Besides(down).Y);
             _placed.Remove(element);
             return shift;
 
-            // Any other that is fixed in the window has not been moved, whatever it is anchored to on the page.
-            Shift WhereItGoes(DomElement anchor) => Of(anchor) + -Around(anchor).InWindow + around.InWindow;
+            // Any other that is fixed in the window has not been moved, whatever it is anchored to on the page. What moves the
+            // element alone is not taken back.
+            Shift Besides(DomElement anchor)
+            {
+                var goes = Of(anchor) + -Around(anchor).InWindow + around.InWindow;
+                return _bridge.IsMovedWithout(element, anchor) ? goes : goes + -moved;
+            }
         }
 
         /// <summary>
@@ -197,8 +202,12 @@ public sealed partial class DomBridge
             return false;
         }
 
-        /// <summary>The root element of a document, which its viewport scrolls; but for the page's own, which the user has scrolled with all that is on it.</summary>
-        private Shift OfRoot(DomElement root) => Drawn && _bridge.IsRootOfPage(root) ? default : _bridge.ScrollShiftIn(root);
+        /// <summary>
+        /// The root element of a document, which its viewport scrolls once the root's own transform has drawn it (measured);
+        /// but for the page's own, which the user has scrolled with all that is on it.
+        /// </summary>
+        private Shift OfRoot(DomElement root) =>
+            !Drawn ? _bridge.OffsetShiftIn(root) : _bridge.IsRootOfPage(root) ? default : _bridge.ScrollShiftIn(root);
 
         /// <summary>
         /// What the box that <paramref name="element"/> is laid out in does to it. One that is fixed in the window is in
@@ -221,6 +230,14 @@ public sealed partial class DomBridge
 
             if (unknown is null)
             {
+                // Chromium has it in the root element when that is transformed or contains its paint, and it goes with the page
+                // then (measured). A host draws it in the window all the same.
+                if (!Drawn && !_bridge.IsInTopLayer(element) && _bridge.GetOwningDocumentElement(element) is var root &&
+                    ContainsFixedBoxes(_bridge.GetComputedProps(root)))
+                {
+                    return new Content(OfRoot(root), Scroller: root, RunsBackwards: RunsBackwards(root));
+                }
+
                 var inWindow = _scrolledByUser is { } scrolled && _bridge.GetFrameForContentDocument(GetOwningDocument(element)) is null ? scrolled : default;
                 return new Content(inWindow, InWindow: inWindow);
             }
@@ -276,7 +293,7 @@ public sealed partial class DomBridge
         (double Left, double Top, double Width, double Height) rect;
         if (TryGetSvgClientRect(element, out var shape))
             rect = shape;
-        else if (HasAssociatedLayoutBox(element) && TryGetBox(element, out var box))
+        else if (HasBox(element) && TryGetBox(element, out var box))
             rect = ApplyTransformChain(element, (box.BorderBox.Left, box.BorderBox.Top, box.BorderBox.Width, box.BorderBox.Height));
         else
             return null;
@@ -419,12 +436,15 @@ public sealed partial class DomBridge
     }
 
     /// <summary>How far what is in <paramref name="scroller"/> is shifted by where that is scrolled to.</summary>
-    private Shift ScrollShiftIn(DomElement scroller)
+    private Shift ScrollShiftIn(DomElement scroller) => ThroughTransforms(scroller, OffsetShiftIn(scroller));
+
+    /// <summary>The same before any transform.</summary>
+    private Shift OffsetShiftIn(DomElement scroller)
     {
         var zoom = ScrollZoomOf(scroller);
-        return ThroughTransforms(scroller, new Shift(
+        return new Shift(
             -GetElementScrollOffset(scroller, vertical: false) * zoom,
-            -GetElementScrollOffset(scroller, vertical: true) * zoom));
+            -GetElementScrollOffset(scroller, vertical: true) * zoom);
     }
 
     /// <summary>What a shift of the content of <paramref name="box"/> comes to on the page: its transforms, and those around it, scale and turn it.</summary>
@@ -665,6 +685,14 @@ public sealed partial class DomBridge
     // The boxes that the bridge places at their anchors on the page that a host draws, and not the layout engine, with how
     // far each goes along with its anchor (AnchorSeenFrom).
     private readonly Dictionary<DomElement, Shift> _placedByAnchor = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// Whether <paramref name="element"/> is laid out in something that does not have <paramref name="anchor"/> in it: next
+    /// to an anchor that is fixed, one that is absolute goes with the page (measured).
+    /// </summary>
+    private bool IsMovedWithout(DomElement element, DomElement anchor) =>
+        BoxesAround(element).Select(static box => box.Box).FirstOrDefault() is { } box &&
+        !ReferenceEquals(box, anchor) && !BoxesAround(anchor).Any(other => ReferenceEquals(other.Box, box));
 
     /// <summary>
     /// What <paramref name="element"/> goes along with on an axis, or null: the anchor that places it there, when that is
