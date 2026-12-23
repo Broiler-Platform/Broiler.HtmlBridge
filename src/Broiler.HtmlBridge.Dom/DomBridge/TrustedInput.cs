@@ -21,11 +21,12 @@ namespace Broiler.HtmlBridge;
 /// listening for exactly these.
 /// </para>
 /// <para>
-/// <b>Coordinates.</b> The point is in the page's layout coordinates -- the coordinates the bridge's
-/// geometry snapshot is in, frames included, since a frame's document is laid out in place inside its
-/// element. What is fixed in the window is drawn that much further on than the user has scrolled the page, and is
-/// hit there (DomBridge/ScrolledPositions.cs). <c>clientX</c>/<c>clientY</c> are relative to the viewport for an
-/// element of the page, and to the frame's content box for an element in a frame, which is drawn unscrolled.
+/// <b>Coordinates.</b> The point is in the page's layout coordinates, where the host draws the page. What is
+/// fixed in the window is that much further on than the user has scrolled the page, and what is in a box or a
+/// frame is where that is scrolled to (DomBridge/ScrolledPositions.cs). Each frame the point is in has
+/// coordinates of its own, from the corner of its viewport as that is drawn. <c>clientX</c>/<c>clientY</c> are
+/// relative to the viewport, the page's or the frame's, and <c>pageX</c>/<c>pageY</c> count what that is
+/// scrolled by as well.
 /// </para>
 /// <para>
 /// <b>Hover is a boundary per document.</b> Each document the pointer is in -- the page, and the frame
@@ -198,8 +199,9 @@ public sealed partial class DomBridge
             // What did something for the click keeps it from a link around it, which the host would follow. A submit or
             // reset button's activation is the page's: the form is validated, gets its submit event and is submitted,
             // or is reset (DomBridge/FormSubmission.cs). An image button submits where in it it was clicked.
+            var (x, y) = clickHit.PointOf(input);
             ActivateFormButton(keeper, ReferenceEquals(keeper, clickTarget)
-                ? ((int)(input.X - clickHit.TargetLeft), (int)(input.Y - clickHit.TargetTop))
+                ? ((int)(x - clickHit.TargetLeft), (int)(y - clickHit.TargetTop))
                 : default);
             handled = true;
         }
@@ -218,22 +220,30 @@ public sealed partial class DomBridge
     /// <summary>The element under the pointer, and how the coordinates of its events are measured.</summary>
     /// <param name="Target">The element.</param>
     /// <param name="Frame">The frame container whose document the element is in, or <see langword="null"/> for the page.</param>
-    /// <param name="OriginX">Where its frame's content box starts across the page; 0 for an element of the page.</param>
-    /// <param name="OriginY">Where its frame's content box starts down the page; 0 for an element of the page.</param>
-    /// <param name="TargetLeft">Where the element's border box starts across the page, for <c>offsetX</c>.</param>
-    /// <param name="TargetTop">Where the element's border box starts down the page, for <c>offsetY</c>.</param>
+    /// <param name="IntoDocument">
+    /// What takes a point of the page into the element's document: to the viewport of its frame, or nowhere else for an
+    /// element of the page.
+    /// </param>
+    /// <param name="TargetLeft">Where the element's border box starts across that, for <c>offsetX</c>.</param>
+    /// <param name="TargetTop">Where the element's border box starts down that, for <c>offsetY</c>.</param>
     /// <remarks>
     /// The element's box is measured once, in the hit test's own geometry pass: a listener that
     /// changes the page would otherwise have each later event of the gesture lay the page out again.
     /// </remarks>
     private readonly record struct InputHit(
-        DomElement Target, DomElement? Frame, double OriginX, double OriginY, double TargetLeft, double TargetTop)
+        DomElement Target, DomElement? Frame, Affine IntoDocument, double TargetLeft, double TargetTop)
     {
+        /// <summary>What the frame's viewport is scrolled to; (0, 0) for the page, whose host says so (<see cref="PointerInput.ScrollX"/>).</summary>
+        public (double X, double Y) FrameScroll { get; init; }
+
         /// <summary>The window the element's document is shown in; resolved after the hit test.</summary>
         public JsValue Window { get; init; }
 
-        /// <summary>Whether the element is in a frame, whose viewport does not scroll.</summary>
+        /// <summary>Whether the element is in a frame.</summary>
         public bool InFrame => Frame is not null;
+
+        /// <summary>Where <paramref name="input"/> is in the element's document.</summary>
+        public (double X, double Y) PointOf(PointerInput input) => IntoDocument.Map(input.X, input.Y);
     }
 
     /// <summary>
@@ -247,57 +257,66 @@ public sealed partial class DomBridge
     /// </remarks>
     private List<InputHit> HitTestLevels(PointerInput input)
     {
-        var (x, y) = (input.X, input.Y);
         var shifts = Shifts.AsDrawn(this, input.ScrollX, input.ScrollY);
         var levels = new List<InputHit>();
-        var target = TopmostElementAt(DocumentElement, x, y, shifts);
+        var target = TopmostElementAt(DocumentElement, input.X, input.Y, shifts);
         DomElement? frame = null;
-        double originX = 0, originY = 0;
+        var intoDocument = Affine.Identity;
 
         for (var depth = 0; ; depth++)
         {
             // A slot has no box. The text in it is drawn in the box of its host.
             var measured = IsSlot(target) && GetShadowHost(target) is { } host ? host : target;
-            var (left, top) = OffsetOriginOf(measured, originX, originY, shifts);
-            levels.Add(new InputHit(target, frame, originX, originY, left, top));
+            levels.Add(HitAt(target, measured, frame, intoDocument, shifts));
 
             if (depth >= MaxInputFrameDepth ||
                 !IsFrameContainerElement(target) ||
                 GetContentDocument(target) is not { } content ||
                 ChildElements(content).FirstOrDefault(static child => !child.TagName.StartsWith('#')) is not { } frameRoot ||
-                !TryGetSharedLayoutGeometry(target, out var geometry))
+                IntoFrame(target, frameRoot, shifts) is not { } intoFrame)
             {
                 break;
             }
 
-            var box = geometry.ContentBox;
-            var shift = shifts.Of(target);
-            var (startX, startY) = (box.Left + shift.X, box.Top + shift.Y);
-            if (x < startX || y < startY || x >= startX + box.Width || y >= startY + box.Height)
+            var into = intoDocument.Then(intoFrame);
+            var (x, y) = into.Map(input.X, input.Y);
+            var viewport = ViewportOf(frameRoot);
+            if (x < 0 || y < 0 || x >= viewport.Width || y >= viewport.Height)
                 break;
 
             frame = target;
-            originX = startX;
-            originY = startY;
-            target = TopmostElementAt(frameRoot, x, y, shifts);
+            intoDocument = into;
+            target = TopmostElementAt(frameRoot, viewport.Left + x * viewport.Zoom, viewport.Top + y * viewport.Zoom, shifts);
         }
 
         return levels;
     }
 
     /// <summary>
+    /// <paramref name="target"/> as what an input goes to, in the document that <paramref name="frame"/> shows or in the
+    /// page, with the box of <paramref name="measured"/> for its own.
+    /// </summary>
+    private InputHit HitAt(DomElement target, DomElement measured, DomElement? frame, Affine intoDocument, Shifts shifts)
+    {
+        var scroll = frame is not null && GetContentDocument(frame) is { } content && GetDocumentElement(content) is { } root
+            ? (GetElementScrollOffset(root, vertical: false), GetElementScrollOffset(root, vertical: true))
+            : (0d, 0d);
+        var (left, top) = OffsetOriginOf(measured, scroll, shifts);
+        return new InputHit(target, frame, intoDocument, left, top) { FrameScroll = scroll };
+    }
+
+    /// <summary>
     /// Where the <c>offsetX</c> and <c>offsetY</c> of an event at <paramref name="target"/> are measured from: the
     /// corner of its border box. For an area of an image map, which has none, that is the corner of its document,
-    /// at (<paramref name="documentX"/>, <paramref name="documentY"/>), and not that of the image (measured).
+    /// which a frame is scrolled away from by <paramref name="scroll"/>, and not that of the image (measured).
     /// </summary>
-    private (double Left, double Top) OffsetOriginOf(DomElement target, double documentX, double documentY, Shifts shifts)
+    private (double Left, double Top) OffsetOriginOf(DomElement target, (double X, double Y) scroll, Shifts shifts)
     {
         if (IsAreaElement(target) && !TryGetSharedLayoutGeometry(target, out _))
-            return (documentX, documentY);
+            return (-scroll.X, -scroll.Y);
 
-        var (left, top, _, _) = DocumentRectOf(target);
-        var shift = shifts.Of(target);
-        return (left + shift.X, top + shift.Y);
+        var (left, top, _, _) = InViewport(target, DocumentRectOf(target), shifts);
+        return (left, top);
     }
 
     /// <summary>
@@ -764,8 +783,9 @@ public sealed partial class DomBridge
         var evt = NewTrustedEvent(realm, type, bubbles, cancelable: bubbles && !isCaptureEvent, composed: bubbles,
             isPointerEvent ? PointerEventPrototype(realm) : MouseEventPrototype(realm));
 
-        var clientX = input.X - (hit.InFrame ? hit.OriginX : input.ScrollX);
-        var clientY = input.Y - (hit.InFrame ? hit.OriginY : input.ScrollY);
+        var (x, y) = hit.PointOf(input);
+        var clientX = hit.InFrame ? x : x - input.ScrollX;
+        var clientY = hit.InFrame ? y : y - input.ScrollY;
         var pressed = type is "pointerdown" or "mousedown";
 
         Define(realm, evt, "view", hit.Window.IsObject ? hit.Window : JsValue.Null);
@@ -776,10 +796,10 @@ public sealed partial class DomBridge
         Define(realm, evt, "clientY", JsValue.Number(clientY));
         Define(realm, evt, "x", JsValue.Number(clientX));
         Define(realm, evt, "y", JsValue.Number(clientY));
-        Define(realm, evt, "pageX", JsValue.Number(hit.InFrame ? clientX : input.X));
-        Define(realm, evt, "pageY", JsValue.Number(hit.InFrame ? clientY : input.Y));
-        Define(realm, evt, "offsetX", JsValue.Number(input.X - hit.TargetLeft));
-        Define(realm, evt, "offsetY", JsValue.Number(input.Y - hit.TargetTop));
+        Define(realm, evt, "pageX", JsValue.Number(x + hit.FrameScroll.X));
+        Define(realm, evt, "pageY", JsValue.Number(y + hit.FrameScroll.Y));
+        Define(realm, evt, "offsetX", JsValue.Number(x - hit.TargetLeft));
+        Define(realm, evt, "offsetY", JsValue.Number(y - hit.TargetTop));
         Define(realm, evt, "movementX", JsValue.Number(movementX));
         Define(realm, evt, "movementY", JsValue.Number(movementY));
 

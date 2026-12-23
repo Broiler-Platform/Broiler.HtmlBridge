@@ -49,8 +49,15 @@ public sealed partial class DomBridge
     /// retained geometry snapshot is keyed on (<see cref="BridgeRuntimeStateEpoch.EnterProjection"/>)
     /// counts it.
     /// </remarks>
-    private RenderProjection CreateRenderProjection()
+    /// <param name="drawn">
+    /// Whether the projection is for a host to draw, and says where its boxes and frames are scrolled to. A geometry
+    /// snapshot's does not (DomBridge/Serialization.Scrolling.cs).
+    /// </param>
+    private RenderProjection CreateRenderProjection(bool drawn = true)
     {
+        // One that is drawn can have a snapshot laid out while it is built, whose markup says nothing of a scroll.
+        var previousScrolls = _drawnScrolls;
+        _drawnScrolls = drawn ? FindDrawnScrolls() : null;
         _renderProjectionDepth++;
         using var projecting = BridgeRuntimeStateEpoch.EnterProjection();
         try
@@ -60,6 +67,8 @@ public sealed partial class DomBridge
         finally
         {
             _renderProjectionDepth--;
+            if (!drawn)
+                _drawnScrolls = previousScrolls;
         }
     }
 
@@ -106,6 +115,7 @@ public sealed partial class DomBridge
                     ApplySvgSerializationAttributes(projectedRoot);
             }
 
+            StampDrawnScrolls(sourceToProjected);
             ApplySerializationTransforms(projectedRoot);
             ApplyViewTransitionRendering(projectedRoot);
             WithUserActionStates(() => ReflectRenderState(projectedRoot));
@@ -225,9 +235,9 @@ public sealed partial class DomBridge
     private bool _stampUserActionInMarkup;
 
     /// <summary>
-    /// The markup a frame renders, with what the user is doing to its elements stamped on them: a frame
-    /// nobody scripted, but whose element the pointer is over, then differs from its resource, and is
-    /// rendered from its live document.
+    /// The markup a frame renders, with what the user is doing to its elements stamped on them, and what it
+    /// and the boxes in it are scrolled to: a frame nobody scripted, but whose element the pointer is over or
+    /// which is scrolled, then differs from its resource, and is rendered from its live document.
     /// </summary>
     private string? RenderedFrameMarkup(DomDocument subDocumentRoot)
     {

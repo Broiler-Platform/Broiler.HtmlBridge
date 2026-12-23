@@ -91,8 +91,8 @@ internal sealed class InlineStyleRuntimeState
 
 internal sealed class ScrollRuntimeState
 {
-    // affectsLayout: false — a scroll offset never reaches the renderer, so writing one leaves a
-    // retained geometry snapshot valid. See the RuntimeValue<T> parameter docs below.
+    // affectsLayout: false — a scroll offset is in no layout a geometry snapshot is made from, so writing one
+    // leaves a retained snapshot valid. See the RuntimeValue<T> parameter docs below.
     public RuntimeValue<double> Left { get; } = new(affectsLayout: false);
     public RuntimeValue<double> Top { get; } = new(affectsLayout: false);
 
@@ -309,8 +309,9 @@ internal static class BridgeRuntimeStateEpoch
 /// retained geometry snapshot. True for every slot except scroll offsets: the bridge keeps those in
 /// its own <c>_scrollRuntimeStates</c> table, which is not part of the projected
 /// <see cref="DomDocument"/> handed to <c>ILayoutView.GetGeometry</c> — no attribute, inline-style
-/// declaration or serialized text carries them — so the renderer never sees a scroll offset and its
-/// box geometry cannot depend on one. (The reader that does consult scroll state, the bridge-side
+/// declaration or serialized text of that one carries them, only those of a projection a host draws
+/// (DomBridge/Serialization.Scrolling.cs) — so box geometry cannot depend on one, and what reads it
+/// shifts things by them (DomBridge/ScrolledPositions.cs). (The reader that does consult scroll state, the bridge-side
 /// anchor resolver, is off the snapshot path since the Phase-5 endgame moved anchor placement into
 /// the engine's native pass; see <c>ComputeUnzoomedLayoutRect</c>.) Excluding them is what lets a
 /// loop of <c>scrollTop</c>/<c>scrollLeft</c> writes reuse one layout instead of forcing one per

@@ -47,6 +47,9 @@ public sealed partial class DomBridge
 
         try
         {
+            if (owner)
+                BringScrollsIntoRange();
+
             return evaluate();
         }
         finally

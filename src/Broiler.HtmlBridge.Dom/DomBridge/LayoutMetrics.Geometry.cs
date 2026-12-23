@@ -194,7 +194,7 @@ public sealed partial class DomBridge
         Broiler.Layout.Engine.NativeZoom.Enabled = true;
         try
         {
-            var projection = CreateRenderProjection();
+            var projection = CreateRenderProjection(drawn: false);
             var viewport = new SizeF(_viewportWidth, _viewportHeight);
 
             // Native visual-viewport: hand the document-root
@@ -663,11 +663,14 @@ public sealed partial class DomBridge
     {
         Span<double> xs = [box.Left, box.Left + box.Width, box.Left + box.Width, box.Left];
         Span<double> ys = [box.Top, box.Top, box.Top + box.Height, box.Top + box.Height];
-        if (!TryApplyTransformChain(element, xs, ys))
-            return box;
+        return TryApplyTransformChain(element, xs, ys) ? BoundsOf(xs, ys) : box;
+    }
 
+    /// <summary>The axis-aligned rect around the points.</summary>
+    private static (double Left, double Top, double Width, double Height) BoundsOf(ReadOnlySpan<double> xs, ReadOnlySpan<double> ys)
+    {
         double minX = xs[0], maxX = xs[0], minY = ys[0], maxY = ys[0];
-        for (var i = 1; i < 4; i++)
+        for (var i = 1; i < xs.Length; i++)
         {
             minX = Math.Min(minX, xs[i]);
             maxX = Math.Max(maxX, xs[i]);
