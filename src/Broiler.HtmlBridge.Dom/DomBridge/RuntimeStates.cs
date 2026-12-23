@@ -44,6 +44,12 @@ internal sealed class InlineStyleRuntimeState
     public Dictionary<string, JsValue> InlineEventHandlers { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
+    /// The events whose handler above is passive, or null for none, as on nearly every element: a script set it where
+    /// a listener would have been (<c>EventListenerBinding.IsPassiveByDefault</c>).
+    /// </summary>
+    public HashSet<string>? PassiveEventHandlers { get; set; }
+
+    /// <summary>
     /// Inline-style property names last written through the JS <c>element.style</c> /
     /// <c>setAttribute("style", …)</c> path, tracked so serialization and computed-style
     /// invalidation preserve author-set intent. Relocated off the <c>Broiler.Dom.DomElement</c> facade —

@@ -32,27 +32,29 @@ internal sealed partial class MessagingBinding
     /// position</em>, because property order is what <c>Object.getOwnPropertyNames</c> reports.
     /// </para>
     /// </remarks>
-    internal void InstallEventTargetApi(JsValue target, string logContext)
+    /// <param name="isWindow">Whether it is a frame's window, whose listeners for what scrolls are passive by default.</param>
+    internal void InstallEventTargetApi(JsValue target, string logContext, bool isWindow = false)
     {
         var realm = _host.Realm;
 
         // All three are the realm's. The lengths are unchanged, including the 3s, which are this
         // bridge's own deviation from Web IDL's 2, recorded rather than corrected here.
-        realm.DefineMethod(target, "addEventListener", 3, (in call) => AddEventListener(target, in call));
+        realm.DefineMethod(target, "addEventListener", 3, (in call) => AddEventListener(target, isWindow, in call));
 
         realm.DefineMethod(target, "removeEventListener", 3, (in call) => RemoveEventListener(target, in call));
 
         realm.DefineMethod(target, "dispatchEvent", 1, (in call) => DispatchEvent(target, logContext, in call));
     }
 
-    private JsValue AddEventListener(JsValue target, in JsCall call)
+    private JsValue AddEventListener(JsValue target, bool isWindow, in JsCall call)
     {
         if (call.Length < 2)
             return JsValue.Undefined;
         var type = call.Realm.ToJsString(call[0]);
         EventListenerBinding.AddListener(
             call.Realm, GetOrCreateEventTargetListeners(target, type), call[1],
-            call.Length > 2 ? call[2] : JsValue.Undefined);
+            call.Length > 2 ? call[2] : JsValue.Undefined,
+            isWindow && EventListenerBinding.IsPassiveByDefault(type, target: null));
         return JsValue.Undefined;
     }
 
