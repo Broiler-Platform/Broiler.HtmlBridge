@@ -137,12 +137,14 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// Whether the engine places <paramref name="element"/> on an axis once it has moved everything: by an anchor, and
-    /// by any inset when there is an <c>anchor()</c> in one.
+    /// by any inset when an anchor has a say on the other axis, or when it can choose between several places.
     /// </summary>
     private bool IsPlacedAfterMoving(DomElement element, Dictionary<string, string> props, bool vertical) =>
         AnchorOf(element, props, vertical) is not null ||
-        InsetSides.Any(side => AnchorFunction.TryGetFirst(props.GetValueOrDefault(side) ?? "", out _)) &&
-        !(IsAutoInset(props.GetValueOrDefault(vertical ? "top" : "left")) && IsAutoInset(props.GetValueOrDefault(vertical ? "bottom" : "right")));
+        !(IsAutoInset(props.GetValueOrDefault(vertical ? "top" : "left")) && IsAutoInset(props.GetValueOrDefault(vertical ? "bottom" : "right"))) &&
+        (AnchorOf(element, props, !vertical) is not null ||
+         InsetSides.Any(side => AnchorFunction.TryGetFirst(props.GetValueOrDefault(side) ?? "", out _)) ||
+         HasFallbacks(props));
 
     private static readonly string[] InsetSides = ["top", "right", "bottom", "left"];
 

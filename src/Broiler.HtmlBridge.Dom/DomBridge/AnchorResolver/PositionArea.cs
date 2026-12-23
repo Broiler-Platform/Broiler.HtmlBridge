@@ -37,8 +37,6 @@ public sealed partial class DomBridge
                 !string.IsNullOrWhiteSpace(positionAnchor) &&
                 ResolveAnchorForElement(positionAnchor, element, anchorRegistry) is { } anchor)
             {
-                anchor = AsScrolledFor(element, anchor);
-
                 // Find the anchor element to determine its scroll container.
                 var anchorEl = FindElementByAnchorName(positionAnchor);
                 var rawScrollContainer = anchorEl != null

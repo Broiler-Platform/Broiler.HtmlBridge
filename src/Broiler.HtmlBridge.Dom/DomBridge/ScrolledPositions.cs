@@ -23,10 +23,12 @@ namespace Broiler.HtmlBridge;
 /// the viewport of its own document.
 /// </para>
 /// <para>
-/// <b>The user sees the page itself scrolled another way.</b> A host scrolls it as a whole: it lets nothing stick to the
-/// window, and leaves what is fixed in that where it is. The boxes and the frames in it are drawn as they are scrolled,
-/// which the markup says (DomBridge/Serialization.Scrolling.cs). A press goes by that. Once a page was scrolled, no
-/// fixed button on it could be pressed: what is behind it was.
+/// <b>The user sees the page where its host draws it</b>, and a press goes by that. The boxes and the frames in it are
+/// drawn as they are scrolled, which the markup says (DomBridge/Serialization.Scrolling.cs). The page itself its host
+/// scrolls without any new markup: what is fixed in the window stays where it is, what sticks to that is held in it, and
+/// a menu goes with its button. Broiler.HTML does this by what the layout engine says of each such box, and so does this,
+/// where the layout has it to say (<see cref="Broiler.Layout.Engine.StickyRange"/>,
+/// <see cref="Broiler.Layout.Engine.CssBox.AnchoredPlace"/>).
 /// </para>
 /// </remarks>
 public sealed partial class DomBridge
@@ -37,6 +39,13 @@ public sealed partial class DomBridge
         public static Shift operator +(Shift one, Shift other) => new(one.X + other.X, one.Y + other.Y);
 
         public static Shift operator -(Shift shift) => new(-shift.X, -shift.Y);
+
+        // The engine counts in floats.
+        public static Shift From(System.Drawing.SizeF size) => new(size.Width, size.Height);
+
+        public System.Drawing.SizeF ToSize() => new((float)X, (float)Y);
+
+        public System.Drawing.PointF ToPoint() => new((float)X, (float)Y);
     }
 
     /// <summary>
@@ -48,47 +57,69 @@ public sealed partial class DomBridge
     {
         private readonly DomBridge _bridge;
 
-        // How far the user has scrolled the page, or null for a script.
-        private readonly Shift? _scrolledByUser;
+        // Whether it is for a page as a host draws it. All on that counts from its top, and for a script from the window.
+        private readonly bool _drawn;
+
+        // How far the page is scrolled, in the pixels of the layout.
+        private Shift? _scrolled;
 
         // Whether a box or a frame is scrolled. Asked once: a hit test wants to know it for every element of a page.
         private readonly bool _boxesAreScrolled;
+
+        private bool? _hasMovers;
 
         private readonly Dictionary<DomElement, Content> _contents = new(ReferenceEqualityComparer.Instance);
 
         // What is being placed next to its anchor: two can be the anchors of each other.
         private HashSet<DomElement>? _placed;
 
+        // The page as its markup has it.
+        private Shifts? _inMarkup;
+
         /// <summary>What a box does to what is laid out in it.</summary>
         /// <param name="Shift">How far that is from where the layout has it.</param>
-        /// <param name="InWindow">How much of this is for what is fixed in the window, on a page that the user has scrolled.</param>
         /// <param name="Stuck">How much of this is for what sticks, or goes with an anchor: the box, or one around it.</param>
         /// <param name="TakenAlong">How far what sticks inside of <paramref name="Scroller"/> takes it along, before any transform.</param>
         /// <param name="Scroller">The box that scrolls it: the box itself, or the next one around it that scrolls.</param>
         /// <param name="RunsBackwards">Whether that one runs from right to left, or from the bottom up.</param>
         private readonly record struct Content(
-            Shift Shift, Shift InWindow = default, Shift Stuck = default, Shift TakenAlong = default, DomElement? Scroller = null, bool RunsBackwards = false);
+            Shift Shift, Shift Stuck = default, Shift TakenAlong = default, DomElement? Scroller = null, bool RunsBackwards = false);
 
-        private Shifts(DomBridge bridge, Shift? scrolledByUser)
+        private Shifts(DomBridge bridge, bool drawn, Shift? scrolled)
         {
             _bridge = bridge;
-            _scrolledByUser = scrolledByUser;
+            _drawn = drawn;
+            _scrolled = scrolled;
             _boxesAreScrolled = !bridge._scrolledBoxes.IsEmpty;
         }
 
         /// <summary>As a script is told.</summary>
-        public static Shifts ForScripts(DomBridge bridge) => new(bridge, null);
+        public static Shifts ForScripts(DomBridge bridge) => new(bridge, drawn: false, scrolled: null);
 
         /// <summary>As a host draws a page that the user has scrolled to (<paramref name="scrollX"/>, <paramref name="scrollY"/>).</summary>
-        public static Shifts AsDrawn(DomBridge bridge, double scrollX, double scrollY) => new(bridge, new Shift(scrollX, scrollY));
+        public static Shifts AsDrawn(DomBridge bridge, double scrollX, double scrollY) => new(bridge, drawn: true, new Shift(scrollX, scrollY));
 
-        /// <summary>Whether it is for a page that the user has scrolled, as a host draws it.</summary>
-        private bool Drawn => _scrolledByUser is not null;
+        /// <summary>Where the window is on the page, which is how far that is scrolled.</summary>
+        public Shift Window => _scrolled ??= _bridge.DocumentElement is { } root ? -_bridge.OffsetShiftIn(root) : default;
+
+        /// <summary>
+        /// Whether anything goes its own way when the page is scrolled (<see cref="GoesItsOwnWay"/>). Nothing does on most pages,
+        /// and then nobody has to ask that of each element.
+        /// </summary>
+        public bool HasMovers => _hasMovers ??= _bridge.Movers() is { Count: > 0 };
+
+        /// <summary>How far what is fixed in the window is from where the layout has it.</summary>
+        private Shift InWindow => _drawn ? Window : default;
+
+        /// <summary>
+        /// Whether everything is where the layout has it, as nothing is scrolled. A menu can have changed sides since that:
+        /// it stays there when the page is scrolled back.
+        /// </summary>
+        private bool IsAsLaidOut => !_boxesAreScrolled && Window == default && _bridge._optionsInUse.Count == 0;
 
         public Shift Of(DomElement element)
         {
-            // While nothing is scrolled, all of it is drawn where the layout has it.
-            if (_scrolledByUser == default(Shift) && !_boxesAreScrolled)
+            if (_drawn && IsAsLaidOut)
                 return default;
 
             if (IsDocumentElement(element))
@@ -121,16 +152,23 @@ public sealed partial class DomBridge
         /// How far <paramref name="element"/> itself is from where the layout has it in what it is in: it sticks, by as much
         /// before any transform, or it goes with an anchor.
         /// </summary>
-        public Shift OwnShiftOf(DomElement element)
-        {
-            var props = _bridge.GetComputedProps(element);
-            return IsSticky(props) ? StickyShiftOf(element, Around(element))
-                : _boxesAreScrolled && _bridge.ClipEscapeOf(element, props) != ClipEscape.None ? WithAnchor(element, Around(element))
-                : default;
-        }
+        public Shift OwnShiftOf(DomElement element) =>
+            IsSticky(_bridge.GetComputedProps(element)) ? StickyShiftOf(element, Around(element))
+            : IsAsLaidOut ? default
+            : WithAnchor(element, Around(element));
 
-        private Shift StickyShiftOf(DomElement element, Content around) =>
-            around.Scroller is { } scroller ? _bridge.StickyShiftOf(element, scroller, around.TakenAlong, Drawn) : default;
+        private Shift StickyShiftOf(DomElement element, Content around)
+        {
+            if (around.Scroller is not { } scroller || !IsSticky(_bridge.GetComputedProps(element)))
+                return default;
+
+            if (!_bridge.IsRootOfPage(scroller))
+                return _bridge.StickyShiftOf(element, scroller, -_bridge.OffsetShiftIn(scroller), around.TakenAlong, _drawn);
+
+            return _bridge.TryGetSharedLayoutGeometry(element, out var geometry) && geometry.SticksToWindow is { } range
+                ? Shift.From(range.MoveIn(Window.ToPoint(), around.TakenAlong.ToSize()))
+                : _bridge.StickyShiftOf(element, scroller, Window, around.TakenAlong, _drawn);
+        }
 
         /// <summary>How far <paramref name="element"/> itself is from where what is around it moves it: it sticks, or it goes with an anchor.</summary>
         /// <param name="sticky">How far it sticks, before any transform.</param>
@@ -151,44 +189,71 @@ public sealed partial class DomBridge
             if (_bridge.ClipEscapeOf(element, props) == ClipEscape.None)
                 return default;
 
-            var (across, down) = (_bridge.AnchorOf(element, props, vertical: false), _bridge.AnchorOf(element, props, vertical: true));
-            if (across is null && down is null || !(_placed ??= new(ReferenceEqualityComparer.Instance)).Add(element))
+            var isPlaced = _bridge.AnchoredBoxes?.TryGetValue(_bridge.ResolveRenderSource(element), out var placed) == true ? placed : default;
+            var (across, down) = isPlaced.Place is not null ? (isPlaced.Anchor, isPlaced.Anchor)
+                : (_bridge.AnchorOf(element, props, vertical: false), _bridge.AnchorOf(element, props, vertical: true));
+            if (isPlaced.Place is null && across is null && down is null || !(_placed ??= new(ReferenceEqualityComparer.Instance)).Add(element))
                 return default;
 
-            var moved = MovedBy(around, element);
-            var shift = new Shift(
-                across is null ? 0 : Besides(across).X,
-                down is null ? 0 : Besides(down).Y);
+            // The engine says where it has placed a box in the window on the page, and this counts from what is fixed there.
+            var shift = isPlaced.Place is { } place
+                ? Shift.From(place.MoveIn(Window.ToPoint(), AnchorShiftFor(element, place, across).ToSize(), AnchorDrawnAt(element, place, across).ToSize())) + (place.IsInWindow ? -Window : default)
+                : new Shift(
+                    across is null ? 0 : ShiftBesides(element, around, across).X,
+                    down is null ? 0 : ShiftBesides(element, around, down).Y);
             _placed.Remove(element);
             return shift;
+        }
 
-            // A host draws what is fixed in the window there, whatever it is anchored to on the page. What moves the element
-            // alone is not taken back: next to an anchor that is fixed, one that is absolute goes with the page (measured).
-            Shift Besides(DomElement anchor)
-            {
-                var goes = Of(anchor) + -Around(anchor).InWindow + around.InWindow;
-                return _bridge.BoxesAround(element).Select(static box => box.Box).FirstOrDefault() is { } box &&
-                       !ReferenceEquals(box, anchor) && !_bridge.BoxesAround(anchor).Any(other => ReferenceEquals(other.Box, box))
-                    ? goes
-                    : goes + -moved;
-            }
+        /// <summary>How far the anchor of a box has gone that the engine has placed by it, as that wants to know it.</summary>
+        public Shift AnchorShiftFor(DomElement element, Broiler.Layout.Engine.CssBox.AnchoredPlace place, DomElement? anchor) =>
+            anchor is null ? default
+            : place.IsInWindow ? Of(anchor) + -InWindow + Window
+            : ShiftBesides(element, Around(element), anchor);
+
+        /// <summary>
+        /// How far of that it had gone when a host laid out the page to draw it: the markup has the boxes scrolled that it is in,
+        /// and the page not.
+        /// </summary>
+        public Shift AnchorDrawnAt(DomElement element, Broiler.Layout.Engine.CssBox.AnchoredPlace place, DomElement? anchor)
+        {
+            if (anchor is null || place.IsInWindow || !_boxesAreScrolled)
+                return default;
+
+            // Its own one is itself, so that two that are the anchors of each other come to an end there, too.
+            _inMarkup ??= AsDrawn(_bridge, 0, 0);
+            _inMarkup._inMarkup = _inMarkup;
+            return _inMarkup.AnchorShiftFor(element, place, anchor);
         }
 
         /// <summary>
-        /// Whether a box can be at a point that the layout has at <paramref name="rect"/>. While the page alone is
-        /// scrolled, for the user it is drawn there, or as much further on, which rules out nearly all of a page before
-        /// <see cref="Of"/>.
+        /// How far <paramref name="anchor"/> has gone besides what takes both it and <paramref name="element"/> along.
+        /// </summary>
+        private Shift ShiftBesides(DomElement element, Content around, DomElement anchor)
+        {
+            // As a script is told, whoever asks: what is fixed in the window has gone nowhere. What moves the element alone is
+            // not taken back: next to an anchor that is fixed, one that is absolute goes with the page (measured).
+            var goes = Of(anchor) + -InWindow;
+            return _bridge.BoxesAround(element).Select(static box => box.Box).FirstOrDefault() is { } box &&
+                   !ReferenceEquals(box, anchor) && !_bridge.BoxesAround(anchor).Any(other => ReferenceEquals(other.Box, box))
+                ? goes
+                : goes + InWindow + -MovedBy(around, element);
+        }
+
+        /// <summary>
+        /// Whether a box can be at a point that the layout has at <paramref name="rect"/>, if it goes with the page or is fixed
+        /// in the window (<see cref="GoesItsOwnWay"/>). While the page alone is scrolled, for the user it is drawn there, or
+        /// as much further on, which rules out nearly all of a page before <see cref="Of"/>.
         /// </summary>
         public bool CanCover((double Left, double Top, double Width, double Height) rect, double x, double y) =>
-            _scrolledByUser is not { } scrolled || _boxesAreScrolled ||
-            Covers(rect, x, y) || Covers(rect, x - scrolled.X, y - scrolled.Y);
+            !_drawn || _boxesAreScrolled || Covers(rect, x, y) || Covers(rect, x - Window.X, y - Window.Y);
 
         /// <summary>
         /// The root element of a document, which its viewport scrolls once the root's own transform has drawn it (measured);
         /// but for the page's own, which the user has scrolled with all that is on it.
         /// </summary>
         private Shift OfRoot(DomElement root) =>
-            !Drawn ? _bridge.OffsetShiftIn(root) : _bridge.IsRootOfPage(root) ? default : _bridge.ScrollShiftIn(root);
+            !_drawn ? _bridge.OffsetShiftIn(root) : _bridge.IsRootOfPage(root) ? default : _bridge.ScrollShiftIn(root);
 
         /// <summary>
         /// What the box that <paramref name="element"/> is laid out in does to it. One that is fixed in the window is in
@@ -213,14 +278,13 @@ public sealed partial class DomBridge
             {
                 // Chromium has it in the root element when that is transformed or contains its paint, and it goes with the page
                 // then (measured). A host draws it in the window all the same.
-                if (!Drawn && !_bridge.IsInTopLayer(element) && _bridge.GetOwningDocumentElement(element) is var root &&
+                if (!_drawn && !_bridge.IsInTopLayer(element) && _bridge.GetOwningDocumentElement(element) is var root &&
                     ContainsFixedBoxes(_bridge.GetComputedProps(root)))
                 {
                     return new Content(OfRoot(root), Scroller: root, RunsBackwards: RunsBackwards(root));
                 }
 
-                var inWindow = _scrolledByUser is { } scrolled && _bridge.GetFrameForContentDocument(GetOwningDocument(element)) is null ? scrolled : default;
-                return new Content(inWindow, InWindow: inWindow);
+                return new Content(_bridge.GetFrameForContentDocument(GetOwningDocument(element)) is null ? InWindow : default);
             }
 
             // From the outside in, so that each box finds the one around it: a page can nest them as deep as it likes.
@@ -232,17 +296,17 @@ public sealed partial class DomBridge
 
         private Content ContentOf(DomElement box, Dictionary<string, string> props)
         {
-            // Nothing sticks to the window of a page that the user has scrolled, as a host draws it.
+            // A host leaves a page that runs from right to left as it is laid out.
             if (IsDocumentElement(box))
-                return Drawn && _bridge.IsRootOfPage(box) ? default : new Content(OfRoot(box), Scroller: box, RunsBackwards: RunsBackwards(box));
+                return new Content(OfRoot(box), Scroller: box, RunsBackwards: !(_drawn && _bridge.IsRootOfPage(box)) && RunsBackwards(box));
 
             var around = Around(box);
             var own = OwnShiftOf(box, around, out var sticky);
             var stuck = around.Stuck + own;
 
             // A host draws the options of a list box as if that were not scrolled.
-            return _bridge.IsScrollContainer(box, props) && !(Drawn && IsSelectListBox(box))
-                ? new Content(MovedBy(around, box) + own + _bridge.ScrollShiftIn(box), around.InWindow, stuck, Scroller: box, RunsBackwards: RunsBackwards(box))
+            return _bridge.IsScrollContainer(box, props) && !(_drawn && IsSelectListBox(box))
+                ? new Content(MovedBy(around, box) + own + _bridge.ScrollShiftIn(box), stuck, Scroller: box, RunsBackwards: RunsBackwards(box))
                 : around with { Shift = around.Shift + own, Stuck = stuck, TakenAlong = around.TakenAlong + sticky };
         }
 
@@ -251,7 +315,7 @@ public sealed partial class DomBridge
 
         // What a host draws has what is on the wrong side put right only in a box that is scrolled that way.
         private bool RunsBackwards(DomElement scroller, bool vertical) =>
-            Drawn ? _bridge.GetElementScrollOffset(scroller, vertical) < 0 : _bridge.AxisUsesReversedScrollDirection(scroller, vertical);
+            _drawn ? _bridge.GetElementScrollOffset(scroller, vertical) < 0 : _bridge.AxisUsesReversedScrollDirection(scroller, vertical);
     }
 
     /// <summary>
@@ -482,9 +546,10 @@ public sealed partial class DomBridge
     /// </para>
     /// </remarks>
     /// <param name="scroller">What it sticks in: the nearest box around it that scrolls.</param>
+    /// <param name="scrolled">How far that is scrolled, in the pixels of the layout.</param>
     /// <param name="takenAlong">How far it is moved, with the block that it is in, by what sticks between the two.</param>
     /// <param name="drawn">Whether it is for the user, for whom nothing is put right in a box before that is scrolled.</param>
-    private Shift StickyShiftOf(DomElement element, DomElement scroller, Shift takenAlong, bool drawn)
+    private Shift StickyShiftOf(DomElement element, DomElement scroller, Shift scrolled, Shift takenAlong, bool drawn)
     {
         if (!IsSticky(GetComputedProps(element)) || IsInTopLayer(element) || !TryGetBox(element, out var own) ||
             ShownBy(scroller) is not { } shown || BlockAround(element, scroller) is not { } block)
@@ -498,7 +563,7 @@ public sealed partial class DomBridge
         {
             var axis = new Axis(vertical, AxisUsesReversedScrollDirection(scroller, vertical));
             var zoom = ScrollZoomOf(scroller);
-            var offset = axis.Turned(GetElementScrollOffset(scroller, vertical) * zoom);
+            var offset = axis.Turned(vertical ? scrolled.Y : scrolled.X);
             var moved = axis.Turned(vertical ? takenAlong.Y : takenAlong.X);
             if (offset == 0 && moved == 0 && (drawn || !axis.Backwards))
                 return 0;
@@ -663,7 +728,65 @@ public sealed partial class DomBridge
         return Math.Clamp(ParseCssLengthToPixelsWithViewport(value, element, percentageBasis: size / zoom) * zoom, -LongestLength, LongestLength);
     }
 
+    /// <summary>
+    /// Whether <paramref name="element"/> itself is neither with the page nor in the window when the page is scrolled: it
+    /// sticks, or an anchor places it.
+    /// </summary>
+    private bool GoesItsOwnWay(DomElement element) => Movers()?.Contains(element) == true;
+
+    /// <summary>All of these in the layout of this pass. They are found by their styles, once a layout.</summary>
+    private HashSet<DomElement>? Movers()
+    {
+        return SharedLayoutGeometry() is LaidOutPage page
+            ? page.Movers ??= new(page.Keys.Where(Moves), ReferenceEqualityComparer.Instance)
+            : null;
+
+        bool Moves(DomElement element)
+        {
+            var props = GetComputedProps(element);
+            return IsSticky(props) || ClipEscapeOf(element, props) != ClipEscape.None &&
+                (HasFallbacks(props) ||
+                 props.GetValueOrDefault("position-area")?.Trim() is not (null or "" or "none") ||
+                 Array.Exists(InsetSides, side => props.GetValueOrDefault(side)?.Contains("anchor(", StringComparison.OrdinalIgnoreCase) == true) ||
+                 props.GetValueOrDefault("align-self")?.Contains("anchor", StringComparison.OrdinalIgnoreCase) == true ||
+                 props.GetValueOrDefault("justify-self")?.Contains("anchor", StringComparison.OrdinalIgnoreCase) == true);
+        }
+    }
+
     // ── What goes with an anchor ─────────────────────────────────────────────
+
+    /// <summary>
+    /// Whether <paramref name="element"/> is not shown, as the anchor that it goes by is out of sight: all of it is cut off by a
+    /// box around it that is not around the element, as when it has been scrolled out of that. Chromium has it so (measured),
+    /// and the engine does not draw the element then.
+    /// </summary>
+    private bool HasLostItsAnchor(DomElement element, Shifts shifts)
+    {
+        if (AnchoredBoxes is not { Count: > 0 } anchored || !anchored.TryGetValue(ResolveRenderSource(element), out var placed) ||
+            placed.Anchor is not { } anchor || !placed.Place.HidesWithAnchor)
+        {
+            return false;
+        }
+
+        var container = BoxesAround(element).Select(static box => box.Box).FirstOrDefault();
+        var (left, top, width, height) = DocumentRectOf(anchor);
+        var gone = shifts.Of(anchor);
+        foreach (var (box, props) in BoxesAround(anchor))
+        {
+            if (ReferenceEquals(box, container))
+                return false;
+            if (IsDocumentElement(box) || !OverflowAppliesTo(box, props) || IsOverflowOfViewport(box) || !TryGetSharedLayoutGeometry(box, out var geometry))
+                continue;
+
+            var (clips, shift, padding) = (OverflowClipAxes(box, props), shifts.Of(box), geometry.PaddingBox);
+            var clip = ApplyTransformChain(box, (padding.Left, padding.Top, padding.Width, padding.Height));
+            var (x, y) = (left + gone.X - clip.Left - shift.X, top + gone.Y - clip.Top - shift.Y);
+            if (clips.X && (x + width <= 0.5 || x >= clip.Width - 0.5) || clips.Y && (y + height <= 0.5 || y >= clip.Height - 0.5))
+                return true;
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// What <paramref name="element"/> is placed by on an axis with <c>position-area</c>, <c>anchor()</c> or
@@ -688,10 +811,13 @@ public sealed partial class DomBridge
         }
 
         if (name?.StartsWith("--", StringComparison.Ordinal) != true)
-            return _popoverShowings.TryGetValue(element, out var showing) ? showing.Invoker : null;
+        {
+            return TakesInvokerForAnchor(name, props.GetValueOrDefault("position-area")) && _popoverShowings.TryGetValue(element, out var showing)
+                ? showing.Invoker
+                : null;
+        }
 
         return element.OwnerDocument.Descendants().OfType<DomElement>().LastOrDefault(candidate =>
-            GetComputedProps(candidate).GetValueOrDefault("anchor-name") is { } names &&
-            names.Split(',', StringSplitOptions.TrimEntries).Contains(name, StringComparer.Ordinal));
+            AnchorNamesIn(GetComputedProps(candidate).GetValueOrDefault("anchor-name")).Contains(name, StringComparer.Ordinal));
     }
 }

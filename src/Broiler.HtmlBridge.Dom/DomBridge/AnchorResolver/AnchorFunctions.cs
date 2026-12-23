@@ -31,11 +31,20 @@ public sealed partial class DomBridge
             if (kv.Value.Contains("anchor-size(", StringComparison.OrdinalIgnoreCase))
                 hasAnchorSizeRef = true;
         }
-        // Also check inline styles for anchor-size()
+        // Also check inline styles for anchor-size(), and in the window for anchor() as well: a box can be stretched by it.
         foreach (var kv in BakedInlineStyle(element))
         {
             if (kv.Value.Contains("anchor-size(", StringComparison.OrdinalIgnoreCase))
                 hasAnchorSizeRef = true;
+            if (_anchorPassRoot is not null && kv.Value.Contains("anchor(", StringComparison.OrdinalIgnoreCase))
+                hasAnchorRef = true;
+        }
+
+        // The window's renderer does not look whether a box can have an anchor at all.
+        if (_anchorPassRoot is not null && hasAnchorRef && !IsAbsolutelyPositioned(element))
+        {
+            ResolveWithoutAnchor(element, cssProps);
+            hasAnchorRef = false;
         }
 
         // A box that uses both anchor-size() and anchor() insets is handed off as a unit — the
@@ -47,7 +56,7 @@ public sealed partial class DomBridge
 
         // For the MVP subset, skip baking the anchor() insets entirely so the box's
         // `left/right/top/bottom: anchor(...)` CSS survives to the render and the Broiler.Layout
-        // engine's placement post-pass resolves it natively (see CssBox.TryApplyAnchorInsetPlacement).
+        // engine's placement post-pass resolves it natively (see CssBox.AnchoredPlace).
         // Every other anchor() box is baked below.
         if (hasAnchorRef &&
             (combinedMvp ||
@@ -61,8 +70,8 @@ public sealed partial class DomBridge
             double cbH = FindContainingBlockHeight(element);
 
             // Get the implicit anchor name from position-anchor.
-            string? implicitAnchor = cssProps.GetValueOrDefault("position-anchor") ??
-                                     BakedInlineStyle(element).GetValueOrDefault("position-anchor");
+            string? implicitAnchor = BakedInlineStyle(element).GetValueOrDefault("position-anchor") ??
+                                     cssProps.GetValueOrDefault("position-anchor");
 
             // When the target element is fixed-positioned (e.g. top-layer dialog)
             // and the anchor is NOT fixed-positioned, anchor positions must be
@@ -81,10 +90,23 @@ public sealed partial class DomBridge
                     scrollAdjX = scrollLeft;
             }
 
-            foreach (var kv in cssProps)
+            // The window's renderer places the box by these, wherever the page is scrolled to. It cannot tell how large
+            // one with content is between two of them, and does not know of the top layer.
+            bool isPlacedByRenderer = _anchorPassRoot is not null && !NamesInaccessibleAnchor(element, cssProps, implicitAnchor, anchorRegistry);
+            if (isPlacedByRenderer)
+                SizeBetweenAnchors(element, cssProps);
+
+            foreach (var kv in isPlacedByRenderer ? [] : cssProps)
             {
-                var propName = kv.Key.ToLowerInvariant();
-                var resolved = AnchorFunction.Rewrite(kv.Value, r =>
+                var resolved = Resolved(kv.Key, kv.Value);
+                if (resolved != kv.Value)
+                    BakedInlineStyle(element)[kv.Key] = resolved;
+            }
+
+            string Resolved(string property, string value)
+            {
+                var propName = property.ToLowerInvariant();
+                return AnchorFunction.Rewrite(value, r =>
                 {
                     var anchorName = string.IsNullOrEmpty(r.Name)
                         ? (implicitAnchor ?? string.Empty)
@@ -128,19 +150,16 @@ public sealed partial class DomBridge
                     // Edge coordinate math (anchor edge − scroll adjustment, plus the
                     // right/bottom opposite-edge flip) is the canonical
                     // Broiler.Layout.AnchorGeometry model.
-                    double value = AnchorGeometry.ResolveEdge(
+                    double edge = AnchorGeometry.ResolveEdge(
                         anchor.Left, anchor.Top, anchor.Right, anchor.Bottom,
                         r.Side, adjX, adjY, MapAnchorInsetProperty(propName), cbW, cbH);
 
-                    return $"{value.ToString(CultureInfo.InvariantCulture)}px";
+                    return $"{edge.ToString(CultureInfo.InvariantCulture)}px";
                 });
-
-                if (resolved != kv.Value)
-                    BakedInlineStyle(element)[kv.Key] = resolved;
             }
 
             // Apply non-anchor CSS properties (e.g. position, margin).
-            foreach (var kv in cssProps)
+            foreach (var kv in isPlacedByRenderer ? [] : cssProps)
             {
                 if (!kv.Value.Contains("anchor(", StringComparison.OrdinalIgnoreCase) &&
                     !kv.Value.Contains("anchor-size(", StringComparison.OrdinalIgnoreCase) &&
@@ -152,7 +171,8 @@ public sealed partial class DomBridge
             }
 
             // Remove 'inset' shorthand.
-            BakedInlineStyle(element).Remove("inset");
+            if (!isPlacedByRenderer)
+                BakedInlineStyle(element).Remove("inset");
         }
 
         // Resolve anchor-size() function calls in both CSS and inline styles.
@@ -173,6 +193,108 @@ public sealed partial class DomBridge
         // or overflows the ToList() copy. SnapshotChildren tolerates both.
         foreach (var child in SnapshotChildren(element))
             ResolveAnchorFunctions(child, anchorRegistry, positionTryRules);
+    }
+
+    private bool IsAbsolutelyPositioned(DomElement element) =>
+        (BakedInlineStyle(element).GetValueOrDefault("position") ?? GetComputedProps(element).GetValueOrDefault("position"))
+            ?.Trim().ToLowerInvariant() is "absolute" or "fixed";
+
+    /// <summary>
+    /// Gives each property of <paramref name="element"/> with an <c>anchor()</c> what that comes to in a box that is not
+    /// absolutely positioned: its fallback, or <c>auto</c> for the whole of it when there is none (measured).
+    /// </summary>
+    private void ResolveWithoutAnchor(DomElement element, Dictionary<string, string> cssProps)
+    {
+        var declared = new Dictionary<string, string>(cssProps, StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, value) in BakedInlineStyle(element))
+            declared[name] = value;
+
+        foreach (var (name, value) in declared)
+        {
+            if (!value.Contains("anchor(", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var hasFallback = true;
+            var resolved = AnchorFunction.Rewrite(value, reference =>
+            {
+                hasFallback &= reference.Fallback is not null;
+                return reference.Fallback ?? "";
+            });
+            BakedInlineStyle(element)[name] = hasFallback ? resolved : "auto";
+        }
+    }
+
+    /// <summary>
+    /// Whether an <c>anchor()</c> of <paramref name="element"/> names an anchor that is above it in the top layer.
+    /// </summary>
+    private bool NamesInaccessibleAnchor(
+        DomElement element, Dictionary<string, string> cssProps, string? implicitAnchor, Dictionary<string, AnchorInfo> anchorRegistry)
+    {
+        var isAny = false;
+        foreach (var value in cssProps.Values)
+        {
+            AnchorFunction.Rewrite(value, r =>
+            {
+                isAny |= anchorRegistry.TryGetValue(string.IsNullOrEmpty(r.Name) ? implicitAnchor ?? "" : r.Name!, out var anchor) &&
+                         !IsAnchorAccessible(anchor.SourceElement, element);
+                return "";
+            });
+        }
+
+        return isAny;
+    }
+
+    /// <summary>
+    /// Says how wide and how high <paramref name="element"/> is where two insets have it between them, one of them by an
+    /// anchor: as a menu is as wide as its button. The engine lays out what is in it before it knows where the anchor is.
+    /// A popover and a dialog are as large as their content all the same, unless their author says <c>auto</c> (measured).
+    /// </summary>
+    /// <param name="declared">What the style sheets declare for it.</param>
+    private void SizeBetweenAnchors(DomElement element, Dictionary<string, string> declared)
+    {
+        var source = ResolveRenderSource(element);
+        if (AnchoredBoxes?.TryGetValue(source, out var placed) != true)
+            return;
+
+        var (props, place) = (GetComputedProps(element), placed.Place);
+        var fitsContent = HasAttr(element, "popover") || element.TagName.Equals("dialog", StringComparison.OrdinalIgnoreCase);
+        var shifts = Shifts.ForScripts(this);
+        var gone = shifts.AnchorShiftFor(source, place, placed.Anchor).ToSize();
+        Size("left", "right", "width");
+        Size("top", "bottom", "height");
+
+        void Size(string first, string last, string size)
+        {
+            if (!(props.GetValueOrDefault(first) + props.GetValueOrDefault(last)).Contains("anchor(", StringComparison.OrdinalIgnoreCase) && place.OptionInUse == 0 ||
+                !IsAutoLength(props.GetValueOrDefault(size)) || fitsContent && !declared.ContainsKey(size) && !BakedInlineStyle(element).ContainsKey(size) ||
+                place.SizeBetweenInsets(shifts.Window.ToPoint(), gone, vertical: size == "height") is not { } room)
+            {
+                return;
+            }
+
+            if (props.GetValueOrDefault("box-sizing")?.Trim().Equals("border-box", StringComparison.OrdinalIgnoreCase) != true)
+            {
+                foreach (var side in (ReadOnlySpan<string>)[first, last])
+                    room -= (SideOf(element, "padding-" + side, "padding-" + side, place.LaidOut.Width) ?? 0) + CssBorderWidth.Resolve(props, $"border-{side}-width", "border");
+            }
+
+            BakeAnchorSize(element, size, $"{Math.Max(0, room / GetUsedZoomForElement(element)).ToString(CultureInfo.InvariantCulture)}px");
+        }
+    }
+
+    /// <summary>
+    /// Gives <paramref name="element"/> a size that it has by an anchor, here and in the next layout for geometry.
+    /// </summary>
+    private void BakeAnchorSize(DomElement element, string property, string value)
+    {
+        BakedInlineStyle(element)[property] = value;
+        if (_anchorPassRoot is null)
+            return;
+
+        var source = ResolveRenderSource(element);
+        if (!_anchorSizes.TryGetValue(source, out var sizes))
+            _anchorSizes[source] = sizes = new(StringComparer.OrdinalIgnoreCase);
+        sizes[property] = value;
     }
 
     /// <summary>
@@ -233,19 +355,6 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// <paramref name="anchor"/> as <paramref name="target"/> finds it on a page that a host draws: as far on as the boxes
-    /// are scrolled that it is in and the target is not. On a page of the WPT runner it is where the layout has it.
-    /// </summary>
-    private AnchorInfo AsScrolledFor(DomElement target, AnchorInfo anchor)
-    {
-        if (_anchorPassRoot is null || anchor.SourceElement is not { } source)
-            return anchor;
-
-        ComputeInterveningScrollOffset(source, target, out var left, out var top);
-        return anchor with { Left = anchor.Left - left, Top = anchor.Top - top };
-    }
-
-    /// <summary>
     /// Resolves <c>anchor-size()</c> function calls in CSS properties and inline
     /// styles, replacing them with computed pixel values from the anchor element's
     /// dimensions.
@@ -256,8 +365,8 @@ public sealed partial class DomBridge
         Dictionary<string, AnchorInfo> anchorRegistry)
     {
         // Get implicit anchor name from position-anchor.
-        string? implicitAnchor = cssProps.GetValueOrDefault("position-anchor") ??
-                                 BakedInlineStyle(element).GetValueOrDefault("position-anchor");
+        string? implicitAnchor = BakedInlineStyle(element).GetValueOrDefault("position-anchor") ??
+                                 cssProps.GetValueOrDefault("position-anchor");
 
         // The anchor's registered geometry is in used (already-zoomed) pixels when it comes from the
         // real layout box (TryGetAnchorLayoutBox / shared geometry). The resolved anchor-size() length
@@ -290,9 +399,7 @@ public sealed partial class DomBridge
         foreach (var kv in cssProps)
         {
             if (kv.Value.Contains("anchor-size(", StringComparison.OrdinalIgnoreCase))
-            {
-                BakedInlineStyle(element)[kv.Key] = ResolveValue(kv.Value);
-            }
+                BakeAnchorSize(element, kv.Key, ResolveValue(kv.Value));
         }
 
         // Resolve in existing inline styles.
@@ -300,9 +407,7 @@ public sealed partial class DomBridge
         foreach (var key in inlineKeys)
         {
             if (BakedInlineStyle(element)[key].Contains("anchor-size(", StringComparison.OrdinalIgnoreCase))
-            {
-                BakedInlineStyle(element)[key] = ResolveValue(BakedInlineStyle(element)[key]);
-            }
+                BakeAnchorSize(element, key, ResolveValue(BakedInlineStyle(element)[key]));
         }
     }
 
@@ -316,7 +421,7 @@ public sealed partial class DomBridge
     /// <summary>
     /// Whether an element's <c>anchor()</c> insets are the MVP subset the engine's native
     /// placement post-pass reproduces, so the bridge can hand them off instead of
-    /// pre-baking (see <see cref="Broiler.Layout.Engine.CssBox.TryApplyAnchorInsetPlacement"/>).
+    /// pre-baking (see <see cref="Broiler.Layout.Engine.CssBox.AnchoredPlace"/>).
     /// Requires: every <c>anchor()</c> reference is in a physical inset (<c>left</c>/<c>right</c>/
     /// <c>top</c>/<c>bottom</c>) and names a registered, accessible anchor; no <c>anchor-size()</c>;
     /// opposing insets on an axis only over a childless <c>auto</c> or an intrinsic-keyword length;
@@ -434,7 +539,7 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// Whether an anchor()-inset box's <c>position-try</c> is the subset the engine's native
-    /// fallback pass (<c>CssBox.TryApplyPositionTryFallback</c>) reproduces exactly, so the
+    /// fallback pass (<c>CssBox.AnchoredPlace</c>) reproduces exactly, so the
     /// bridge can hand off the box (base + fallback) instead of pre-baking it. Requires: the
     /// parsed <c>@position-try</c> rules are available to the engine and every referenced
     /// fallback name resolves to one; and a base size the engine can reproduce for its overflow
@@ -564,7 +669,7 @@ public sealed partial class DomBridge
     /// and <c>anchor()</c> (in a physical inset) is the MVP subset the engine reproduces exactly.
     /// The engine's post-pass sizes the box
     /// (<c>TryApplyNativeAnchorSizing</c>) <em>before</em> it places it
-    /// (<c>TryApplyAnchorInsetPlacement</c>), so a right/bottom inset repositions against the
+    /// (<c>CssBox.AnchoredPlace</c>), so a right/bottom inset repositions against the
     /// resolved size — the two pure passes compose with no engine change. Neither pure gate
     /// admits the combined box (each excludes the other function), so this is the single seam
     /// that hands both halves off together. Requires the intersection of both pure MVP subsets:

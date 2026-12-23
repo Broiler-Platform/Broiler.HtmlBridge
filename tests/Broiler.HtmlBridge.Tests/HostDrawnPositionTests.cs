@@ -6,8 +6,9 @@ namespace Broiler.HtmlBridge.Tests;
 /// </summary>
 /// <remarks>
 /// A host scrolls the page as a whole, and draws from markup that says where the boxes and the frames in it are scrolled
-/// to (<see cref="ScrolledMarkupTests"/>). It lets nothing stick to the window, and leaves what is fixed in that where it
-/// is. A press has to go to what the user sees. One of these counts the layouts, so they run apart from every other test
+/// to (<see cref="ScrolledMarkupTests"/>). It leaves what is fixed in the window where it is, holds what sticks to that, and
+/// has a menu go with its button (<see cref="ScrolledWindowTests"/>, by what the layout engine says of these). A press has
+/// to go to what the user sees. One of these counts the layouts, so they run apart from every other test
 /// (<see cref="RetainedLayoutCollection"/>).
 /// </remarks>
 [Collection(nameof(RetainedLayoutCollection))]
@@ -15,7 +16,7 @@ public class HostDrawnPositionTests
 {
     /// <summary>
     /// A press on something in a box or a frame that a script has scrolled goes to what is drawn there, which is what that
-    /// is scrolled to, and says where in it it is. What sticks to the window is drawn where it is laid out.
+    /// is scrolled to, and says where in it it is. What sticks to the window is pressed there.
     /// </summary>
     [Fact]
     public void APressGoesToWhatIsDrawn()
@@ -35,7 +36,8 @@ public class HostDrawnPositionTests
         Assert.Equal("j 5,85", page.Click(15, 815).Notes());
         Assert.Equal("d j", page.Ask("nameOf(document.elementFromPoint(15, 115)) + ' ' + nameOf($('f').contentDocument.elementFromPoint(5, 15))"));
 
-        // The user scrolls back up. The host draws the button where it is laid out, and so it is for a script.
+        // The button is held at the top of the window, as a script has been told, until the user scrolls back up.
+        Assert.Equal("s 5,5", page.Click(15, 405).Notes());
         page.Do("scrollTo(0, 200)");
         Assert.Equal("s 5,5 s 100", page.Click(15, 305).Notes() + " " + page.Ask("top($('s'))"));
     }
@@ -57,9 +59,9 @@ public class HostDrawnPositionTests
     }
 
     /// <summary>
-    /// A script is told that the menu of a button is at the button wherever the page is scrolled, as in Chromium. A host
-    /// draws it as far from the top of the window as it is laid out from the top of the page, as all that is fixed there,
-    /// and that is where it is pressed.
+    /// The menu of a button is at the button wherever the page is scrolled, as in Chromium: for a script, and where a host
+    /// draws it, so that it is pressed there. It was pressed as far from the top of the window as it is laid out from the top
+    /// of the page.
     /// </summary>
     [Fact]
     public void AMenuOnAScrolledPage()
@@ -70,7 +72,8 @@ public class HostDrawnPositionTests
         page.Do("$('a').click(); scrollTo(0, 400); $('k').addEventListener('mousedown', function (e) { note(e.offsetX + ',' + e.offsetY); })");
 
         Assert.Equal("100 140", page.Ask("$('a').getBoundingClientRect().top + ' ' + $('k').getBoundingClientRect().top"));
-        Assert.Equal("5,10", page.Press(105, 950).Notes());
+        Assert.Equal("5,10", page.Press(105, 550).Notes());
+        Assert.Equal("", page.Press(105, 950).Notes());
     }
 
     /// <summary>A host puts its editor on the field with the focus. One that is fixed in the window is as far down the page as that is scrolled.</summary>

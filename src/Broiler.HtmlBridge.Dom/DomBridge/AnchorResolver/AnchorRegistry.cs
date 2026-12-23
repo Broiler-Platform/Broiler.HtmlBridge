@@ -32,12 +32,20 @@ public sealed partial class DomBridge
             if (box != null)
             {
                 var info = box with { SourceElement = el };
-                registry[anchorName] = info;
-                layoutAnchors.Register(anchorName, new AnchorRect(info.Left, info.Top, info.Width, info.Height), info);
+                foreach (var name in AnchorNamesIn(anchorName))
+                {
+                    registry[name] = info;
+                    layoutAnchors.Register(name, new AnchorRect(info.Left, info.Top, info.Width, info.Height), info);
+                }
             }
         }
         _layoutAnchors = layoutAnchors;
     }
+
+    /// <summary>The names that an <c>anchor-name</c> gives, which can be several.</summary>
+    private static IEnumerable<string> AnchorNamesIn(string? anchorName) =>
+        anchorName?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Where(static name => name.StartsWith("--", StringComparison.Ordinal)) ?? [];
 
     /// <summary>
     /// Resolves the anchor a positioned element binds to for a given <c>anchor-name</c>
@@ -433,6 +441,17 @@ public sealed partial class DomBridge
         foreach (var child in SnapshotChildren(el))
             CollectPositionTryRulesFromTree(child, result);
     }
+
+    /// <summary>Whether <paramref name="root"/> or anything in it has <c>position-try-fallbacks</c>.</summary>
+    private bool HasFallbacks(DomElement root) => root.InclusiveDescendants().OfType<DomElement>().Any(element =>
+        HasFallbacks(CollectMatchedRuleProperties(element)) ||
+        IsListOfFallbacks(BakedInlineStyle(element).GetValueOrDefault("position-try-fallbacks") ?? BakedInlineStyle(element).GetValueOrDefault("position-try")));
+
+    private static bool HasFallbacks(Dictionary<string, string> style) =>
+        IsListOfFallbacks(style.GetValueOrDefault("position-try-fallbacks") ?? style.GetValueOrDefault("position-try"));
+
+    private static bool IsListOfFallbacks(string? value) => value?.Trim().ToLowerInvariant() is not (null or "" or "none" or "normal");
+
     /// <summary>
     /// For elements with <c>position-try-fallbacks</c>, checks whether
     /// the base style overflows the containing block and applies the first
@@ -485,8 +504,6 @@ public sealed partial class DomBridge
     private void TryApplyFallback(DomElement element, Dictionary<string, string> baseProps, Dictionary<string, AnchorInfo> anchorRegistry,
         Dictionary<string, IReadOnlyDictionary<string, string>> positionTryRules, string fallbackList)
     {
-        anchorRegistry = anchorRegistry.ToDictionary(anchor => anchor.Key, anchor => AsScrolledFor(element, anchor.Value), anchorRegistry.Comparer);
-
         // Get the containing block dimensions.
         double cbWidth = FindContainingBlockWidth(element);
         double cbHeight = FindContainingBlockHeight(element);

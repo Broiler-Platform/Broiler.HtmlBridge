@@ -102,9 +102,10 @@ public class TopLayerRenderTests
     }
 
     /// <summary>
-    /// A box placed by <c>anchor()</c> is baked against its anchor -- here a declared 80x30 box at (100, 100) --
-    /// and a popover with <c>position-area</c> and a named anchor is left, its CSS intact, to the renderer, which
-    /// places it (Broiler.HTML's <c>PlacesAnchoredBoxes</c>; Broiler.Layout's anchor placement).
+    /// A box placed by <c>anchor()</c> and a popover with <c>position-area</c> and a named anchor are left, their CSS
+    /// intact, to the renderer, which places them (Broiler.HTML's <c>PlacesAnchoredBoxes</c>; Broiler.Layout's anchor
+    /// placement), and does so again wherever the page is scrolled to. The first was baked against its anchor, with
+    /// a <c>top</c> and a <c>left</c> in pixels, and stayed there in the window when the anchor went away with the page.
     /// </summary>
     [Fact]
     public void AnAnchoredBoxIsPlacedByItsAnchor()
@@ -124,9 +125,8 @@ public class TopLayerRenderTests
 
         var html = session.CurrentHtml();
 
-        var q = Attribute(Tag(html, "q"), "style") ?? string.Empty;
-        Assert.True(q.Contains("top: 130px", StringComparison.Ordinal), html);
-        Assert.Contains("left: 100px", q, StringComparison.Ordinal);
+        Assert.Contains("top: anchor(--a bottom); left: anchor(--a left)", html, StringComparison.Ordinal);
+        Assert.Null(Attribute(Tag(html, "q"), "style"));
 
         var p = Attribute(Tag(html, "p"), "style") ?? string.Empty;
         Assert.False(p.Contains("top:", StringComparison.Ordinal), html);
@@ -185,6 +185,50 @@ public class TopLayerRenderTests
         Assert.Contains("position-anchor: --menu-button", Attribute(Tag(html, "pi"), "style") ?? string.Empty, StringComparison.Ordinal);
         Assert.DoesNotContain("broiler-implicit", html, StringComparison.Ordinal);
         Assert.DoesNotContain("position-anchor", Attribute(Tag(html, "own"), "style") ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Where a style sheet gives all buttons of a page the same name, each popover is anchored to its own button all the same:
+    /// that gets a name of its own besides. So does one in a component, whose name means nothing to a popover outside of that.
+    /// Every menu was at the last button.
+    /// </summary>
+    [Theory]
+    [InlineData("<button id=\"inv\" popovertarget=\"pi\">menu</button><button id=\"other\">menu</button><div id=\"pi\" popover>items</div>", "document.getElementById('inv').click()")]
+    [InlineData("<button id=\"other\">menu</button><div id=\"h\"></div><div id=\"pi\" popover>items</div>",
+        "var tree = document.getElementById('h').attachShadow({ mode: 'open' }); tree.innerHTML = '<style>button { anchor-name: --menu-button }</style><button id=\"inv\">menu</button>'; document.getElementById('pi').showPopover({ source: tree.getElementById('inv') })")]
+    public void EachPopoverIsAnchoredToItsOwnButton(string body, string show)
+    {
+        using var session = Start(
+            show + ";", $"<style>button {{ anchor-name: --menu-button }} #pi {{ position-area: bottom; margin: 0 }}</style>{body}",
+            new Dictionary<string, RectangleF> { ["inv"] = new(100, 100, 80, 30), ["other"] = new(100, 200, 80, 30) });
+
+        var html = session.CurrentHtml();
+
+        Assert.Contains("position-anchor: --broiler-implicit-anchor-1", Attribute(Tag(html, "pi"), "style") ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("anchor-name: --menu-button, --broiler-implicit-anchor-1", Attribute(Tag(html, "inv"), "style") ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// An <c>anchor()</c> means nothing to a box that is not absolutely positioned: it comes to its fallback, or to
+    /// <c>auto</c>. The renderer does not know, so the drawn page says it. An anchor can have several names, and lends its size
+    /// by each.
+    /// </summary>
+    [Fact]
+    public void WhatStaysInTheFlowHasNoAnchor()
+    {
+        using var session = Start(
+            string.Empty,
+            "<style>#anc { anchor-name: --x, --y } #s { position: sticky; top: anchor(--x bottom, 42px) } #r { position: relative; top: anchor(--x bottom) }" +
+            " #q { position: absolute; top: anchor(--x bottom); left: 0; width: anchor-size(--y width) }</style>" +
+            "<div id=\"anc\">anchor</div><div id=\"s\">x</div><div id=\"r\">x</div><div id=\"q\">x</div>",
+            new Dictionary<string, RectangleF> { ["anc"] = new(100, 100, 80, 30), ["s"] = new(0, 130, 80, 30), ["r"] = new(0, 160, 80, 30), ["q"] = new(0, 0, 20, 10) });
+
+        var html = session.CurrentHtml();
+
+        Assert.Contains("top: 42px", Attribute(Tag(html, "s"), "style") ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("top: auto", Attribute(Tag(html, "r"), "style") ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("width: 80px", Attribute(Tag(html, "q"), "style") ?? string.Empty, StringComparison.Ordinal);
+        Assert.DoesNotContain("top:", Attribute(Tag(html, "q"), "style") ?? string.Empty, StringComparison.Ordinal);
     }
 
     /// <summary>A modal dialog in a frame is a top-layer box of the frame's, over the scrim, in the markup the frame is rendered from.</summary>

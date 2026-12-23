@@ -160,7 +160,7 @@ public sealed partial class DomBridge
 
         // 3a2. align-self/justify-self: anchor-center on elements with position-anchor but no
         //      position-area is centred natively by the engine post-pass
-        //      (CssBox.TryApplyAnchorCenter), so the align-self/justify-self + position-anchor
+        //      (CssBox.AnchoredPlace), so the align-self/justify-self + position-anchor
         //      CSS reaches the render un-baked — the bridge does not pre-bake it.
 
         // 3b. Resolve position-try-fallbacks for elements whose base
@@ -473,15 +473,21 @@ public sealed partial class DomBridge
     /// that are thrown away with it, and the page is untouched.
     /// </para>
     /// <para>
-    /// <b>The renderer places most anchored boxes itself</b>: the window turns on the layout engine's anchor
+    /// <b>The renderer places anchored boxes itself</b>: the window turns on the layout engine's anchor
     /// placement (Broiler.HTML's <c>PlacesAnchoredBoxes</c>) for what it draws and for the geometry its
-    /// scripts read, and <see cref="IsMvpNativeAnchorBox"/> leaves those boxes to it. What this adds is what
-    /// the engine cannot know: which elements are in the top layer, and a showing popover's implicit anchor
-    /// (<see cref="NameImplicitAnchors"/>). Neither needs geometry, so both are written into every projection,
-    /// the one a geometry snapshot lays out included -- a script reading a modal dialog's or an anchored
-    /// popover's box gets the box that is drawn. The bakes of the boxes the engine does not place, and the
-    /// backdrops, read geometry, so they are written only into a projection that is drawn: in a geometry
-    /// snapshot's (<see cref="_layoutGeometryPassActive"/>) they would ask for the snapshot being built.
+    /// scripts read. It has to, as the window is scrolled without new markup: what goes with a button on the
+    /// page is somewhere else then, or on the other side of that
+    /// (<see cref="Broiler.Layout.Engine.CssBox.AnchoredPlace"/>). A menu whose place was written into the
+    /// markup stayed where the button had been. What this adds is what the engine cannot know: which elements
+    /// are in the top layer, a showing popover's implicit anchor (<see cref="NameImplicitAnchors"/>), and by
+    /// which of its fallbacks a box is placed (<see cref="StampOptionsInUse"/>). None of these needs a new
+    /// layout, so all are written into every projection, the one a geometry snapshot lays out included -- a
+    /// script reading a modal dialog's or an anchored popover's box gets the box that is drawn. The sizes that
+    /// a box with content has by an anchor, the insets of one whose anchor is none by the rules of the top
+    /// layer, and the backdrops, read geometry, so they are found out only for a projection that is drawn: in a
+    /// geometry snapshot's (<see cref="_layoutGeometryPassActive"/>) they would ask for the snapshot being
+    /// built. That has the sizes of the last one that was drawn, for a press to find all of a menu that is as
+    /// wide as its button.
     /// </para>
     /// <para>
     /// Only when the page has a top-layer element or mentions anchor positioning. The rest of
@@ -513,7 +519,11 @@ public sealed partial class DomBridge
                 NameImplicitAnchors(projectedRoot);
 
             if (!drawn)
+            {
+                StampAnchorSizes();
+                StampOptionsInUse();
                 return;
+            }
 
             var anchorRegistry = new Dictionary<string, AnchorInfo>(StringComparer.Ordinal);
             var positionTryRules = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
@@ -522,25 +532,14 @@ public sealed partial class DomBridge
                 BuildAnchorRegistry(anchorRegistry);
                 BuildInlineAnchorRegistry(anchorRegistry);
                 positionTryRules = ParsePositionTryRules();
+                var sizesBefore = _anchorSizes;
+                _anchorSizes = new(ReferenceEqualityComparer.Instance);
                 ResolveAnchorFunctions(projectedRoot, anchorRegistry, positionTryRules);
+                if (!HasSameAnchorSizes(sizesBefore))
+                    DropRetainedGeometrySnapshot();
 
-                var scrollContainersNeedingRelative = new HashSet<DomElement>();
-                var deferredDomMoves = new List<(DomElement element, DomElement oldParent, DomElement newParent)>();
-                ResolvePositionAreaValues(projectedRoot, anchorRegistry, scrollContainersNeedingRelative, deferredDomMoves);
-                ResolvePositionTryFallbacks(projectedRoot, anchorRegistry, positionTryRules);
-
-                foreach (var (el, oldParent, newParent) in deferredDomMoves)
-                {
-                    RemoveChildFrom(oldParent, el);
-                    newParent.AppendChild(el);
-                }
-
-                foreach (var sc in scrollContainersNeedingRelative)
-                {
-                    var position = GetComputedProps(sc).GetValueOrDefault("position");
-                    if (position is not ("relative" or "absolute" or "fixed" or "sticky"))
-                        BakedInlineStyle(sc)["position"] = "relative";
-                }
+                if (HasFallbacks(projectedRoot) && AnchoredBoxes is not null)
+                    StampOptionsInUse();
             }
 
             if (hasTopLayer)
@@ -560,20 +559,22 @@ public sealed partial class DomBridge
     /// <summary>
     /// CSS Anchor Positioning's implicit anchor element: a showing popover's invoker -- the
     /// <c>popovertarget</c> button that showed it, or <c>showPopover()</c>'s <c>source</c> -- anchors it
-    /// when its <c>position-anchor</c> is <c>auto</c>, the initial value. The engine knows nothing of
-    /// invokers, so the projection names the anchor: the popover's copy takes the invoker's first
-    /// <c>anchor-name</c> as its <c>position-anchor</c>, or one minted for it, which the invoker's copy
-    /// then carries.
+    /// when its <c>position-anchor</c> is <c>auto</c>, and with the initial value, <c>normal</c>, when it has a
+    /// <c>position-area</c>. The engine knows nothing of invokers, so the projection names the anchor: the
+    /// popover's copy takes an <c>anchor-name</c> that the invoker alone has as its <c>position-anchor</c>, or
+    /// one minted for it, which the invoker's copy then carries.
     /// </summary>
     /// <remarks>Chromium (measured): a popover with <c>position-area: bottom</c>
     /// and no anchor of its own sits under the button that showed it, and at (0, 0) when a script showed it
-    /// with no source.</remarks>
+    /// with no source. An <c>anchor()</c> alone does not take that for its anchor: one without a name comes to
+    /// nothing, and what is placed by one with a name stays in the window when the page is scrolled.</remarks>
     private void NameImplicitAnchors(DomElement projectedRoot)
     {
         if (_renderProjectionTargets is not { } projected)
             return;
 
         var count = 0;
+        List<(DomElement Element, string Name)>? named = null;
         foreach (var element in projectedRoot.InclusiveDescendants().OfType<DomElement>())
         {
             if (!_popoverShowings.TryGetValue(ResolveRenderSource(element), out var showing) ||
@@ -583,28 +584,40 @@ public sealed partial class DomBridge
                 continue;
             }
 
-            var declared = BakedInlineStyle(element).GetValueOrDefault("position-anchor") ??
-                           CollectMatchedRuleProperties(element).GetValueOrDefault("position-anchor");
-            if (!string.IsNullOrWhiteSpace(declared) &&
-                !declared.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase))
-            {
+            if (!TakesInvokerForAnchor(Declared(element, "position-anchor"), Declared(element, "position-area")))
                 continue;
-            }
 
-            var invokerNames = BakedInlineStyle(projectedInvoker).GetValueOrDefault("anchor-name") ??
-                               CollectMatchedRuleProperties(projectedInvoker).GetValueOrDefault("anchor-name");
-            var name = invokerNames?.Split(',')[0].Trim() is { Length: > 2 } first && first.StartsWith("--", StringComparison.Ordinal)
-                ? first
-                : null;
-            if (name is null)
+            // The button's own name does if nothing else of the page has it. A style sheet can give one to all
+            // buttons, and that of one in a component means nothing outside of it.
+            named ??= [.. from other in projectedRoot.InclusiveDescendants().OfType<DomElement>()
+                          from name in AnchorNamesIn(Declared(other, "anchor-name"))
+                          select (other, name)];
+            var own = AnchorNamesIn(Declared(projectedInvoker, "anchor-name")).ToList();
+            var lent = own.FirstOrDefault(name => named.FindAll(other => other.Name == name) is [var only] && ReferenceEquals(only.Element, projectedInvoker));
+            if (lent is null)
             {
-                name = $"--broiler-implicit-anchor-{++count}";
-                BakedInlineStyle(projectedInvoker)["anchor-name"] = name;
+                lent = $"{Broiler.Layout.Engine.CssBox.ImplicitAnchorPrefix}{++count}";
+                BakedInlineStyle(projectedInvoker)["anchor-name"] = string.Join(", ", [.. own, lent]);
             }
 
-            BakedInlineStyle(element)["position-anchor"] = name;
+            BakedInlineStyle(element)["position-anchor"] = lent;
         }
+
+        string? Declared(DomElement element, string property) =>
+            BakedInlineStyle(element).GetValueOrDefault(property) ?? CollectMatchedRuleProperties(element).GetValueOrDefault(property);
     }
+
+    /// <summary>
+    /// Whether a popover with this <c>position-anchor</c> and <c>position-area</c> has the button that showed it
+    /// for its anchor.
+    /// </summary>
+    private static bool TakesInvokerForAnchor(string? positionAnchor, string? positionArea) =>
+        positionAnchor?.Trim().ToLowerInvariant() switch
+        {
+            "auto" => true,
+            null or "" or "normal" => positionArea?.Trim().ToLowerInvariant() is not (null or "" or "none"),
+            _ => false,
+        };
 
     /// <summary>Whether anything under <paramref name="root"/> is in the top layer: an open modal dialog, a showing popover, a fullscreen element.</summary>
     private bool HasTopLayerElement(DomElement root)

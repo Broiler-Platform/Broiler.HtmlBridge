@@ -54,7 +54,11 @@ public sealed partial class DomBridge
     /// estimators they used to fall back to are gone. Active only when
     /// <see cref="DomBridgeUtils.UseSharedLayoutGeometry"/> is set; the live entry points gate on that.
     /// </summary>
-    private bool TryGetSharedLayoutGeometry(DomElement element, out BoxGeometry geometry)
+    private bool TryGetSharedLayoutGeometry(DomElement element, out BoxGeometry geometry) =>
+        SharedLayoutGeometry().TryGetValue(ResolveRenderSource(element), out geometry);
+
+    /// <summary>The current pass's snapshot, which is laid out for the first one that asks.</summary>
+    private IReadOnlyDictionary<DomElement, BoxGeometry> SharedLayoutGeometry()
     {
         // The lazy build must run marked as a geometry pass, exactly as WithLayoutGeometryCache
         // marks its own. Building the snapshot creates a render projection, and that projection
@@ -84,7 +88,7 @@ public sealed partial class DomBridge
             }
         }
 
-        return snapshot.TryGetValue(ResolveRenderSource(element), out geometry);
+        return snapshot;
     }
 
     /// <summary>
@@ -210,6 +214,7 @@ public sealed partial class DomBridge
         if (_retainedGeometry is { } retained && retained.Key == CurrentLayoutSnapshotKey())
             return retained.Snapshot;
 
+        SettleByLastLayout();
         var snapshot = BuildSharedGeometrySnapshot();
         _retainedGeometry = new RetainedGeometry(CurrentLayoutSnapshotKey(), snapshot);
         return snapshot;
@@ -263,11 +268,15 @@ public sealed partial class DomBridge
                         var source = projection.SourceFor(projectedContainer) ?? projectedContainer;
                         return ResolveContentDocumentForRender(source);
                     });
-                var sourceGeometry = new Dictionary<DomElement, BoxGeometry>(ReferenceEqualityComparer.Instance);
+                var sourceGeometry = new LaidOutPage();
                 foreach (var (projectedElement, geometry) in projectedGeometry)
                 {
                     if (projection.SourceFor(projectedElement) is { } source)
+                    {
                         sourceGeometry[source] = geometry;
+                        if (geometry.Anchored is { } place)
+                            sourceGeometry.Anchored[source] = (place, ElementOf(place.Anchor));
+                    }
                     else if (!ReferenceEquals(projectedElement.OwnerDocument, projection.Document))
                         // Nested-document geometry is keyed by the resolver's canonical content
                         // document, not by the outer projection. Preserve those live subdocument
@@ -279,6 +288,13 @@ public sealed partial class DomBridge
             finally
             {
                 Broiler.Layout.Engine.NativeAnchorPlacement.VisualViewportScale = previousVisualViewportScale;
+            }
+
+            DomElement? ElementOf(Broiler.Layout.Engine.CssBox? box)
+            {
+                while (box is { SourceElement: null })
+                    box = box.ParentBox;
+                return box?.SourceElement is { } projected ? projection.SourceFor(projected) : null;
             }
         }
         catch

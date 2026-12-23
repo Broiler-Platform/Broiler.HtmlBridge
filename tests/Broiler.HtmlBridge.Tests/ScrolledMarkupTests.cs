@@ -195,14 +195,16 @@ public class ScrolledMarkupTests
     }
 
     /// <summary>
-    /// What an anchor places the engine places when everything has moved. That goes for both axes with an inset where one
-    /// is an <c>anchor()</c>, and for an axis alone where the box is centered on its anchor.
+    /// What an anchor places the engine places when everything has moved. That goes for each axis with an inset, also when the
+    /// anchor has a say on the other one alone, and for what has several places to choose from.
     /// </summary>
     [Theory]
     [InlineData("top: anchor(bottom); left: 20px", "top: anchor(bottom); left: 20px")]
     [InlineData("top: anchor(bottom)", "top: anchor(bottom); margin-left: calc(0px + 50px) !important; margin-right: calc(0px + -50px) !important")]
-    [InlineData("top: 0; bottom: 0; align-self: anchor-center; left: 20px", "top: 0; bottom: 0; align-self: anchor-center; left: calc(20px + 50px) !important")]
+    [InlineData("top: 0; bottom: 0; align-self: anchor-center; left: 20px", "top: 0; bottom: 0; align-self: anchor-center; left: 20px")]
+    [InlineData("top: 0; bottom: 0; align-self: anchor-center", "top: 0; bottom: 0; align-self: anchor-center; margin-left: calc(0px + 50px) !important; margin-right: calc(0px + -50px) !important")]
     [InlineData("position-area: bottom", "position-area: bottom")]
+    [InlineData("top: 60px; left: 20px; position-try-fallbacks: bottom", "top: 60px; left: 20px; position-try-fallbacks: bottom")]
     public void WhatAnAnchorPlacesIsLeftAlone(string placed, string expected)
     {
         const string by = "position: absolute; position-anchor: --a; ";
@@ -215,26 +217,35 @@ public class ScrolledMarkupTests
     }
 
     /// <summary>
-    /// What the engine does not place by its anchor, the page that is drawn does, in pixels: beside where the anchor is
-    /// scrolled to, and on the other side of it when there is no room there.
+    /// The engine places it beside where the anchor is scrolled to, and on the other side of it when there is no room there,
+    /// so that the page that is drawn gives it no place in pixels. Nor does what is around both become its container: an
+    /// absolute box would be cut off by that, and others in it be somewhere else.
     /// </summary>
+    /// <remarks>Where it is then is for <see cref="ScrolledWindowTests"/>.</remarks>
     [Theory]
-    [InlineData(300, "position-area: bottom span-right; position-try-fallbacks: flip-block", "320px 50px", "120px 20px")]
-    [InlineData(300, "top: calc(anchor(bottom) + 5px); left: anchor(left); position-try-fallbacks: flip-block", "calc(320px + 5px) 50px", "calc(120px + 5px) 20px")]
-    [InlineData(940, "top: anchor(bottom); left: anchor(left); position-try-fallbacks: --above", "960px 50px", "680px 20px")]
-    public void WhatThePageHasPlacedByAnAnchorGoesWithIt(int anchorTop, string placed, string atRest, string scrolled)
+    [InlineData("position-area: bottom span-right; position-try-fallbacks: flip-block")]
+    [InlineData("top: calc(anchor(bottom) + 5px); left: anchor(left); position-try-fallbacks: flip-block")]
+    [InlineData("top: anchor(bottom); left: anchor(left); position-try-fallbacks: --above")]
+    public void WhereAnAnchorHasItIsForTheEngineToSay(string placed)
     {
-        using var page = Page(
-            "<div id=\"b\" style=\"overflow: hidden; position: static\"><button id=\"a\" style=\"position: static; anchor-name: --a\">x</button><div id=\"fill\" style=\"position: static\"></div></div><div id=\"m\"></div>",
-            $"b 0,100,400,300 a 50,{anchorTop},100,20 fill 0,100,900,2000",
-            head: $"<style>#m {{ position: fixed; position-anchor: --a; width: 50px; height: 60px; {placed} }} @position-try --above {{ top: auto; bottom: anchor(top) }}</style>");
-        Assert.Equal(atRest, Place());
+        foreach (var position in new[] { "fixed", "absolute" })
+        {
+            using var page = Page(
+                "<div id=\"b\" style=\"overflow: hidden; position: static\"><button id=\"a\" style=\"position: static; anchor-name: --a\">x</button><div id=\"m\"></div><div id=\"fill\" style=\"position: static\"></div></div>",
+                "b 0,100,400,300 a 50,300,100,20 fill 0,100,900,2000",
+                head: $"<style>#m {{ position: {position}; position-anchor: --a; width: 50px; height: 60px; {placed} }} @position-try --above {{ top: auto; bottom: anchor(top) }}</style>");
+            AssertLeftAlone(page);
 
-        page.Do("$('b').scrollTo(30, 200)");
+            page.Do("$('b').scrollTo(30, 200)");
 
-        Assert.Equal(scrolled, Place());
+            AssertLeftAlone(page);
+        }
 
-        string Place() => string.Join(' ', from side in (string[])["top", "left"] select Style(page, "m").Split("; ").Single(declaration => declaration.StartsWith($"{side}: ", StringComparison.Ordinal))[(side.Length + 2)..]);
+        static void AssertLeftAlone(ComponentPage page)
+        {
+            Assert.Equal("", Style(page, "m"));
+            Assert.DoesNotContain("position: relative", Drawn(page), StringComparison.Ordinal);
+        }
     }
 
     /// <summary>The copy that a view transition animates of something in a scrolled box starts over that, where the user sees it, and so does that of what is anchored to it.</summary>
