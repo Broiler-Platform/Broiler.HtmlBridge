@@ -74,7 +74,7 @@ public class StuckAndAnchoredPressTests
     }
 
     /// <summary>Where the page and a box are scrolled to after each turn of the wheel, down over a point of the window.</summary>
-    private static string Turned(ComponentPage page, string id, params (double X, double Y, double Down)[] turns) =>
+    private static string AfterTurns(ComponentPage page, string id, params (double X, double Y, double Down)[] turns) =>
         string.Join(" | ", turns.Select(turn => page.Wheel(turn.X, turn.Y, 0, turn.Down).Ask($"at('{id}')")));
 
     // ── What sticks to the window ────────────────────────────────────────────
@@ -199,7 +199,10 @@ public class StuckAndAnchoredPressTests
         Assert.Equal("m 5,10 d 5,185 e 5,5 i 5,5", string.Join(' ', Pressed(page, 205, 60), Pressed(page, 405, 5), Pressed(page, 405, 25), Pressed(page, 615, 15)));
     }
 
-    /// <summary>The wheel scrolls a list in it where that is drawn, and the page beside it or once the list is at its end.</summary>
+    /// <summary>
+    /// The wheel scrolls a list in it where that is drawn, and the page beside it or once the list is at its end. The host is
+    /// told that place on the page, to move there what is in the list.
+    /// </summary>
     [Fact]
     public void AListInItIsScrolledByTheWheel()
     {
@@ -209,7 +212,8 @@ public class StuckAndAnchoredPressTests
             $"h {LaidOut(position)} b 400,300,100,50 d 400,300,1,140", (id, box) => id == "h" ? box with { Sticky = position } : box);
 
         Assert.Equal("400/60 | 400/90 | 460/90 | 520/90 | 520/30",
-            Turned(page.ScrollByUser(0, 400), "b", (450, 25, 60), (450, 25, 60), (450, 25, 60), (450, 100, 60), (450, 25, -60)));
+            AfterTurns(page.ScrollByUser(0, 400), "b", (450, 25, 60), (450, 25, 60), (450, 25, 60), (450, 100, 60), (450, 25, -60)));
+        Assert.Equal(new ScrolledPart(400, 520, 100, 50, 0, -60, false), page.Wheel(450, 25, 0, 60).Turned.Scrolled);
     }
 
     // ── What goes with an anchor ─────────────────────────────────────────────
@@ -283,7 +287,8 @@ public class StuckAndAnchoredPressTests
         page.Do("$('b').click()").ScrollByUser(0, 400);
 
         Assert.Equal("400/60 | 400/70 | 460/70 | 400/70 | 460/70 | 460/10",
-            Turned(page, "m", (150, 250, 60), (150, 250, 60), (150, 250, 60), (150, 250, -60), (150, 250, 60), (150, 190, -60)));
+            AfterTurns(page, "m", (150, 250, 60), (150, 250, 60), (150, 250, 60), (150, 250, -60), (150, 250, 60), (150, 190, -60)));
+        Assert.Equal(new ScrolledPart(100, 640, 200, 60, 0, -60, false), page.Wheel(150, 190, 0, 60).Turned.Scrolled);
     }
 
     /// <summary>
