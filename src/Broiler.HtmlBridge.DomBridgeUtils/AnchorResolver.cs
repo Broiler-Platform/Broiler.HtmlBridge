@@ -118,16 +118,19 @@ public static partial class DomBridgeUtils
             : null;
 
     /// <summary>
-    /// Resolves a CSS value that may be a percentage or a pixel length.
+    /// Resolves a CSS value that may be a percentage or a length, an em and a rem being
+    /// of the default font size (<see cref="ParseCssLengthToPixels"/>).
     /// Percentages are resolved against <paramref name="reference"/>.
-    /// Returns 0 for values that cannot be parsed.
+    /// Returns 0 for values that cannot be parsed, and for none.
     /// </summary>
-    internal static double ResolvePctOrPx(string value, double reference)
+    internal static double ResolvePctOrPx(string? value, double reference)
     {
         var pct = TryParsePercent(value);
         if (pct.HasValue)
             return reference * pct.Value / 100.0;
-        return TryParsePx(value) ?? 0;
+
+        var length = value is null ? 0 : ParseCssLengthToPixels(value);
+        return double.IsFinite(length) ? length : 0;
     }
 
     /// <summary>

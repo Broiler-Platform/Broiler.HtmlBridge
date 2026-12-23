@@ -26,6 +26,7 @@ public class AnchoredBoxContainerTests
     [InlineData("top: calc(anchor(--a bottom) + 8px); right: calc(anchor(--a right) - 8px)", "top: calc(170px + 8px); right: calc(824px - 8px)")]
     [InlineData("inset: 7px; top: anchor(--a bottom)", "top: 170px; right: 7px; bottom: 7px; left: 7px")]
     [InlineData("top: anchor(--a bottom); left: anchor(--a left); width: 60px; height: 620px; position-try-fallbacks: --up", "top: 90px; left: 120px; width: 60px; height: 50px")]
+    [InlineData("position-anchor: --a; position-area: bottom right; position-try-fallbacks: --up", "top: 170px; left: 200px; right: auto; bottom: auto")]
     public void AFixedBoxCountsFromTheWindow(string declarations, string expected) =>
         AssertDrawn(expected, Drawn($"#q {{ {declarations} }}", Card(Anchor + Box)));
 
@@ -118,6 +119,7 @@ public class AnchoredBoxContainerTests
     [Theory]
     [InlineData("top: anchor(--a bottom); left: anchor(--a left)", 60, "top: 130px; left: 120px")]
     [InlineData("top: anchor(--a bottom); left: anchor(--a left)", 30, "top: 140px; left: 120px")]
+    [InlineData("position-area: bottom", 60, "top: 130px; left: 130px; right: auto; bottom: auto")]
     public void AFixedBoxFollowsAnAnchorThatSticks(string declarations, int scrolled, string expected) =>
         AssertDrawn(
             expected,
@@ -139,6 +141,35 @@ public class AnchoredBoxContainerTests
         else
             Assert.DoesNotContain("left:", drawn, StringComparison.Ordinal);
     }
+
+    private const string Scrolled = "scrollTo(0, 60);";
+
+    /// <summary>
+    /// The layout engine places a box by its area where nothing is scrolled, and so it does not know where on a
+    /// scrolled page the anchor is. There the bridge places a fixed box, which keeps the size that it is laid out with:
+    /// its own unless the area decides it.
+    /// </summary>
+    [Theory]
+    [InlineData("bottom", "", "60,20", "top: 110px; left: 130px; right: auto; bottom: auto")]
+    [InlineData("top", "margin-bottom: 0.5rem", "60,20", "top: 52px; left: 130px; right: auto; bottom: auto")]
+    [InlineData("left", "width: 50px; box-sizing: border-box; padding: 5px", "50,30", "top: 80px; left: 70px; right: auto; bottom: auto")]
+    [InlineData("bottom", "top: 8px", "60,20", "top: 118px; left: 130px; right: auto; bottom: auto")]
+    [InlineData("bottom right", "width: 50%; box-sizing: border-box; padding: 5px", "412,30", "top: 110px; left: 200px; width: 412px; bottom: auto")]
+    [InlineData("top left", "width: 50%; margin: 5px", "60,20", "top: 50px; left: 50px; width: 60px; bottom: auto")]
+    [InlineData("bottom right", "place-self: stretch; margin: 5px; padding: 3px", "66,26", "top: 110px; left: 200px; width: 808px; height: 642px")]
+    [InlineData("bottom right", "place-self: stretch; box-sizing: border-box; padding: 3px", "66,26", "top: 110px; left: 200px; width: 824px; height: 658px")]
+    [InlineData("bottom right", "place-self: start stretch", "60,20", "top: 110px; left: 200px; width: 824px; bottom: auto")]
+    public void AFixedBoxIsPlacedByItsAreaOnAScrolledPage(string area, string declarations, string size, string expected) =>
+        AssertDrawn(
+            expected + "; position-area: none",
+            Drawn($"#q {{ position-anchor: --a; position-area: {area}; {declarations} }}", Card(Anchor + Box) + Tall, Scrolled, $"tall 0,340,1024,3000 q 0,0,{size}"));
+
+    /// <summary>The user agent's size of a popover is <c>fit-content</c>, which is not stretched over an area.</summary>
+    [Fact]
+    public void APopoverIsNotStretchedOverItsArea() =>
+        AssertDrawn(
+            "top: 110px; left: 200px; right: auto; bottom: auto",
+            Drawn("#q { position-anchor: --a; position-area: bottom right; place-self: stretch }", Card(Anchor + Popover) + Tall, Scrolled + "q.showPopover();", "tall 0,340,1024,3000"));
 
     /// <summary>Control: where nothing is scrolled the layout engine places the box, and nothing around it changes for that.</summary>
     [Fact]

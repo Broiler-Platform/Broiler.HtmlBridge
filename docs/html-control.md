@@ -121,9 +121,8 @@ and where the fix would go.
   placement takes (`IsMvpNativeAnchorBox`) is placed by the renderer, for what is drawn and for what a
   script measures. Any other is baked by `ResolveTopLayerAndAnchorsForRender`, and only into a page that
   is drawn: a geometry snapshot's projection has no bakes, so a script measures such a box where it
-  would stand with no anchor. The bake of an auto-sized `position-area` box also still stretches it over
-  its area, where Chromium gives it its content's size unless it stretches. Widening the engine's subset
-  closes both; baking into geometry snapshots would close the first only.
+  would stand with no anchor. Widening the engine's subset closes that, and so would baking into
+  geometry snapshots.
 - **An anchored box that is fixed, while the user scrolls.** `ScrollViewportTo` changes nothing in the page,
   so a host draws the page that it has, scrolled. A menu that is fixed in the window stays where it is then,
   and is at its button again when the page is drawn anew; Chromium moves it along.

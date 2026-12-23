@@ -16,8 +16,7 @@ namespace Broiler.HtmlBridge.Tests;
 /// Broiler-Platform/Broiler.CSS#153. A box stretched down from its anchor then seemed to have its <c>bottom</c>
 /// free, and came out too tall.
 /// </para>
-/// <para>Chromium, measured: every box is where these values put it, and as large. Of a box with an inset in
-/// its area only the size is asserted: the bridge does not move it by the inset, written out or not.</para>
+/// <para>Chromium, measured: every box is where these values put it, and as large.</para>
 /// </remarks>
 public class AnchoredBoxVariableTests
 {
@@ -33,8 +32,8 @@ public class AnchoredBoxVariableTests
     [InlineData(Area + "margin: 10%; border-left: 5px solid var(--color)", "top: 130px; left: 180px; width: 171px; height: 126px")]
     [InlineData(Area + "margin: 10%; border: solid teal; border-width: 0 0 0 var(--border)", "top: 130px; left: 180px; width: 171px; height: 126px")]
     [InlineData(Area + "padding: 10% var(--gap)", "top: 130px; left: 180px; width: 206px; padding-right: 7px; padding-left: 7px")]
-    [InlineData(Area + "inset: 5px var(--gap)", "width: 206px; height: 160px")]
-    [InlineData(Area + "width: var(--width)", "top: 130px; left: 180px; width: 60px; height: 170px")]
+    [InlineData(Area + "inset: 5px var(--gap)", "top: 135px; left: 187px; width: 206px; height: 160px")]
+    [InlineData(Area + "width: var(--width)", "top: 130px; left: 180px; right: auto; height: 170px")]
     public void ABoxTheBridgePlacesHasTheValuesOfItsVariables(string declarations, string expected)
     {
         AssertDrawn(expected, DrawnStyle(declarations));
