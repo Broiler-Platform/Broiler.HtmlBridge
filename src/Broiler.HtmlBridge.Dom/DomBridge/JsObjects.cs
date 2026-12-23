@@ -468,49 +468,60 @@ public sealed partial class DomBridge
     /// origin, and only a script running in that very document shares it. Treating an opaque side as
     /// "not cross-origin" handed the embedder a sandboxed frame's document whatever it had loaded --
     /// including a document a same-origin <c>src</c> had redirected to another site -- so adding
-    /// <c>sandbox</c> widened access instead of narrowing it. The one opaque document still judged by
-    /// its creator's origin is an unsandboxed <c>data:</c> one (<see cref="AccessOrigin"/>).
+    /// <c>sandbox</c> widened access instead of narrowing it. The one opaque document that another's
+    /// script may still reach is an unsandboxed <c>data:</c> one (<see cref="IsRefused"/>).
     /// </para>
     /// </remarks>
     private bool IsFrameDocumentCrossOrigin(DomElement container) =>
-        AreCrossOriginForAccess(FrameDocumentContext(container), CurrentScriptDocumentContext());
+        IsRefused(target: FrameDocumentContext(container), script: CurrentScriptDocumentContext());
 
     /// <summary>
-    /// Whether script of the document <paramref name="second"/> is refused access to the document
-    /// <paramref name="first"/>: they are not one document and their access origins differ.
-    /// </summary>
-    internal bool AreCrossOriginForAccess(Broiler.Net.Http.DocumentRequestContext first, Broiler.Net.Http.DocumentRequestContext second) =>
-        !ReferenceEquals(first, second) && !AccessOrigin(first).IsSameOrigin(AccessOrigin(second));
-
-    /// <summary>
-    /// The origin a document is judged by when another document's script reaches into it: its own,
-    /// except that an unsandboxed <c>data:</c> document is judged by its creator's.
+    /// Whether the script of the document <paramref name="script"/> is refused the document
+    /// <paramref name="target"/>: their origins differ, and <paramref name="target"/> is no <c>data:</c> frame of
+    /// that script's.
     /// </summary>
     /// <remarks>
-    /// A <c>data:</c> frame's origin is opaque, and HTML makes it cross-origin to the page that embeds
-    /// it. This bridge has always let a page read the <c>data:</c> frames it builds -- their markup is
-    /// the page's own, carried in the URL it wrote -- and much of its behaviour is exercised that way,
-    /// so that stays: the frame's cookies, its messages' origin and its requests keep the opaque
-    /// origin, only reading its DOM does not. A sandboxed <c>data:</c> frame gets no such allowance.
+    /// <para>
+    /// A <c>data:</c> document's origin is opaque, and HTML makes it cross-origin to the page that embeds it. This
+    /// bridge has always let a page read the <c>data:</c> frames it builds -- their markup is the page's own, carried
+    /// in the URL it wrote -- and much of its behaviour is exercised that way, so that stays, for whoever may read the
+    /// document around the frame. A sandboxed <c>data:</c> frame gets no such allowance.
+    /// </para>
+    /// <para>
+    /// <b>It goes one way.</b> A <c>data:</c> document's own script has its opaque origin here as for its cookies, its
+    /// requests and its messages, and reaches itself and the <c>srcdoc</c> and <c>about:blank</c> frames that share
+    /// that origin. It was judged by its creator's as well, so markup from anywhere that a page put in a <c>data:</c>
+    /// URL read the page, its storage and its other frames, ran <c>javascript:</c> URLs in it, and read any page of
+    /// its site that the frame embedded.
+    /// </para>
     /// </remarks>
-    private Broiler.Net.Sites.Origin AccessOrigin(Broiler.Net.Http.DocumentRequestContext context) =>
-        context.Parent is { } creator &&
-        string.Equals(context.DocumentUrl.Scheme, "data", StringComparison.OrdinalIgnoreCase) &&
-        !_sandboxedDocumentContexts.Contains(context)
-            ? AccessOrigin(creator)
-            : context.Origin;
+    internal bool IsRefused(Broiler.Net.Http.DocumentRequestContext target, Broiler.Net.Http.DocumentRequestContext script)
+    {
+        // From the document out through those whose data: frames it is in.
+        for (var document = target; ; document = document.Parent!)
+        {
+            if (ReferenceEquals(document, script) || document.Origin.IsSameOrigin(script.Origin))
+                return false;
+            if (!IsOpenToItsCreator(document))
+                return true;
+        }
+    }
 
     /// <summary>
-    /// Whether the document shown in <paramref name="window"/> -- the top window's or a frame's -- has a
-    /// different origin from the document whose script is running: what gates reading a window a
+    /// Whether <paramref name="document"/> is an unsandboxed <c>data:</c> one, or a <c>srcdoc</c> or
+    /// <c>about:blank</c> one in it, which has its URL.
+    /// </summary>
+    private bool IsOpenToItsCreator(Broiler.Net.Http.DocumentRequestContext document) =>
+        document.Parent is not null &&
+        string.Equals(document.DocumentUrl.Scheme, "data", StringComparison.OrdinalIgnoreCase) &&
+        !_sandboxedDocumentContexts.Contains(document);
+
+    /// <summary>
+    /// Whether the document shown in <paramref name="window"/> -- the top window's or a frame's -- is
+    /// refused to the script that is running (<see cref="IsRefused"/>): what gates reading a window a
     /// script was handed without asking a container for it (<c>MessageEvent.source</c>, a reference
     /// kept from before its frame navigated).
     /// </summary>
-    internal bool IsWindowCrossOriginToCurrentScript(JsValue window)
-    {
-        var shown = window.IsObject && _browsingContexts.TryGetSubWindowContainer(window, out var container)
-            ? FrameDocumentContext(container)
-            : TopDocumentContext;
-        return AreCrossOriginForAccess(shown, CurrentScriptDocumentContext());
-    }
+    internal bool IsWindowCrossOriginToCurrentScript(JsValue window) =>
+        IsRefused(target: DocumentContextOfWindow(window), script: CurrentScriptDocumentContext());
 }

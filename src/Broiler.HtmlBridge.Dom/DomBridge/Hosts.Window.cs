@@ -318,8 +318,8 @@ public sealed partial class DomBridge : IMessagingHost
             ? FrameDocumentContext(container).Origin.ToString()
             : null;
 
-    bool IMessagingHost.AreWindowsCrossOrigin(JsValue first, JsValue second) =>
-        AreCrossOriginForAccess(DocumentContextOfWindow(first), DocumentContextOfWindow(second));
+    bool IMessagingHost.IsWindowCrossOriginTo(JsValue window, JsValue reader) =>
+        IsRefused(target: DocumentContextOfWindow(window), script: DocumentContextOfWindow(reader));
 
     JsValue IMessagingHost.CrossOriginViewOf(JsValue window) => _subWindows.CrossOriginViewOf(window);
 

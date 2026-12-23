@@ -86,7 +86,7 @@ public sealed partial class DomBridge
         // The bridge hands no script an input of another origin's document (DomBridge/DocumentOwnership.cs). One the
         // page keeps in a global is in reach of every frame here, and the answer would run the frame's listeners as
         // the page's script.
-        if (CurrentScriptFrame() is { } frame && AreCrossOriginForAccess(FrameDocumentContext(frame), DocumentContextFor(input)))
+        if (CurrentScriptFrame() is { } frame && IsRefused(target: DocumentContextFor(input), script: FrameDocumentContext(frame)))
             return;
 
         if (!HasTransientActivation(GetOwningDocument(input)))
