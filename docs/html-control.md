@@ -248,9 +248,13 @@ and where the fix would go.
 - **What changes in a component written in the page.** The `Broiler.Dom` this builds with leaves the shadow
   tree of a `<template shadowrootmode>` with the document it was parsed in, so the bridge is not told of a
   change in it: a field in one that is removed loses the focus with no `blur`, one that is disabled keeps
-  it, a `<details>` in one opens without a `toggle` and without closing the others with its `name`, and the
-  styles in one stay as they are when the text of its `<style>` changes or that is taken out. In a component
-  made by a script all of this is right. Broiler.DOM has the fix, unreleased.
+  it, a `<details>` in one opens without a `toggle` and without closing the others with its `name`, the
+  styles in one stay as they are when the text of its `<style>` changes or that is taken out, and there is no
+  `slotchange` when a slot in one comes, goes or gets another `name`. In a component made by a script all of
+  this is right. Broiler.DOM has the fix, unreleased.
+- **A component that fills its slots itself.** A slot has no `assign()`. In a shadow tree that is attached with
+  `slotAssignment: 'manual'` its `assignedNodes()` is empty, and what is hit and focused goes by the names of
+  the slots all the same.
 - **What a press or a Tab still does not do**, in a component or not, measured in Chromium. What is in a
   disabled button does not keep its mouse events to itself; a select or a date field pressed with the mouse,
   or its label, does not match `:focus-visible`, nor does what a script focuses after a click on something
