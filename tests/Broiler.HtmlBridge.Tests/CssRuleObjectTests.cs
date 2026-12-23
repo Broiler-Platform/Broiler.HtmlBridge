@@ -233,6 +233,20 @@ public partial class CssRuleObjectTests
         Assert.Equal("1:.a 1:.c", RunSheet("style", css, "return describeRules(s.cssRules);"));
 
     [Theory]
+    [InlineData(".n { & .inner { color: rgb(1, 1, 1) } }")]
+    [InlineData(".n { @media all { & .inner { color: rgb(1, 1, 1) } } }")]
+    [InlineData(".n { @scope (&) { .inner { color: rgb(1, 1, 1) } } }")]
+    public void ARuleIsDeletedWithWhatIsNestedInIt(string css) =>
+        // This used to answer 2 rgb(1, 1, 1) / 1 rgb(1, 1, 1).
+        Assert.Equal(
+            "1 rgb(1, 1, 1) / 0 rgb(0, 0, 0)",
+            RunSheet("style", css, """
+                var before = s.cssRules.length + ' ' + color();
+                s.deleteRule(0);
+                return before + ' / ' + s.cssRules.length + ' ' + color();
+                """));
+
+    [Theory]
     [InlineData("@media all")]
     [InlineData("@supports (top: 0)")]
     [InlineData("@layer x")]
