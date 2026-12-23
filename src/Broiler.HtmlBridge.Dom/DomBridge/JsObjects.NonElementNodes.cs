@@ -127,6 +127,8 @@ public sealed partial class DomBridge
         {
             Realm.DefineMethod(handle, "splitText", 1,
                 (in call) => Dom.Features.CharacterDataBinding.SplitText(this, node, in call));
+            Realm.DefineAccessor(handle, "assignedSlot",
+                (in _) => Dom.Features.SlotBinding.AssignedSlot(this, node), null);
         }
 
         Realm.DefineMethod(handle, "substringData", 2,
@@ -544,6 +546,9 @@ public sealed partial class DomBridge
             Realm.DefineAccessor(handle, "mode", (in _) => JsValue.String(shadowRoot.Mode == DomShadowRootMode.Open ? "open" : "closed"), null);
             Realm.DefineAccessor(handle, "delegatesFocus", (in _) => JsValue.Boolean(shadowRoot.DelegatesFocus), null);
             Realm.DefineAccessor(handle, "slotAssignment", (in _) => JsValue.String(shadowRoot.SlotAssignment == DomSlotAssignmentMode.Manual ? "manual" : "named"), null);
+            Realm.DefineAccessor(handle, "onslotchange",
+                (in call) => Dom.Features.EventHandlerReflectorBinding.GetOn(this, shadowRoot, "slotchange", in call),
+                (in call) => Dom.Features.EventHandlerReflectorBinding.SetOn(this, shadowRoot, "slotchange", in call));
             Realm.DefineAccessor(handle, "activeElement", (in _) => ActiveElementOf(shadowRoot) is { } active ? WrapNode(active) : JsValue.Null, null);
             Realm.DefineMethod(handle, "elementFromPoint", 2, (in call) => Dom.Features.HitTestBinding.ElementFromPoint(this, shadowRoot, in call));
             Realm.DefineMethod(handle, "elementsFromPoint", 2, (in call) => Dom.Features.HitTestBinding.ElementsFromPoint(this, shadowRoot, in call));

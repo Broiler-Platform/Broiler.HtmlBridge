@@ -5,11 +5,11 @@ namespace Broiler.HtmlBridge.Dom.Features;
 
 /// <summary>
 /// The global content-attribute reflectors, co-located as an HtmlBridge feature module:
-/// <c>id</c>, <c>className</c> (↔ <c>class</c>), <c>title</c>, <c>lang</c>, <c>accessKey</c>
+/// <c>id</c>, <c>className</c> (↔ <c>class</c>), <c>slot</c>, <c>title</c>, <c>lang</c>, <c>accessKey</c>
 /// (↔ <c>accesskey</c>), <c>dir</c>, and the enumerated <c>draggable</c>. They are installed in two
-/// halves because Web IDL splits them in two: <c>id</c> and <c>className</c> belong to
-/// <c>Element</c> and live on its prototype, the other five to <c>HTMLElement</c>. The selector-affecting three
-/// (<c>id</c>/<c>className</c>/<c>dir</c>) invalidate the style scope on write through the one-member
+/// halves because Web IDL splits them in two: <c>id</c>, <c>className</c> and <c>slot</c> belong to
+/// <c>Element</c> and live on its prototype, the other five to <c>HTMLElement</c>. The selector-affecting four
+/// (<c>id</c>/<c>className</c>/<c>slot</c>/<c>dir</c>) invalidate the style scope on write through the one-member
 /// <see cref="IGlobalAttributeHost"/> contract; everything else is a plain reflected read/write over the
 /// bridge's neutral <c>internal static</c> <c>SetAttr</c>/<c>TryGetAttribute</c> helpers, and the canonical
 /// <c>id</c>/<c>class</c> mirrors are kept on <see cref="DomElement.Id"/>/<see cref="DomElement.ClassName"/>
@@ -25,7 +25,7 @@ namespace Broiler.HtmlBridge.Dom.Features;
 internal static class GlobalAttributeBinding
 {
     /// <summary>
-    /// <c>id</c> and <c>className</c> — the two reflectors DOM §4.9 puts on <c>Element</c> rather than
+    /// <c>id</c>, <c>className</c> and <c>slot</c> — the three reflectors DOM §4.9 puts on <c>Element</c> rather than
     /// on <c>HTMLElement</c>, so they go on <c>Element.prototype</c> and an SVG element has them too.
     /// </summary>
     public static void InstallElementMembers(IGlobalAttributeHost host, IJsRealm realm, JsValue target, JsElementSource element)
@@ -38,6 +38,11 @@ internal static class GlobalAttributeBinding
         realm.DefineAccessor(target, "className",
             (in call) => GetClassName(element(in call, "className")),
             (in call) => SetClassName(host, element(in call, "className"), in call));
+
+        // slot (read/write) — the name of the slot of its parent's shadow tree it is to be in
+        realm.DefineAccessor(target, "slot",
+            (in call) => ReflectedGet(element(in call, "slot"), "slot"),
+            (in call) => ReflectedSetAndRestyle(host, element(in call, "slot"), "slot", in call));
     }
 
     /// <summary>
@@ -65,7 +70,7 @@ internal static class GlobalAttributeBinding
         // dir (read/write) — synced with attributes["dir"]
         realm.DefineAccessor(target, "dir",
             (in call) => ReflectedGet(element(in call, "dir"), "dir"),
-            (in call) => SetDir(host, element(in call, "dir"), in call));
+            (in call) => ReflectedSetAndRestyle(host, element(in call, "dir"), "dir", in call));
 
         // draggable (read/write) — reflected enumerated attribute
         realm.DefineAccessor(target, "draggable",
@@ -101,9 +106,10 @@ internal static class GlobalAttributeBinding
         return JsValue.Undefined;
     }
 
-    private static JsValue SetDir(IGlobalAttributeHost host, DomElement element, in JsCall call)
+    // Reflected string setter for what selectors go by, shared by slot/dir.
+    private static JsValue ReflectedSetAndRestyle(IGlobalAttributeHost host, DomElement element, string attribute, in JsCall call)
     {
-        DomBridgeUtils.SetAttr(element, "dir", StringArgument(in call));
+        DomBridgeUtils.SetAttr(element, attribute, StringArgument(in call));
         host.InvalidateStyleScope(element);
         return JsValue.Undefined;
     }

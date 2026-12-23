@@ -416,6 +416,8 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
         _document.Mutated += OnStyleSheetSourceMutation;
         // A popover removed, or its attribute changed, and a select's options moved (DomBridge/ElementStateMutations.cs).
         _document.Mutated += OnElementStateMutation;
+        // What is assigned to a slot of a component (DomBridge/Slots.cs).
+        _document.Mutated += OnSlotMutation;
         // A focused element about to leave the document is blurred first (DomBridge/Focus.cs).
         _document.Removing += OnRemoving;
         DocumentElement = CreateBridgeElement("html");
@@ -515,6 +517,7 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
         // Its sheets resolve through the same computed-style memo as the page's.
         document.Mutated += OnStyleSheetSourceMutation;
         document.Mutated += OnElementStateMutation;
+        document.Mutated += OnSlotMutation;
         document.Removing += OnRemoving;
         // Custom element reactions are dispatched off each document's mutation stream, and adoption
         // publishes on the document a node moves *to* — so a document that can receive one has to be
