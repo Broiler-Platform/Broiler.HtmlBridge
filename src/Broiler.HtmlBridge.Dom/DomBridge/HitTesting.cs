@@ -254,10 +254,7 @@ public sealed partial class DomBridge
             var containsBox = escape switch
             {
                 ClipEscape.ToPositionedAncestor => EstablishesContainingBlock(props) || ClipEscapeOf(ancestor, props) != ClipEscape.None,
-                ClipEscape.ToTransformedAncestor => !inline && CssContainingBlock.CreatedByTransformContainOrWillChange(
-                    props.GetValueOrDefault("transform"),
-                    props.GetValueOrDefault("contain"),
-                    props.GetValueOrDefault("will-change")),
+                ClipEscape.ToTransformedAncestor => !inline && ContainsFixedBoxes(props),
                 _ => true,
             };
             if (!containsBox)
@@ -269,6 +266,12 @@ public sealed partial class DomBridge
             escape = ClipEscapeOf(ancestor, props);
         }
     }
+
+    /// <summary>Whether what is fixed is so in an element with <paramref name="props"/>, and not in the window.</summary>
+    private static bool ContainsFixedBoxes(Dictionary<string, string> props) => CssContainingBlock.CreatedByTransformContainOrWillChange(
+        props.GetValueOrDefault("transform"),
+        props.GetValueOrDefault("contain"),
+        props.GetValueOrDefault("will-change"));
 
     /// <summary>
     /// What <paramref name="element"/> escapes by its <c>position</c>. The bridge's styles leave out what the user
