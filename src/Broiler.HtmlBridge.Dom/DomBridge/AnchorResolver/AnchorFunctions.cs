@@ -63,29 +63,12 @@ public sealed partial class DomBridge
         if (hasAnchorRef)
         {
             // Need CB dimensions for resolving anchor positions in right/bottom contexts.
-            double cbW = FindContainingBlockWidth(element);
-            double cbH = FindContainingBlockHeight(element);
+            var (cbW, cbH) = ContainingBlockSizeOf(element);
 
             // Get the implicit anchor name from position-anchor.
             string? implicitAnchor = cssProps.GetValueOrDefault("position-anchor") ??
                                      BakedInlineStyle(element).GetValueOrDefault("position-anchor");
-
-            // When the target element is fixed-positioned (e.g. top-layer dialog)
-            // and the anchor is NOT fixed-positioned, anchor positions must be
-            // adjusted by the document scroll offset so the anchor's viewport
-            // position is used instead of its document position.
-            bool targetIsFixed =
-                (cssProps.GetValueOrDefault("position") ?? BakedInlineStyle(element).GetValueOrDefault("position")) == "fixed" ||
-                (DialogStateFor(element).Modal.TryGet(out var tModal) && tModal is true);
-            double scrollAdjY = 0, scrollAdjX = 0;
-            if (targetIsFixed)
-            {
-                var docEl = AnchorPassRoot;
-                if (ScrollStateFor(docEl).Top.TryGet(out var stv) && stv is double scrollTop)
-                    scrollAdjY = scrollTop;
-                if (ScrollStateFor(docEl).Left.TryGet(out var slv) && slv is double scrollLeft)
-                    scrollAdjX = scrollLeft;
-            }
+            var defaultAnchor = ResolveAnchorForElement(implicitAnchor, element, anchorRegistry);
 
             foreach (var kv in cssProps)
             {
@@ -97,46 +80,20 @@ public sealed partial class DomBridge
                         : r.Name!;
                     var fallback = r.Fallback;
 
-                    if (!anchorRegistry.TryGetValue(anchorName, out var anchor) ||
+                    if (ResolveAnchorForElement(anchorName, element, anchorRegistry) is not { } anchor ||
                         !IsAnchorAccessible(anchor.SourceElement, element))
                     {
                         // Anchor not found or not accessible — use fallback or 0px.
                         return fallback ?? "0px";
                     }
 
-                    // Compute the raw edge position (from CB origin).
-                    // When the target is fixed and the anchor is not fixed,
-                    // adjust for document scroll to get viewport position.
-                    // Use only the CSS computed position to determine if the
-                    // anchor is fixed — modal dialogs with position:absolute
-                    // are still shifted by scroll simulation and need adjustment.
-                    bool anchorIsFixed = anchor.SourceElement != null &&
-                        GetComputedProps(anchor.SourceElement).GetValueOrDefault("position") == "fixed";
-
-                    // Scroll-driven positioning (CSS Anchor Positioning § scroll):
-                    // an anchored element must track its anchor's *scrolled* position.
-                    // When a scroll container is an ancestor of the anchor but NOT of
-                    // the target (the target lives outside that scroller, e.g. a fixed
-                    // or sibling-of-scroller abspos box), the anchor's edges shift by
-                    // that scroller's scroll offset while the target does not — so the
-                    // resolved inset must subtract it. Scrollers that contain the target
-                    // too move both together and are skipped. (The target-inside-scroller
-                    // case is handled separately by ApplyScrollSimulation, which shifts
-                    // the target's own subtree.)
-                    double nestedX = 0, nestedY = 0;
-                    if (!anchorIsFixed && anchor.SourceElement != null)
-                        ComputeInterveningScrollOffset(
-                            anchor.SourceElement, element, out nestedX, out nestedY);
-
-                    double adjY = anchorIsFixed ? 0 : scrollAdjY + nestedY;
-                    double adjX = anchorIsFixed ? 0 : scrollAdjX + nestedX;
-
-                    // Edge coordinate math (anchor edge − scroll adjustment, plus the
-                    // right/bottom opposite-edge flip) is the canonical
-                    // Broiler.Layout.AnchorGeometry model.
+                    // Edge coordinate math (the right/bottom opposite-edge flip) is the
+                    // canonical Broiler.Layout.AnchorGeometry model. What is scrolled is
+                    // in the anchor's box already.
+                    var seen = AnchorSeenFrom(element, anchor, defaultAnchor);
                     double value = AnchorGeometry.ResolveEdge(
-                        anchor.Left, anchor.Top, anchor.Right, anchor.Bottom,
-                        r.Side, adjX, adjY, MapAnchorInsetProperty(propName), cbW, cbH);
+                        seen.Left, seen.Top, seen.Right, seen.Bottom,
+                        r.Side, 0, 0, MapAnchorInsetProperty(propName), cbW, cbH);
 
                     return $"{value.ToString(CultureInfo.InvariantCulture)}px";
                 });
@@ -321,7 +278,7 @@ public sealed partial class DomBridge
                     ? (implicitAnchor ?? string.Empty)
                     : r.Name!;
 
-                if (!anchorRegistry.TryGetValue(anchorName, out var anchor))
+                if (ResolveAnchorForElement(anchorName, element, anchorRegistry) is not { } anchor)
                     return "0px";
 
                 double result = AnchorGeometry.ResolveSize(r.Dimension, anchor.Width, anchor.Height) / usedZoom;
@@ -395,11 +352,9 @@ public sealed partial class DomBridge
             return false;
 
         // A NON-modal fixed target gets a document-scroll adjustment the engine MVP does not
-        // apply — keep it baked. A MODAL dialog (top-layer, UA position:fixed) IS handed off:
-        // on an anchor page document scroll uses
-        // the bridge DOM-shift (DocumentHasAnchorContent scopes out the native scroll), so the
-        // anchor's box geometry the engine reads already reflects the scroll and no adjustment
-        // is needed. The engine has no top-layer accessibility model, but it does not need one:
+        // apply — keep it baked. A MODAL dialog (top-layer, UA position:fixed) IS handed off,
+        // unless something scrolls its anchor (the check of every anchor below).
+        // The engine has no top-layer accessibility model, but it does not need one:
         // the registered+`IsAnchorAccessible` check below keeps a modal target whose anchor is
         // inaccessible (a succeeding top-layer anchor, or a non-modal target seeing a top-layer
         // anchor) baked, so the engine only ever places a modal target against an accessible
@@ -456,22 +411,13 @@ public sealed partial class DomBridge
                 : reference.Name!;
             if (string.IsNullOrEmpty(name) || name == "auto")
                 return false;
-            if (!anchorRegistry.TryGetValue(name, out var anchor) ||
+            if (ResolveAnchorForElement(name, element, anchorRegistry) is not { } anchor ||
                 !IsAnchorAccessible(anchor.SourceElement, element))
                 return false;
-            // A non-fixed anchor separated from the target by a scroll container shifts by
+            // An anchor separated from the target by a scroll container shifts by
             // that scroller's offset (the bridge subtracts it); the engine MVP does not.
-            if (anchor.SourceElement != null)
-            {
-                bool anchorIsFixed =
-                    GetComputedProps(anchor.SourceElement).GetValueOrDefault("position") == "fixed";
-                if (!anchorIsFixed)
-                {
-                    ComputeInterveningScrollOffset(anchor.SourceElement, element, out var sx, out var sy);
-                    if (sx != 0 || sy != 0)
-                        return false;
-                }
-            }
+            if (anchor.SourceElement != null && ScrolledAway(anchor.SourceElement, element) != default)
+                return false;
         }
 
         return true;
@@ -592,7 +538,7 @@ public sealed partial class DomBridge
                     ? (implicitAnchor ?? string.Empty)
                     : r.Name!;
                 if (string.IsNullOrEmpty(name) || name == "auto" ||
-                    !anchorRegistry.TryGetValue(name, out var anchor) ||
+                    ResolveAnchorForElement(name, element, anchorRegistry) is not { } anchor ||
                     !IsAnchorAccessible(anchor.SourceElement, element))
                     ok = false;
                 return "0px";
@@ -717,7 +663,7 @@ public sealed partial class DomBridge
     /// <summary>
     /// Whether an <c>anchor()</c>/<c>anchor-size()</c> reference in a combined box names an
     /// anchor the engine can resolve to the same value the bridge would bake: registered,
-    /// accessible to <paramref name="element"/>, and (unless fixed) separated from it by no
+    /// accessible to <paramref name="element"/>, and separated from it by no
     /// intervening scroll offset (the engine's placement uses a zero scroll adjustment).
     /// </summary>
     private bool IsCombinedAnchorRefNative(
@@ -727,16 +673,9 @@ public sealed partial class DomBridge
         var name = string.IsNullOrEmpty(refName) ? (implicitAnchor ?? string.Empty) : refName!;
         if (string.IsNullOrEmpty(name) || name == "auto")
             return false;
-        if (!anchorRegistry.TryGetValue(name, out var anchor) ||
+        if (ResolveAnchorForElement(name, element, anchorRegistry) is not { } anchor ||
             !IsAnchorAccessible(anchor.SourceElement, element))
             return false;
-        if (anchor.SourceElement != null &&
-            GetComputedProps(anchor.SourceElement).GetValueOrDefault("position") != "fixed")
-        {
-            ComputeInterveningScrollOffset(anchor.SourceElement, element, out var sx, out var sy);
-            if (sx != 0 || sy != 0)
-                return false;
-        }
-        return true;
+        return anchor.SourceElement == null || ScrolledAway(anchor.SourceElement, element) == default;
     }
 }

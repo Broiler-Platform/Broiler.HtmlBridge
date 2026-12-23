@@ -124,6 +124,9 @@ and where the fix would go.
   would stand with no anchor. The bake of an auto-sized `position-area` box also still stretches it over
   its area, where Chromium gives it its content's size unless it stretches. Widening the engine's subset
   closes both; baking into geometry snapshots would close the first only.
+- **An anchored box that is fixed, while the user scrolls.** `ScrollViewportTo` changes nothing in the page,
+  so a host draws the page that it has, scrolled. A menu that is fixed in the window stays where it is then,
+  and is at its button again when the page is drawn anew; Chromium moves it along.
 - **Anchors in frames.** A frame's top layer is stamped into the markup the frame is rendered from, but
   nothing in a frame's document resolves `anchor()`, `position-area` or a popover's implicit anchor.
 - **Indexed option entries.** `delete options[i]` and `delete select[i]` answer `true` and take nothing

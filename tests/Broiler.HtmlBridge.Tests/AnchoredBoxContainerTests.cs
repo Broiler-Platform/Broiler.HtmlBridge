@@ -1,0 +1,224 @@
+using Broiler.HtmlBridge;
+using Broiler.HtmlBridge.Dom;
+using static Broiler.HtmlBridge.Tests.AnchoredBoxVariableTests;
+
+namespace Broiler.HtmlBridge.Tests;
+
+/// <summary>
+/// The insets of an anchored box count from what contains the box, which need not be what contains its anchor. A menu
+/// that is <c>position: fixed</c> counts from the window, and its button is mostly in some positioned box: the menu was
+/// off by as much as that box is from the corner of the window, and by as much as the page is scrolled.
+/// </summary>
+/// <remarks>
+/// Chromium 159, measured over the same pages in a window of 1024 by 768 pixels: every box is where these values put
+/// it, and as large. The anchor is 80 by 30 pixels, at 120,140 on the page and at 100,100 in the card that it is in.
+/// </remarks>
+public class AnchoredBoxContainerTests
+{
+    private const string Anchor = "<div id=\"anc\"></div>";
+    private const string Box = "<div id=\"q\"><div id=\"in\"></div></div>";
+    private const string Popover = "<div id=\"q\" popover=\"manual\"><div id=\"in\"></div></div>";
+    private const string Tall = "<div id=\"tall\"></div>";
+
+    [Theory]
+    [InlineData("top: anchor(--a bottom); left: anchor(--a right)", "top: 170px; left: 200px")]
+    [InlineData("bottom: anchor(--a top); right: anchor(--a left)", "bottom: 628px; right: 904px")]
+    [InlineData("top: calc(anchor(--a bottom) + 8px); right: calc(anchor(--a right) - 8px)", "top: calc(170px + 8px); right: calc(824px - 8px)")]
+    [InlineData("inset: 7px; top: anchor(--a bottom)", "top: 170px; right: 7px; bottom: 7px; left: 7px")]
+    [InlineData("top: anchor(--a bottom); left: anchor(--a left); width: 60px; height: 620px; position-try-fallbacks: --up", "top: 90px; left: 120px; width: 60px; height: 50px")]
+    public void AFixedBoxCountsFromTheWindow(string declarations, string expected) =>
+        AssertDrawn(expected, Drawn($"#q {{ {declarations} }}", Card(Anchor + Box)));
+
+    /// <summary>What contains the box: a transformed box a fixed one, but nothing one in the top layer. An absolute box counts from further out than its anchor, too.</summary>
+    [Theory]
+    [InlineData("#card { position: static; transform: scale(1); border: 5px solid }", Anchor + Box, "", "200px", "180px")]
+    [InlineData("#card { position: static; transform: scale(1) }", Anchor, Box, "628px", "200px")]
+    [InlineData("#card { transform: scale(1) }", Anchor + Popover, "", "628px", "200px")]
+    [InlineData("#q { position: absolute }", Anchor, Box, "628px", "200px")]
+    [InlineData("#q { position: absolute } #card { padding: 10px }", Anchor + Box, "", "220px", "180px")]
+    [InlineData("#q { position: absolute } #card { display: contents }", Anchor + Box, "", "628px", "200px")]
+    public void TheContainerOfTheBoxCounts(string css, string inCard, string after, string bottom, string left)
+    {
+        var boxes = css.Contains("border") ? "card 20,40,410,310 card:inside 25,45,400,300 anc 125,145,80,30"
+            : css.Contains("padding") ? "card 20,40,420,320"
+            : css.Contains("contents") ? "card none"
+            : "";
+
+        AssertDrawn(
+            $"bottom: calc({bottom} + 1px); left: calc({left} + 1px)",
+            Drawn("#q { bottom: calc(anchor(--a top) + 1px); left: calc(anchor(--a right) + 1px) } " + css, Card(inCard) + after,
+                css.Contains("transform") ? "if (q.popover) q.showPopover();" : "", boxes));
+    }
+
+    /// <summary>
+    /// Of several anchors with one name, the last counts that is in what contains the box, and within the same
+    /// <c>anchor-scope</c>. So the menu of a card is at the button of that card, with a button in each by the same name:
+    /// an absolute one always, and a fixed one when the cards keep the name to themselves.
+    /// </summary>
+    [Theory]
+    [InlineData("#q { position: absolute }", "", "calc(130px + 8px)", "100px")]
+    [InlineData("", "", "calc(390px + 8px)", "60px")]
+    [InlineData("#card, #card2 { anchor-scope: --other, --a }", "", "calc(170px + 8px)", "120px")]
+    [InlineData("#card, #card2 { anchor-scope: all }", "", "calc(170px + 8px)", "120px")]
+    [InlineData("#anc2 { anchor-name: none }", "anc2", "calc(390px + 8px)", "60px")]
+    [InlineData("#anc { anchor-name: none }", "anc", "calc(390px + 8px)", "60px")]
+    public void ACardsMenuIsAtTheButtonOfThatCard(string css, string namedByItsStyle, string top, string left)
+    {
+        var second = "<div id=\"card2\"><div id=\"anc2\"></div></div>";
+        var body = (Card(Anchor + Box) + second).Replace($"id=\"{namedByItsStyle}\"", $"id=\"{namedByItsStyle}\" style=\"anchor-name: --a\"", StringComparison.Ordinal);
+
+        AssertDrawn(
+            $"top: {top}; left: {left}",
+            Drawn(
+                "#q { top: calc(anchor(--a bottom) + 8px); left: anchor(--a left) } #card2 { position: relative; margin-left: 50px; width: 300px; height: 200px }" +
+                "#anc2 { position: absolute; left: 10px; top: 20px; width: 80px; height: 30px; anchor-name: --a } " + css,
+                body, "", "card2 50,340,300,200 anc2 60,360,80,30"));
+    }
+
+    /// <summary>
+    /// A fixed box follows the anchor of its <c>position-anchor</c> to where that is scrolled, by the page and by the
+    /// boxes that the anchor is laid out in. Any other anchor counts where it is laid out.
+    /// </summary>
+    [Theory]
+    [InlineData("#q { position-anchor: --a }", "scrollTo(0, 60);", "110px")]
+    [InlineData("", "scrollTo(0, 60);", "170px")]
+    [InlineData("#q { position-anchor: --a } #card { position: fixed }", "scrollTo(0, 60);", "170px")]
+    [InlineData("#q { position-anchor: --a } #card { overflow: auto }", "card.scrollTop = 35;", "135px")]
+    [InlineData("#card { overflow: auto }", "card.scrollTop = 35;", "170px")]
+    [InlineData("#q { position-anchor: --a } #card { overflow: auto; position: static }", "card.scrollTop = 35;", "170px")]
+    [InlineData("#q { position-anchor: --a; bottom: 7px } #card { overflow: auto }", "card.scrollTop = 35;", "135px")]
+    public void AFixedBoxFollowsItsOwnAnchor(string css, string scroll, string top)
+    {
+        var inCard = css.Contains("overflow");
+
+        AssertDrawn(
+            $"top: {top}; left: 120px",
+            Drawn("#q { top: anchor(--a bottom); left: anchor(--a left) } " + css, Card(Anchor + Box + (inCard ? Tall : "")) + (inCard ? "" : Tall), scroll,
+                inCard ? "tall 20,40,400,900" : "tall 0,340,1024,3000"));
+    }
+
+    /// <summary>Another anchor than that of the <c>position-anchor</c> counts where it is scrolled to when the same box scrolls both.</summary>
+    [Theory]
+    [InlineData(true, "135px")]
+    [InlineData(false, "170px")]
+    public void AnotherAnchorIsFollowedWithTheSameScroller(bool inTheSame, string top)
+    {
+        const string other = "<div id=\"anc2\"></div>";
+
+        AssertDrawn(
+            $"top: {top}; left: 120px",
+            Drawn(
+                "#card { overflow: auto } #anc2 { position: absolute; left: 10px; top: 20px; width: 80px; height: 30px; anchor-name: --b }" +
+                "#q { position-anchor: --b; top: anchor(--a bottom); left: anchor(--a left) }",
+                inTheSame ? Card(Anchor + other + Box + Tall) : Card(Anchor + Box + Tall) + other,
+                "card.scrollTop = 35;", "tall 20,40,400,900 anc2 " + (inTheSame ? "30,60,80,30" : "10,20,80,30")));
+    }
+
+    /// <summary>The button in a header that sticks to the window is where the header sticks.</summary>
+    [Theory]
+    [InlineData("top: anchor(--a bottom); left: anchor(--a left)", 60, "top: 130px; left: 120px")]
+    [InlineData("top: anchor(--a bottom); left: anchor(--a left)", 30, "top: 140px; left: 120px")]
+    public void AFixedBoxFollowsAnAnchorThatSticks(string declarations, int scrolled, string expected) =>
+        AssertDrawn(
+            expected,
+            Drawn($"#card {{ position: sticky; top: 0 }} #q {{ position-anchor: --a; {declarations} }}", Card(Anchor + Box) + Tall,
+                $"scrollTo(0, {scrolled});", "root 0,0,1024,3340 body 0,0,1024,3340 tall 0,340,1024,3000"));
+
+    /// <summary>The layout engine places a modal dialog by its anchor, and not where that is scrolled to either.</summary>
+    [Theory]
+    [InlineData("", "")]
+    [InlineData("scrollTo(0, 60);", "top: 110px; left: 120px")]
+    public void AModalDialogFollowsItsAnchor(string scroll, string expected)
+    {
+        var drawn = Drawn(
+            "#q { position-anchor: --a; top: anchor(--a bottom); left: anchor(--a left) }",
+            Card(Anchor + "<dialog id=\"q\"><div id=\"in\"></div></dialog>") + Tall, scroll + "q.showModal();", "tall 0,340,1024,3000");
+
+        if (expected.Length > 0)
+            AssertDrawn(expected, drawn);
+        else
+            Assert.DoesNotContain("left:", drawn, StringComparison.Ordinal);
+    }
+
+    /// <summary>Control: where nothing is scrolled the layout engine places the box, and nothing around it changes for that.</summary>
+    [Fact]
+    public void WithoutAScrollTheAreaIsLeftToTheLayoutEngine()
+    {
+        var html = Page("#q { position-anchor: --a; position-area: bottom } #card { overflow: auto; position: static }", Card(Anchor + Box + Tall), "", "tall 20,40,400,900");
+
+        Assert.Empty(StyleOf("q", html));
+        Assert.Empty(StyleOf("card", html));
+    }
+
+    /// <summary>
+    /// A host that draws a page once has absolute boxes taken out of an inline box that contains them. Nothing contains
+    /// a fixed box there, and it was moved by as much as that inline box is from the start of its line.
+    /// </summary>
+    [Fact]
+    public void AFixedBoxStaysInTheInlineBoxThatItIsIn()
+    {
+        var html = Page(
+            "#card { display: inline; position: relative } #q { top: anchor(--a bottom); left: anchor(--a right) }",
+            "<p id=\"p\">some text <span id=\"card\">" + Anchor + Box + "</span></p>", "", "", drawnOnce: true);
+
+        AssertDrawn("top: 170px; left: 200px", StyleOf("q", html));
+        Assert.Matches("<span id=\"card\"[^>]*>.*id=\"q\".*</span>", html);
+    }
+
+    private static string Card(string inside) => $"<div id=\"top\"></div><div id=\"card\">{inside}</div>";
+
+    private static string Drawn(string css, string body, string script = "", string boxes = "") =>
+        StyleOf("q", Page(css, body, script, boxes));
+
+    private static string StyleOf(string id, string html)
+    {
+        var tag = System.Text.RegularExpressions.Regex.Match(html, $"<[a-z]+ id=\"{id}\"[^>]*>");
+        Assert.True(tag.Success, html);
+        return System.Text.RegularExpressions.Regex.Match(tag.Value, " style=\"([^\"]*)\"").Groups[1].Value;
+    }
+
+    /// <summary>The page as it is drawn after <paramref name="script"/>.</summary>
+    /// <param name="css">What the style sheet says beside where the card and the anchor are.</param>
+    /// <param name="body">What is in the page's body.</param>
+    /// <param name="script">A script of the page.</param>
+    /// <param name="boxes">Where the layout puts things, beside or instead of where they are on the plain page.</param>
+    /// <param name="drawnOnce">Whether the host draws the page once, and has everything written into it.</param>
+    private static string Page(string css, string body, string script, string boxes, bool drawnOnce = false)
+    {
+        var laidOut = ComponentPage.Boxes("root 0,0,1024,768 body 0,0,1024,768 card 20,40,400,300 anc 120,140,80,30 q 0,0,60,20");
+        foreach (var (id, box) in ComponentPage.Boxes(boxes.Replace("card none", "", StringComparison.Ordinal)))
+            laidOut[id] = box;
+        if (boxes.Contains("card none", StringComparison.Ordinal))
+            laidOut.Remove("card");
+
+        var factory = new Factory(new DomBridgeSessionOptions { LayoutViewFactory = () => new DeclaredFrameLayoutView(laidOut) });
+        using var session = new ScriptEngine(factory).ExecuteInteractive(
+            ["var q = document.getElementById('q'), card = document.getElementById('card');" + script], [],
+            "<!DOCTYPE html><html id=\"root\"><head><style>body { margin: 0 } #top { height: 40px }" +
+            "#card { position: relative; margin-left: 20px; width: 400px; height: 300px }" +
+            "#anc { position: absolute; left: 100px; top: 100px; width: 80px; height: 30px; anchor-name: --a }" +
+            "#q { position: fixed; inset: auto; margin: 0; border: 0; padding: 0; overflow: visible } #in { width: 60px; height: 20px }" +
+            "@position-try --up { inset: auto; bottom: anchor(--a top); left: anchor(--a left); height: 50px }" +
+            css + "</style></head><body id=\"body\">" + body + "</body></html>",
+            "https://example.test/anchored-box-containers");
+        Assert.NotNull(session);
+
+        if (drawnOnce)
+            factory.Bridge!.ResolveAnchorPositions(1024, 768);
+
+        return session!.CurrentHtml();
+    }
+
+    /// <summary>Hands the engine a bridge and keeps hold of it.</summary>
+    private sealed class Factory(DomBridgeSessionOptions options) : IDomBridgeRuntimeFactory
+    {
+        internal DomBridge? Bridge { get; private set; }
+
+        public IDomBridgeRuntime Create()
+        {
+            var bridge = new DomBridgeFactory(options).Create();
+            Bridge = bridge as DomBridge;
+            return bridge;
+        }
+    }
+}

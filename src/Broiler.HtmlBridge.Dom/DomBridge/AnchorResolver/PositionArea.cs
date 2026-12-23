@@ -38,7 +38,7 @@ public sealed partial class DomBridge
                 ResolveAnchorForElement(positionAnchor, element, anchorRegistry) is { } anchor)
             {
                 // Find the anchor element to determine its scroll container.
-                var anchorEl = FindElementByAnchorName(positionAnchor);
+                var anchorEl = anchor.SourceElement;
                 var rawScrollContainer = anchorEl != null
                     ? FindNearestScrollContainer(anchorEl)
                     : null;
@@ -47,9 +47,11 @@ public sealed partial class DomBridge
                 // positioned element is actually inside that scroll
                 // container.  When the element is outside (e.g. the
                 // anchor is in a scrollable sibling), the grid must
-                // be computed against the element's own CB.
+                // be computed against the element's own CB. A fixed
+                // box is never laid out in it, wherever it is in the page.
                 var scrollContainer = rawScrollContainer != null &&
-                    element.IsDescendantOf(rawScrollContainer)
+                    element.IsDescendantOf(rawScrollContainer) &&
+                    !IsLaidOutAsFixed(element)
                         ? rawScrollContainer
                         : null;
 
@@ -453,7 +455,7 @@ public sealed partial class DomBridge
         // AnchorRegistry keeps every candidate and binds a query to the one in its own
         // containing-block scope (matching the bridge's ResolveAnchorForElement), so a
         // duplicate name does not force the bridge path.
-        if (_layoutAnchors == null || !_layoutAnchors.Contains(anchorName))
+        if (!_anchorsByName.ContainsKey(anchorName))
             return false;
 
         // An inline containing block — whether relatively or absolutely/fixed positioned —
@@ -510,7 +512,7 @@ public sealed partial class DomBridge
             string.IsNullOrWhiteSpace(positionAnchor))
             return false;
 
-        // The registration check lives in IsMvpNativeAnchorBox (via _layoutAnchors, which is
+        // The registration check lives in IsMvpNativeAnchorBox (via _anchorsByName, which is
         // populated alongside the full anchor registry), so an unregistered anchor already
         // yields false there — no separate anchor lookup needed here.
         return IsMvpNativeAnchorBox(element, positionAnchor, cssProps);
@@ -528,7 +530,6 @@ public sealed partial class DomBridge
     {
         double cbWidth, cbHeight;
         double anchorLeft, anchorRight, anchorTop, anchorBottom;
-        double cbOffsetX = 0, cbOffsetY = 0;
 
         if (scrollContainer != null)
         {
@@ -564,68 +565,13 @@ public sealed partial class DomBridge
         }
         else
         {
-            cbWidth = FindContainingBlockWidth(element);
-            cbHeight = FindContainingBlockHeight(element);
-            anchorLeft = anchor.Left;
-            anchorRight = anchor.Right;
-            anchorTop = anchor.Top;
-            anchorBottom = anchor.Bottom;
-
-            // Determine the containing block for coordinate system.
-            var cbEl = FindContainingBlockElement(element);
-            if (cbEl == null)
-            {
-                // No positioned ancestor → initial CB = body content area.
-                // Anchor coordinates from ComputeElementBox are document-absolute,
-                // and the grid origin must account for body margin.
-                cbOffsetX = FindBodyMarginLeft();
-                cbOffsetY = FindBodyMarginTop();
-
-                // ComputeElementBox measures the anchor relative to its nearest
-                // CB-establishing ancestor and stops there. When that ancestor is
-                // a non-body wrapper (e.g. a transformed div), the returned coords
-                // are wrapper-relative, not document-absolute as assumed above.
-                // Shift the anchor into the document frame by adding the wrapper's
-                // own position (css-anchor-position transform-005: a transformed
-                // anchor wrapper below a <p> otherwise placed block-end one text
-                // line too high, exposing the red containing block).
-                var anchorWrapper = anchor.SourceElement != null
-                    ? FindContainingBlockElement(anchor.SourceElement)
-                    : null;
-                if (anchorWrapper != null)
-                {
-                    var wrapperBox = ComputeElementBox(anchorWrapper);
-                    if (wrapperBox != null)
-                    {
-                        anchorLeft += wrapperBox.Left;
-                        anchorRight += wrapperBox.Left;
-                        anchorTop += wrapperBox.Top;
-                        anchorBottom += wrapperBox.Top;
-                    }
-                }
-            }
-            else
-            {
-                // A positioned ancestor was found. The anchor's CSS top/left
-                // values from ComputeElementBox are relative to the anchor's
-                // own CB. If the anchor's CB is the same as the target's CB,
-                // coordinates are already in the right frame — grid origin is 0.
-                // Otherwise, we need to map the anchor coordinates.
-                var anchorCBEl = FindAnchorContainingBlock(element);
-                if (anchorCBEl == cbEl)
-                {
-                    // Same CB → anchor coords are CB-relative → grid at origin.
-                    cbOffsetX = 0;
-                    cbOffsetY = 0;
-                }
-                else
-                {
-                    // Different CBs → use document coordinates.
-                    var box = ComputeElementBox(cbEl);
-                    cbOffsetX = box?.Left ?? 0;
-                    cbOffsetY = box?.Top ?? 0;
-                }
-            }
+            // The insets that the box gets count from its containing block, and so does the grid.
+            (cbWidth, cbHeight) = ContainingBlockSizeOf(element);
+            var seen = AnchorSeenFrom(element, anchor, defaultAnchor: anchor);
+            anchorLeft = seen.Left;
+            anchorRight = seen.Right;
+            anchorTop = seen.Top;
+            anchorBottom = seen.Bottom;
         }
 
         // The 3×3 grid geometry (edges from the CB∪anchor union, cell selection per
@@ -633,7 +579,7 @@ public sealed partial class DomBridge
         // This method keeps the DOM-dependent resolution of the CB frame and the
         // anchor's edges above; the neutral grid math is delegated.
         return PositionAreaGrid.ComputeCell(
-            cbOffsetX, cbOffsetY, cbWidth, cbHeight,
+            0, 0, cbWidth, cbHeight,
             anchorLeft, anchorTop, anchorRight, anchorBottom,
             PositionAreaValue.Parse(positionArea));
     }

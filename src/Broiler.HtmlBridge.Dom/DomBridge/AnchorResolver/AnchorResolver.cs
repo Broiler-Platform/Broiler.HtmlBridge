@@ -128,12 +128,9 @@ public sealed partial class DomBridge
         ApplyDialogUAPositioning(Elements);
         ApplyPopoverUAPositioning(Elements);
 
-        // 1. Build an anchor registry from CSS rules with anchor-name.
+        // 1. Build an anchor registry from CSS rules and style attributes with anchor-name.
         var anchorRegistry = new Dictionary<string, AnchorInfo>(StringComparer.Ordinal);
         BuildAnchorRegistry(anchorRegistry);
-
-        // Also register anchors from inline styles (e.g. set via JS).
-        BuildInlineAnchorRegistry(anchorRegistry);
 
         // 1b. Parse @position-try at-rules from stylesheets.
         var positionTryRules = ParsePositionTryRules();
@@ -520,7 +517,6 @@ public sealed partial class DomBridge
             if (usesAnchors)
             {
                 BuildAnchorRegistry(anchorRegistry);
-                BuildInlineAnchorRegistry(anchorRegistry);
                 positionTryRules = ParsePositionTryRules();
                 ResolveAnchorFunctions(projectedRoot, anchorRegistry, positionTryRules);
 
