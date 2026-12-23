@@ -405,12 +405,12 @@ public sealed partial class DomBridge : ISubWindowHost
     JsValue ISubWindowHost.FrameStorage(DomElement container, bool session, IJsRealm realm) =>
         StorageOf(FrameDocumentContext(container), session, realm);
 
-    bool ISubWindowHost.IsWindowCrossOriginToTop(JsValue window) =>
-        AreCrossOriginForAccess(DocumentContextOfWindow(window), TopDocumentContext);
+    bool ISubWindowHost.IsTopCrossOriginTo(JsValue window) =>
+        IsRefused(target: TopDocumentContext, script: DocumentContextOfWindow(window));
 
     bool ISubWindowHost.MayNavigateTop() =>
         CurrentScriptFrame() is not { } frame ||
-        !AreCrossOriginForAccess(FrameDocumentContext(frame), TopDocumentContext) ||
+        !IsRefused(target: TopDocumentContext, script: FrameDocumentContext(frame)) ||
         GetContentDocument(frame) is { } document && HasTransientActivation(document);
 
     bool ISubWindowHost.IsWindowCrossOriginToCurrentScript(JsValue window) => IsWindowCrossOriginToCurrentScript(window);

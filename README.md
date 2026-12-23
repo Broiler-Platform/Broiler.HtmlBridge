@@ -58,12 +58,12 @@ file beside the frame's document, and an empty one that document, not the page. 
 from the documents' request contexts, never from anything page script can assign: a frame of another
 origin (an opaque one — a sandboxed or `file:` frame — is same-origin with nothing but itself) is
 withheld from `contentDocument`, `contentWindow` and `window.frames`. One exception is kept from
-earlier releases: an unsandboxed `data:` frame's DOM is judged by its creator's origin (HTML makes
-it cross-origin), while its cookies, requests and messages keep its opaque origin. A message's
-`source` from a cross-origin frame can only be posted to, and its messages carry its real `origin`;
-a cross-origin linked sheet's `cssRules` throw `SecurityError`; `document.cookie` answers only a
-script of its document's origin; and a web document never has the bridge read a `file:` URL
-(scripts, modules, stylesheets, frames, workers).
+earlier releases: a page may reach into its unsandboxed `data:` frames, whose markup it wrote (HTML
+makes them cross-origin). It goes one way: such a frame has its opaque origin in all it does itself,
+and reaches nothing of the page. A message's `source` from a cross-origin frame can only be posted
+to, and its messages carry its real `origin`; a cross-origin linked sheet's `cssRules` throw
+`SecurityError`; `document.cookie` answers only a script of its document's origin; and a web
+document never has the bridge read a `file:` URL (scripts, modules, stylesheets, frames, workers).
 
 The dependency rule that shapes all of it: **a binding never names an engine.** It names
 JSEAL, and a *provider* names the engine. `eng/jseal-budget.json` records how much
