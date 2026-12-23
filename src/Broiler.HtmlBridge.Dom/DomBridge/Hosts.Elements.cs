@@ -124,6 +124,10 @@ public sealed partial class DomBridge : Dom.Features.IFormControlHost
     bool Dom.Features.IFormControlHost.IsIndeterminate(DomElement input) => IsIndeterminate(input);
 
     void Dom.Features.IFormControlHost.SetIndeterminate(DomElement input, bool value) => SetIndeterminate(input, value);
+
+    bool Dom.Features.IFormControlHost.IsStyleSheetDisabled(DomElement style) => IsStyleSheetDisabled(style);
+
+    void Dom.Features.IFormControlHost.SetStyleSheetDisabled(DomElement style, bool value) => SetStyleSheetDisabledFlag(style, value);
 }
 
 // Explicit IFormSubmitHost implementation for the FormSubmitBinding feature module: form.submit() is an

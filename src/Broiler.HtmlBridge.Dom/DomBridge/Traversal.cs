@@ -213,16 +213,7 @@ public sealed partial class DomBridge
             }
         }
 
-        List<DomElement>? fragmentElements = null;
-        if (node is DomDocumentFragment fragment && fragment.ChildNodes.Count > 0)
-        {
-            fragmentElements = new List<DomElement>(fragment.ChildNodes.Count);
-            foreach (var child in fragment.ChildNodes)
-            {
-                if (child is DomElement childEl)
-                    fragmentElements.Add(childEl);
-            }
-        }
+        DomElement[] inserted = node is DomElement element ? [element] : node is DomDocumentFragment ? [.. node.ChildNodes.OfType<DomElement>()] : [];
 
         // A single canonical insert. The prior
         // SetParent(node, parent) appended node at the end first, so the InsertChildAt below then
@@ -234,21 +225,38 @@ public sealed partial class DomBridge
         if (parent is DomElement parentElement)
             InvalidateStyleScope(parentElement);
 
-        if (fragmentElements is not null)
-        {
-            foreach (var insertedElement in fragmentElements)
-            {
-                var insertedTag = insertedElement.TagName?.ToLowerInvariant();
-                if (IsNestedBrowsingContextContainer(insertedTag))
-                    _eventLoop.QueueTask(() => FireInsertedContainerOnloads(insertedElement));
-                else
-                    _eventLoop.QueueTask(() => FireDescendantOnloads(insertedElement));
+        OnInserted(inserted);
+    }
 
-                FireDescendantStylesheetLinkLoads(insertedElement);
-                EnforceRadioGroupExclusivityForInsertion(insertedElement);
-            }
-        }
-        else if (node is DomElement insertedElement)
+    /// <summary>
+    /// <c>replaceChildren</c>: every child of <paramref name="parent"/> goes and <paramref name="nodes"/> come, in one change
+    /// of the tree, so that a component that hears it goes or came finds the new children there. The caller has seen to
+    /// it that <paramref name="parent"/> is in none of them.
+    /// </summary>
+    private void ReplaceChildren(DomNode parent, List<DomNode> nodes)
+    {
+        parent.ReplaceChildren(nodes);
+
+        // What came from elsewhere, and what it left behind there, had its style by where it was.
+        if (parent is DomElement element)
+            InvalidateStyleScope(element);
+        else
+            ClearComputedPropsCache();
+
+        OnInserted([.. parent.ChildNodes.OfType<DomElement>()]);
+    }
+
+    /// <summary>What elements that were just put somewhere start there, besides what the change of the tree does.</summary>
+    private void OnInserted(IReadOnlyList<DomElement> inserted)
+    {
+        // An already-checked radio joining a group is the other way the "at most one checked"
+        // invariant breaks — the property setter's own exclusivity walk never runs, because the
+        // element was checked while it was still detached and in a group of one. Left alone, the
+        // group held two checked members: a state no interaction can produce, and one that
+        // submits two values for a single field.
+        EnforceRadioGroupExclusivityForInsertion(inserted);
+
+        foreach (var insertedElement in inserted)
         {
             var insertedTag = insertedElement.TagName?.ToLowerInvariant();
             if (IsNestedBrowsingContextContainer(insertedTag))
@@ -260,13 +268,6 @@ public sealed partial class DomBridge
             // createElement — is when its load event becomes due (HTML §4.2.4). The page's, not any
             // document's: FireStylesheetLinkLoad says why that is not isConnected.
             FireDescendantStylesheetLinkLoads(insertedElement);
-
-            // An already-checked radio joining a group is the other way the "at most one checked"
-            // invariant breaks — the property setter's own exclusivity walk never runs, because the
-            // element was checked while it was still detached and in a group of one. Left alone, the
-            // group held two checked members: a state no interaction can produce, and one that
-            // submits two values for a single field.
-            EnforceRadioGroupExclusivityForInsertion(insertedElement);
         }
     }
 

@@ -194,20 +194,25 @@ internal sealed class StyleSheetRuntimeState
     }
 
     /// <summary>
-    /// The script-set CSSOM <c>disabled</c> flag (<c>CSSStyleSheet.disabled</c>), or
-    /// <c>null</c> when script has not set it. When <c>null</c> the effective disabled
-    /// state falls back to the element's <c>disabled</c> content attribute (only a
-    /// <c>&lt;link&gt;</c> has one). A disabled sheet neither applies to the cascade nor,
-    /// for a <c>&lt;link&gt;</c>, appears in <c>document.styleSheets</c> — CSSOM §2.3 /
-    /// HTML §4.2.4 (<c>&lt;link disabled&gt;</c>).
+    /// The CSSOM <c>disabled</c> flag of the element's sheet, which a script sets with
+    /// <c>CSSStyleSheet.disabled</c> or <c>HTMLStyleElement.disabled</c>. A sheet with it does not
+    /// apply to the cascade, and stays in <c>document.styleSheets</c> — CSSOM §2.3. It goes with the
+    /// sheet: the next one that the element has is without it. The <c>disabled</c> content attribute of
+    /// a <c>&lt;link&gt;</c> is another thing. With that the link has no sheet (HTML §4.2.4).
     /// </summary>
-    public bool? DisabledOverride
+    public bool DisabledFlag
     {
         get;
         // Disabling a sheet removes its rules from the cascade — a layout input, and one no DOM
         // mutation records, so the epoch must move with it.
         set { field = value; BridgeRuntimeStateEpoch.Bump(); }
     }
+
+    /// <summary>
+    /// Whether a script has taken the <c>disabled</c> attribute off this <c>&lt;link&gt;</c>, which turns its sheet on
+    /// whatever set of sheets it is in (HTML §4.2.4, "explicitly enabled").
+    /// </summary>
+    public bool IsEnabledByScript { get; set; }
 
     /// <summary>
     /// The <c>href</c> this <c>&lt;link rel="stylesheet"&gt;</c> last dispatched its
@@ -220,10 +225,11 @@ internal sealed class StyleSheetRuntimeState
 
     // The rule list is deep-copied (a fresh List) so the clone's insertRule/deleteRule do not
     // mutate the source sheet; the source text / mutated flag are copied verbatim. The
-    // script-set DisabledOverride is deliberately NOT copied: a clone re-derives its disabled
-    // state from its own `disabled` content attribute (HTMLLinkElement-disabled: the
-    // "explicitly enabled" state does not persist on clones). LoadEventFiredForHref is likewise
-    // not copied — a clone has not fetched anything and so has not fired.
+    // script-set DisabledFlag is deliberately NOT copied: a clone re-derives its disabled
+    // state from its own `disabled` content attribute. Nor is IsEnabledByScript
+    // (HTMLLinkElement-disabled: the "explicitly enabled" state does not persist on clones).
+    // LoadEventFiredForHref is likewise not copied — a clone has not fetched anything and so has
+    // not fired.
     public void CopyTo(StyleSheetRuntimeState target)
     {
         FetchedCss.CopyTo(target.FetchedCss);

@@ -185,7 +185,7 @@ public sealed partial class DomBridge
             var enabled = new List<DomElement>(found.Count);
             foreach (var element in found)
             {
-                if (!IsStyleSheetDisabled(element))
+                if (IsStyleSheetOn(element))
                     enabled.Add(element);
             }
 

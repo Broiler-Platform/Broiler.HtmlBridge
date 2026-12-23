@@ -251,13 +251,20 @@ public static partial class DomBridgeUtils
 {
     /// <summary>Whether a <c>&lt;link&gt;</c>'s space-separated <c>rel</c> token list includes
     /// <c>stylesheet</c> (case-insensitive), so only sheet links have their href re-based.</summary>
-    internal static bool LinkRelIsStyleSheet(DomElement element)
+    internal static bool LinkRelIsStyleSheet(DomElement element) => LinkRelIncludes(element, "stylesheet");
+
+    /// <summary>Whether <paramref name="element"/> is a <c>&lt;link&gt;</c> to an alternate: its <c>rel</c> includes
+    /// <c>alternate</c>.</summary>
+    internal static bool LinkRelIsAlternate(DomElement element) =>
+        string.Equals(element.TagName, "link", StringComparison.OrdinalIgnoreCase) && LinkRelIncludes(element, "alternate");
+
+    private static bool LinkRelIncludes(DomElement element, string keyword)
     {
         if (!TryGetAttribute(element, "rel", out var rel) || string.IsNullOrWhiteSpace(rel))
             return false;
 
         foreach (var token in rel.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
-            if (token.Equals("stylesheet", StringComparison.OrdinalIgnoreCase))
+            if (token.Equals(keyword, StringComparison.OrdinalIgnoreCase))
                 return true;
 
         return false;
