@@ -172,14 +172,31 @@ internal static class TreeMutationBinding
     }
 
     /// <summary>
-    /// DOM §4.2.6 <c>ParentNode.replaceChildren()</c> on an element: remove every existing child,
-    /// then insert the arguments. Called with none, it empties the element.
+    /// DOM §4.2.6 <c>ParentNode.replaceChildren()</c> on an element, a shadow root or a fragment: remove every
+    /// existing child, then insert the arguments. Called with none, it empties <paramref name="parent"/>.
+    /// It is the one method here that shadow roots and fragments have as well, installed by
+    /// <c>DomBridge/JsObjects.NonElementNodes.cs</c>.
     /// </summary>
-    public static JsValue ReplaceChildren(ITreeMutationHost host, DomElement element, in JsCall call)
+    /// <remarks>
+    /// The canonical <c>ReplaceChildren</c> does not look whether the nodes may go in. An element that was put into
+    /// itself made a tree without an end, and the page stood still for good.
+    /// </remarks>
+    public static JsValue ReplaceChildren(ITreeMutationHost host, DomNode parent, in JsCall call)
     {
         var nodes = call.Length == 0 ? [] : host.BuildChildNodeArgumentNodes(call.Arguments);
-        element.ReplaceChildren(nodes);
-        host.InvalidateStyleScope(element);
+        DomExceptionTranslation.Run(call.Realm, "replaceChildren", parent is DomElement ? "Element" : "DocumentFragment", () =>
+        {
+            // Of several, all have left their places also when one of them is refused (measured).
+            if (nodes.Count > 1)
+                nodes.ForEach(static node => node.Remove());
+
+            if (nodes.Exists(node => DomBridgeUtils.IsHostIncludingAncestor(node, parent)))
+                throw DomException.HierarchyRequest("The new child element contains the parent.");
+            if (nodes.Exists(static node => node is DomDocument or DomDocumentType))
+                throw DomException.HierarchyRequest("A document or a document type can't be a child here.");
+
+            host.ReplaceChildren(parent, nodes);
+        });
         return JsValue.Undefined;
     }
 
