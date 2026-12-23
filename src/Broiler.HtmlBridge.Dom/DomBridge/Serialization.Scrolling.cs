@@ -118,8 +118,8 @@ public sealed partial class DomBridge
                     break;
                 }
 
-                var x = AreClose(off.X, around.X) || IsPlacedAfterMoving(element, props, vertical: false) ? 0 : off.X - around.X;
-                var y = AreClose(off.Y, around.Y) || IsPlacedAfterMoving(element, props, vertical: true) ? 0 : off.Y - around.Y;
+                var x = AreClose(off.X, around.X) ? 0 : off.X - around.X;
+                var y = AreClose(off.Y, around.Y) ? 0 : off.Y - around.Y;
                 if (x != 0 || y != 0)
                     scrolls.Moves[element] = (x, y);
             }
@@ -137,7 +137,7 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// Whether the engine places <paramref name="element"/> on an axis once it has moved everything: by an anchor, and
-    /// by any inset when there is an <c>anchor()</c> in one.
+    /// by any inset when there is an <c>anchor()</c> in one. A box that is placed by its anchor from here moves with the rest.
     /// </summary>
     private bool IsPlacedAfterMoving(DomElement element, Dictionary<string, string> props, bool vertical) =>
         AnchorOf(element, props, vertical) is not null ||
@@ -311,6 +311,12 @@ public sealed partial class DomBridge
             return over;
 
         var inFlow = ClipEscapeOf(element, props) == ClipEscape.None;
+        if (!inFlow && !_placedByAnchor.ContainsKey(element))
+        {
+            move = (IsPlacedAfterMoving(element, props, vertical: false) ? 0 : move.X,
+                IsPlacedAfterMoving(element, props, vertical: true) ? 0 : move.Y);
+        }
+
         if (inFlow && !IsPlainBlock(element, props))
         {
             var own = Of("transform")?.Trim();

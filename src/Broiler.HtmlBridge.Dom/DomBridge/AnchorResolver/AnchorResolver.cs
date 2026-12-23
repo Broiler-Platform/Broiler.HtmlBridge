@@ -492,12 +492,15 @@ public sealed partial class DomBridge
         if (_anchorPassAppliedToLiveTree)
             return;
 
+        var drawn = !_layoutGeometryPassActive;
+        if (drawn)
+            _placedByAnchor.Clear();
+
         var hasTopLayer = HasTopLayerElement(projectedRoot);
         var usesAnchors = UsesAnchorPositioning(projectedRoot);
         if (!hasTopLayer && !usesAnchors)
             return;
 
-        var drawn = !_layoutGeometryPassActive;
         var previousRoot = _anchorPassRoot;
         var snapshotBefore = _sharedGeometrySnapshot;
         _anchorPassRoot = projectedRoot;

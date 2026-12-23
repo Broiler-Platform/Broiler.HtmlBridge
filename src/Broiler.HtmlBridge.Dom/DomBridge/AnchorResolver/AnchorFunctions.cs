@@ -416,7 +416,7 @@ public sealed partial class DomBridge
                 return false;
             // An anchor separated from the target by a scroll container shifts by
             // that scroller's offset (the bridge subtracts it); the engine MVP does not.
-            if (anchor.SourceElement != null && ScrolledAway(anchor.SourceElement, element) != default)
+            if (anchor.SourceElement != null && IsScrolledPast(anchor.SourceElement, element))
                 return false;
         }
 
@@ -676,6 +676,6 @@ public sealed partial class DomBridge
         if (ResolveAnchorForElement(name, element, anchorRegistry) is not { } anchor ||
             !IsAnchorAccessible(anchor.SourceElement, element))
             return false;
-        return anchor.SourceElement == null || ScrolledAway(anchor.SourceElement, element) == default;
+        return anchor.SourceElement == null || !IsScrolledPast(anchor.SourceElement, element);
     }
 }

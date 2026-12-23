@@ -356,10 +356,15 @@ public sealed partial class DomBridge
         if (anchor.SourceElement is not { } source)
             return anchor;
 
+        // The box is placed from here. A press has to find it there (Shifts.AsDrawn), and what the engine moves it by
+        // otherwise than it should is made good, as for any other box (DeclarationsToPlace).
+        var placed = ResolveRenderSource(box);
+        _placedByAnchor.TryAdd(placed, default);
         if (defaultAnchor?.SourceElement is { } followed && ReferenceEquals(ScrollerOf(followed), ScrollerOf(source)))
         {
             var (x, y) = ScrolledAway(source, box);
             anchor = anchor with { Left = anchor.Left - x, Top = anchor.Top - y };
+            _placedByAnchor[placed] = new Shift(-x, -y);
         }
 
         var measuredFrom = FindGeometryContainingBlockAncestor(source);
@@ -389,20 +394,45 @@ public sealed partial class DomBridge
     /// <paramref name="box"/> sees it: what moves both does not count.
     /// </summary>
     /// <remarks>
-    /// For a fixed box that is what a script is told (<see cref="Shifts"/>). Any other goes along with all that it is
-    /// in, laid out there or not, as the layout engine moves it (<see cref="ComputeInterveningScrollOffset"/>).
+    /// <para>
+    /// The anchor is where a script is told that it is (<see cref="Shifts"/>), and the box goes along with what it is laid
+    /// out in, when the anchor is in that as well. A box on the page does not go along with an anchor that is fixed in the
+    /// window (Chromium, measured).
+    /// </para>
+    /// <para>
+    /// On the page of a host that draws it once, the layout engine moves a box with all that it is in, laid out there or
+    /// not, and a fixed one with nothing. Nothing makes that good there.
+    /// </para>
     /// </remarks>
     private (double X, double Y) ScrolledAway(DomElement anchor, DomElement box)
     {
-        if (!IsLaidOutAsFixed(box))
+        if (_anchorPassAppliedToLiveTree && !IsLaidOutAsFixed(box))
         {
             ComputeInterveningScrollOffset(anchor, box, out var x, out var y);
             return (x, y);
         }
 
+        (anchor, box) = (ResolveRenderSource(anchor), ResolveRenderSource(box));
         _anchorShifts ??= Shifts.ForScripts(this);
-        var away = _anchorShifts.Of(ResolveRenderSource(box)) + -_anchorShifts.Of(ResolveRenderSource(anchor));
+        var container = _anchorPassAppliedToLiveTree ? null : BoxesAround(box).Select(static around => around.Box).FirstOrDefault();
+        var along = container is not null && BoxesAround(anchor).Any(around => ReferenceEquals(around.Box, container))
+            ? _anchorShifts.ByWhatIsAround(box)
+            : default;
+        var away = along + -_anchorShifts.Of(anchor);
         return (away.X, away.Y);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="anchor"/> is scrolled by something that does not scroll <paramref name="box"/> as well, so
+    /// that the layout engine, which places a box by where it has its anchor, is not left to place it.
+    /// </summary>
+    private bool IsScrolledPast(DomElement anchor, DomElement box)
+    {
+        if (IsLaidOutAsFixed(box))
+            return ScrolledAway(anchor, box) != default;
+
+        ComputeInterveningScrollOffset(anchor, box, out var x, out var y);
+        return x != 0 || y != 0;
     }
 
     /// <summary>Where the padding box of <paramref name="container"/> is in the page. Null stands for the viewport.</summary>

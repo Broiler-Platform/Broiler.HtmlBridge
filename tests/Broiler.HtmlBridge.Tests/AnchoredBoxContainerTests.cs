@@ -126,6 +126,42 @@ public class AnchoredBoxContainerTests
             Drawn($"#card {{ position: sticky; top: 0 }} #q {{ position-anchor: --a; {declarations} }}", Card(Anchor + Box) + Tall,
                 $"scrollTo(0, {scrolled});", "root 0,0,1024,3340 body 0,0,1024,3340 tall 0,340,1024,3000"));
 
+    private const string BelowWithAGap = "#q { position-anchor: --a; top: calc(anchor(--a bottom) + 8px); left: 20px } ";
+
+    /// <summary>So does an absolute box, but it does not go along with an anchor that is fixed in the window.</summary>
+    [Theory]
+    [InlineData("position: sticky; top: 0", "calc(190px + 8px)")]
+    [InlineData("position: fixed; top: 40px", "calc(170px + 8px)")]
+    public void AnAbsoluteBoxFollowsAnAnchorThatSticks(string card, string top) =>
+        AssertDrawn(
+            $"top: {top}; left: 20px",
+            Drawn(BelowWithAGap + $"#q {{ position: absolute }} #card {{ {card} }}", Card(Anchor) + Box + Tall, Scrolled,
+                "root 0,0,1024,3340 body 0,0,1024,3340 tall 0,340,1024,3000"));
+
+    /// <summary>
+    /// The layout engine moves all that is in a scrolled box along with it, contained by it or not, and a fixed box not
+    /// at all. A box that is placed at its anchor gets that made good, on both axes, like any other.
+    /// </summary>
+    [Theory]
+    [InlineData("#q { position: absolute } #card { position: static } #anc { position: static }", "", Anchor + Box, "calc(calc(135px + 8px) + 35px) !important")]
+    [InlineData("#q { position: absolute } #card { position: static }", Anchor, Box, "calc(calc(130px + 8px) + 35px) !important")]
+    [InlineData("#q { position: absolute }", "", Anchor + Box, "calc(130px + 8px)")]
+    [InlineData("#card { transform: scale(1) }", "", Anchor + Box, "calc(calc(130px + 8px) + -35px) !important")]
+    public void ABoxInAScrolledBoxIsAtItsAnchor(string css, string before, string inCard, string top) =>
+        AssertDrawn(
+            $"top: {top}; left: 20px",
+            Drawn(BelowWithAGap + "#card { overflow: auto } " + css, before + Card(inCard + Tall), "card.scrollTop = 35;",
+                "tall 20,40,400,900" + (before.Length > 0 ? " anc 100,100,80,30" : "")));
+
+    /// <summary>Of a page that a host draws once, nothing is made good, so the box is written where the engine moves it from.</summary>
+    [Theory]
+    [InlineData("#card { transform: scale(1) }", "calc(95px + 8px)")]
+    [InlineData("#q { position: absolute } #card { position: static } #anc { position: static }", "calc(170px + 8px)")]
+    public void ABoxInAScrolledBoxOfAPageDrawnOnce(string css, string top) =>
+        AssertDrawn(
+            $"top: {top}; left: 20px",
+            StyleOf("q", Page(BelowWithAGap + "#card { overflow: auto } " + css, Card(Anchor + Box + Tall), "card.scrollTop = 35;", "tall 20,40,400,900", drawnOnce: true)));
+
     /// <summary>The layout engine places a modal dialog by its anchor, and not where that is scrolled to either.</summary>
     [Theory]
     [InlineData("", "")]
@@ -163,6 +199,14 @@ public class AnchoredBoxContainerTests
         AssertDrawn(
             expected + "; position-area: none",
             Drawn($"#q {{ position-anchor: --a; position-area: {area}; {declarations} }}", Card(Anchor + Box) + Tall, Scrolled, $"tall 0,340,1024,3000 q 0,0,{size}"));
+
+    /// <summary>A box that goes over the edge of the window with its anchor stays at that when no fallback fits better.</summary>
+    [Fact]
+    public void ABoxGoesOverTheEdgeWithItsAnchor() =>
+        AssertDrawn(
+            "top: -5px; left: 200px; right: auto; bottom: auto",
+            Drawn("#q { position-anchor: --a; position-area: right; position-try-fallbacks: --none } @position-try --none { inset: 0 }", Card(Anchor + Box) + Tall, "scrollTo(0, 150);",
+                "root 0,0,1024,3340 body 0,0,1024,3340 tall 0,340,1024,3000"));
 
     /// <summary>The user agent's size of a popover is <c>fit-content</c>, which is not stretched over an area.</summary>
     [Fact]

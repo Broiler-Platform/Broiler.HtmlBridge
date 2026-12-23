@@ -56,21 +56,32 @@ public class HostDrawnPositionTests
         Assert.Equal("c", page.Click(70, 525).Ask("focused()"));
     }
 
+    private const string NotePresses = "['k', 'm'].forEach(function (id) { if ($(id)) $(id).addEventListener('mousedown', function (e) { note(nameOf(e.target) + ' ' + e.offsetX + ',' + e.offsetY); }); });";
+
     /// <summary>
-    /// A script is told that the menu of a button is at the button wherever the page is scrolled, as in Chromium. A host
-    /// draws it as far from the top of the window as it is laid out from the top of the page, as all that is fixed there,
-    /// and that is where it is pressed.
+    /// The menu of a button is at the button wherever the page is scrolled: a script is told so, as in Chromium, and a
+    /// host draws it there. While the user scrolls it stays where it is in the window, until the page is drawn again.
     /// </summary>
-    [Fact]
-    public void AMenuOnAScrolledPage()
+    [Theory]
+    [InlineData("position-area: bottom", 100, 50)]
+    public void AMenuOnAScrolledPage(string placed, int laidOut, int left)
     {
         using var page = new ComponentPage(
-            "<button id=\"a\" popovertarget=\"k\">x</button><div id=\"k\" popover style=\"position: fixed; left: auto; top: auto; right: auto; bottom: auto; position-area: bottom\"></div>",
-            "a 100,500,100,40 k 100,540,100,60", size: "5000,5000");
-        page.Do("$('a').click(); scrollTo(0, 400); $('k').addEventListener('mousedown', function (e) { note(e.offsetX + ',' + e.offsetY); })");
+            $"<button id=\"a\" popovertarget=\"k\">x</button><div id=\"k\" popover style=\"position: fixed; position-anchor: auto; left: auto; top: auto; right: auto; bottom: auto; {placed}\"></div>",
+            $"a 100,500,100,40 k {laidOut},540,100,60", size: "5000,5000");
+        page.Do("$('a').click(); scrollTo(50, 400);" + NotePresses);
 
-        Assert.Equal("100 140", page.Ask("$('a').getBoundingClientRect().top + ' ' + $('k').getBoundingClientRect().top"));
-        Assert.Equal("5,10", page.Press(105, 950).Notes());
+        Assert.Equal($"50,100 {left},140", page.Ask("['a', 'k'].map(function (id) { var r = $(id).getBoundingClientRect(); return r.left + ',' + r.top; }).join(' ')"));
+        Assert.Matches("<div id=\"k\"[^>]* top: 140px", page.Rendered);
+        Assert.Matches($"<div id=\"k\"[^>]* left: {left}px", page.Rendered);
+        Assert.Equal("k 5,10", page.Click(left + 55, 550).Notes());
+
+        Assert.Equal("k 5,10", page.ScrollByUser(50, 300).Click(left + 55, 450).Notes());
+        Assert.Equal("k 5,10", page.Click(left + 55, 550).Notes());
+        Assert.Equal("k 5,10", page.ScrollByUser(0, 0).Click(left + 5, 250).Notes());
+
+        // At the top of the page the layout engine places it.
+        Assert.Equal("k 5,10", page.Do("scrollTo(0, 0)").Click(laidOut + 5, 550).Notes());
     }
 
     /// <summary>A host puts its editor on the field with the focus. One that is fixed in the window is as far down the page as that is scrolled.</summary>

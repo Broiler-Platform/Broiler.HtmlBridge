@@ -121,8 +121,9 @@ and where the fix would go.
   placement takes (`IsMvpNativeAnchorBox`) is placed by the renderer, for what is drawn and for what a
   script measures. Any other is baked by `ResolveTopLayerAndAnchorsForRender`, and only into a page that
   is drawn: a geometry snapshot's projection has no bakes, so a script measures such a box where it
-  would stand with no anchor. Widening the engine's subset closes that, and so would baking into
-  geometry snapshots.
+  would stand with no anchor, and a press looks for it there. A menu with a gap to its button, by a
+  `calc()` around `anchor()`, or as wide as that, by `anchor-size()`, is drawn at the button and cannot be
+  pressed. Widening the engine's subset closes that, and so would baking into geometry snapshots.
 - **An anchored box that is fixed, while the user scrolls.** `ScrollViewportTo` changes nothing in the page,
   so a host draws the page that it has, scrolled. A menu that is fixed in the window stays where it is then,
   and is at its button again when the page is drawn anew; Chromium moves it along.
@@ -242,15 +243,13 @@ and where the fix would go.
   the box around it does not cut it off, a transform does not make it smaller, and a `zoom` does not make what
   is in it bigger. Broiler.Layout knows `overflow` as one keyword alone, so a box with an `overflow-y: auto`
   cuts off nothing before it is scrolled; then the markup gives it such a keyword.
-- **What sticks to the window is drawn where it is laid out**, as the host scrolls the page as a whole, and what
-  is fixed there and placed by an anchor on the page is drawn as far down the window as it is laid out down the
-  page. A press goes to what is drawn, so there it can reach something else than `elementFromPoint()` names.
+- **What sticks to the window is drawn where it is laid out**, as the host scrolls the page as a whole. A press
+  goes to what is drawn, so there it can reach something else than `elementFromPoint()` names.
 - **What is somewhere else in a scrolled box**, to a script and a press too, because the layout has it there. A
   `thead`, `tbody`, `tfoot` or `tr` that sticks is off its place, scrolled or not: they have no boxes, and
   neither have the options of a list box, which do not move. The margin of a frame's body collapses with that of
   the frame, scrolled or not, so the frame is that much too low and what is in it that much too high; both are
-  drawn where they belong. And what an `anchor()` places by another anchor than its `position-anchor` goes along
-  with that, where Chromium has it stay.
+  drawn where they belong.
 - **Where a script is told that something is still differs** from Chromium in a few places, measured, each for what
   the layout says or leaves out. What is absolutely positioned in a sticky box is placed in the page and not in
   that box. A frame in a page with a `zoom` has a root as many times too wide. Of a sticky box that is stuck to the
