@@ -787,10 +787,45 @@ public sealed partial class DomBridge
         var evt = NewTrustedEvent(realm, type, bubbles, cancelable: bubbles && !isCaptureEvent, composed: bubbles,
             isPointerEvent ? PointerEventPrototype(realm) : MouseEventPrototype(realm));
 
+        // The button that changed; a pointer event in which none did -- a move, a boundary -- says -1,
+        // and its mouse event 0.
+        var button = type switch
+        {
+            "pointerdown" or "pointerup" or "mousedown" or "mouseup" or "click" or "dblclick" or "auxclick" or "contextmenu" => input.Button,
+            _ when isPointerEvent => -1,
+            _ => 0,
+        };
+        DefineMouseMembers(realm, evt, hit, input, detail, button, related, movementX, movementY);
+
+        if (isPointerEvent)
+        {
+            // The mouse is pointer 1, the primary pointer, one pixel across, half pressed while a button is
+            // down -- a click too, which Chromium fires as a PointerEvent (measured).
+            var pressed = type is "pointerdown" or "mousedown";
+            Define(realm, evt, "pointerId", JsValue.Number(MousePointerId));
+            Define(realm, evt, "pointerType", JsValue.String("mouse"));
+            Define(realm, evt, "isPrimary", JsValue.True);
+            Define(realm, evt, "width", JsValue.Number(1));
+            Define(realm, evt, "height", JsValue.Number(1));
+            Define(realm, evt, "pressure", JsValue.Number(pressed || input.Buttons != 0 ? 0.5 : 0));
+            Define(realm, evt, "tangentialPressure", JsValue.Number(0));
+            Define(realm, evt, "tiltX", JsValue.Number(0));
+            Define(realm, evt, "tiltY", JsValue.Number(0));
+            Define(realm, evt, "twist", JsValue.Number(0));
+            Define(realm, evt, "altitudeAngle", JsValue.Number(Math.PI / 2));
+            Define(realm, evt, "azimuthAngle", JsValue.Number(0));
+        }
+
+        return DispatchTrusted(hit, evt);
+    }
+
+    /// <summary>Gives <paramref name="evt"/>, at <paramref name="hit"/>'s target, what every <c>MouseEvent</c> says of <paramref name="input"/>.</summary>
+    private void DefineMouseMembers(IJsRealm realm, JsValue evt, InputHit hit, PointerInput input, int detail, int button,
+        DomElement? related = null, double movementX = 0, double movementY = 0)
+    {
         var (x, y) = hit.PointOf(input);
         var clientX = hit.InFrame ? x : x - input.ScrollX;
         var clientY = hit.InFrame ? y : y - input.ScrollY;
-        var pressed = type is "pointerdown" or "mousedown";
 
         Define(realm, evt, "view", hit.Window.IsObject ? hit.Window : JsValue.Null);
         Define(realm, evt, "detail", JsValue.Number(detail));
@@ -806,15 +841,6 @@ public sealed partial class DomBridge
         Define(realm, evt, "offsetY", JsValue.Number(y - hit.TargetTop));
         Define(realm, evt, "movementX", JsValue.Number(movementX));
         Define(realm, evt, "movementY", JsValue.Number(movementY));
-
-        // The button that changed; a pointer event in which none did -- a move, a boundary -- says -1,
-        // and its mouse event 0.
-        var button = type switch
-        {
-            "pointerdown" or "pointerup" or "mousedown" or "mouseup" or "click" or "dblclick" or "auxclick" or "contextmenu" => input.Button,
-            _ when isPointerEvent => -1,
-            _ => 0,
-        };
         Define(realm, evt, "button", JsValue.Number(button));
         Define(realm, evt, "buttons", JsValue.Number(input.Buttons));
         Define(realm, evt, "ctrlKey", JsValue.Boolean(input.CtrlKey));
@@ -834,26 +860,6 @@ public sealed partial class DomBridge
                 _ => false,
             });
         });
-
-        if (isPointerEvent)
-        {
-            // The mouse is pointer 1, the primary pointer, one pixel across, half pressed while a button is
-            // down -- a click too, which Chromium fires as a PointerEvent (measured).
-            Define(realm, evt, "pointerId", JsValue.Number(MousePointerId));
-            Define(realm, evt, "pointerType", JsValue.String("mouse"));
-            Define(realm, evt, "isPrimary", JsValue.True);
-            Define(realm, evt, "width", JsValue.Number(1));
-            Define(realm, evt, "height", JsValue.Number(1));
-            Define(realm, evt, "pressure", JsValue.Number(pressed || input.Buttons != 0 ? 0.5 : 0));
-            Define(realm, evt, "tangentialPressure", JsValue.Number(0));
-            Define(realm, evt, "tiltX", JsValue.Number(0));
-            Define(realm, evt, "tiltY", JsValue.Number(0));
-            Define(realm, evt, "twist", JsValue.Number(0));
-            Define(realm, evt, "altitudeAngle", JsValue.Number(Math.PI / 2));
-            Define(realm, evt, "azimuthAngle", JsValue.Number(0));
-        }
-
-        return DispatchTrusted(hit, evt);
     }
 
     /// <summary>A trusted <c>input</c> or <c>change</c> at a form control: not cancelable, and only <c>input</c> leaves a shadow tree.</summary>

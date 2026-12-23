@@ -153,6 +153,36 @@ internal sealed class ComponentPage : IDisposable
         return this;
     }
 
+    /// <summary>What the host was told of the last turn of the wheel.</summary>
+    internal WheelInputResult Turned { get; private set; }
+
+    /// <summary>Whether that left the page something to do.</summary>
+    internal bool TurnLeftWork { get; private set; }
+
+    /// <summary>
+    /// Turns the wheel over a point of the window, by so many pixels across and down, and scrolls the page as its host
+    /// does, by what is left to that.
+    /// </summary>
+    /// <param name="key">The key that is held: <c>Control</c>, <c>Shift</c>, <c>Alt</c> or <c>Meta</c>.</param>
+    internal ComponentPage Wheel(double x, double y, double deltaX, double deltaY, string key = "")
+    {
+        var (scrollX, scrollY) = Scrolled;
+        Turned = _session.DispatchWheel(new WheelInput(x + scrollX, y + scrollY, deltaX, deltaY)
+        {
+            ScrollX = scrollX,
+            ScrollY = scrollY,
+            CtrlKey = key == "Control",
+            ShiftKey = key == "Shift",
+            AltKey = key == "Alt",
+            MetaKey = key == "Meta",
+        });
+        TurnLeftWork = _session.HasWorkDueInLoadWindow;
+        if (Turned is not { PageDeltaX: 0, PageDeltaY: 0 })
+            _session.ScrollViewportTo(Math.Max(0, scrollX + Turned.PageDeltaX), Math.Max(0, scrollY + Turned.PageDeltaY));
+        Settle();
+        return this;
+    }
+
     /// <summary>Runs a script in the page.</summary>
     internal ComponentPage Do(string script)
     {
