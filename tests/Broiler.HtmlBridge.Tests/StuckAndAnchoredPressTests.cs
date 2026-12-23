@@ -73,6 +73,10 @@ public class StuckAndAnchoredPressTests
         }
     }
 
+    /// <summary>Where the page and a box are scrolled to after each turn of the wheel, down over a point of the window.</summary>
+    private static string Turned(ComponentPage page, string id, params (double X, double Y, double Down)[] turns) =>
+        string.Join(" | ", turns.Select(turn => page.Wheel(turn.X, turn.Y, 0, turn.Down).Ask($"at('{id}')")));
+
     // ── What sticks to the window ────────────────────────────────────────────
 
     /// <summary>What the engine says of a box that sticks. It has it where it sticks while nothing is scrolled.</summary>
@@ -195,6 +199,19 @@ public class StuckAndAnchoredPressTests
         Assert.Equal("m 5,10 d 5,185 e 5,5 i 5,5", string.Join(' ', Pressed(page, 205, 60), Pressed(page, 405, 5), Pressed(page, 405, 25), Pressed(page, 615, 15)));
     }
 
+    /// <summary>The wheel scrolls a list in it where that is drawn, and the page beside it or once the list is at its end.</summary>
+    [Fact]
+    public void AListInItIsScrolledByTheWheel()
+    {
+        var position = Sticks("top: 0", "0,300,1024,50", "0,0,1024,5000");
+        using var page = Page(
+            "<div id=\"h\" style=\"position: sticky; top: 0\"><div id=\"b\" style=\"overflow: auto\"><div id=\"d\"></div></div></div>",
+            $"h {LaidOut(position)} b 400,300,100,50 d 400,300,1,140", (id, box) => id == "h" ? box with { Sticky = position } : box);
+
+        Assert.Equal("400/60 | 400/90 | 460/90 | 520/90 | 520/30",
+            Turned(page.ScrollByUser(0, 400), "b", (450, 25, 60), (450, 25, 60), (450, 25, 60), (450, 100, 60), (450, 25, -60)));
+    }
+
     // ── What goes with an anchor ─────────────────────────────────────────────
 
     private const string Auto = "position: fixed; left: auto; top: auto; right: auto; bottom: auto; ";
@@ -250,6 +267,23 @@ public class StuckAndAnchoredPressTests
         using var page = MenuPage("bottom span-right", button, menu, around, flow is null ? null : Sticks("top: 0", flow, "0,0,1024,5000"));
 
         Goes(page, "m", states);
+    }
+
+    /// <summary>
+    /// The wheel scrolls it where it is drawn, and the page once it is at its end. Then it has gone from under the pointer
+    /// with its button.
+    /// </summary>
+    [Fact]
+    public void AMenuIsScrolledByTheWheel()
+    {
+        using var page = Page(
+            $"<button id=\"b\" popovertarget=\"m\">x</button><div id=\"m\" popover=\"manual\" style=\"{Auto}position-area: bottom span-right; overflow: auto\"><div id=\"c\"></div></div>",
+            "b 100,600,120,40 m 100,640,200,60 c 100,640,1,130",
+            static (id, box) => id == "m" ? box with { Anchored = AnchoredPosition.InAreas(box.BorderBox, Rect("100,600,120,40"), Window, Areas["bottom span-right"]) } : box);
+        page.Do("$('b').click()").ScrollByUser(0, 400);
+
+        Assert.Equal("400/60 | 400/70 | 460/70 | 400/70 | 460/70 | 460/10",
+            Turned(page, "m", (150, 250, 60), (150, 250, 60), (150, 250, 60), (150, 250, -60), (150, 250, 60), (150, 190, -60)));
     }
 
     /// <summary>
