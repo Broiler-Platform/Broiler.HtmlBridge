@@ -78,6 +78,7 @@ public sealed partial class DomBridge
     // Worked out once in a geometry pass, in which nothing scrolls.
     private readonly ConcurrentDictionary<DomElement, WayDrawn> _waysDrawn = new(ReferenceEqualityComparer.Instance);
     private readonly ConcurrentDictionary<DomElement, (double X, double Y)> _contentShifts = new(ReferenceEqualityComparer.Instance);
+    private readonly ConcurrentDictionary<DomElement, (double X, double Y)> _stuckBy = new(ReferenceEqualityComparer.Instance);
 
     // Whether places are worked out as the page is laid out (AsLaidOut).
     private bool _measuresAsLaidOut;
@@ -678,7 +679,22 @@ public sealed partial class DomBridge
     /// insets, but no further than the block it is in goes (CSS Positioned Layout 3 §6.3). What sticks around it to the
     /// same box takes it along with its block, and it is only held by what is missing then (measured).
     /// </summary>
+    /// <remarks>
+    /// That is worked out once in a geometry pass. Each asks all that stick around it, and those do the same: every one
+    /// more in another took twice as long, and a page with forty of them never got an answer.
+    /// </remarks>
     private (double X, double Y) StuckBy(DomElement element, Dictionary<string, string> props)
+    {
+        if (_stuckBy.TryGetValue(element, out var held))
+            return held;
+
+        held = WorkOutStuckBy(element, props);
+        if (_layoutGeometryPassActive)
+            _stuckBy[element] = held;
+        return held;
+    }
+
+    private (double X, double Y) WorkOutStuckBy(DomElement element, Dictionary<string, string> props)
     {
         if (!TryGetSharedLayoutGeometry(element, out var geometry))
             return default;

@@ -65,6 +65,7 @@ public sealed partial class DomBridge
                 ClearSharedGeometrySnapshot();
                 _waysDrawn.Clear();
                 _contentShifts.Clear();
+                _stuckBy.Clear();
                 (_takesScrollsOffInPass, _anyIsScrolledBackwardsInPass) = (null, null);
                 _layoutGeometryPassActive = false;
             }

@@ -193,4 +193,23 @@ public class ScrolledMeasurementTests
             $"root 0,0,1024,{height} body 0,0,1024,{height} box 0,0,{box} above 0,0,{width},500 b 0,500,100,20 below 0,520,{width},2000",
             $"$('{scroller}').scrollTop = 450; return [rect('b'), hits(50, 60), $('{scroller}').scrollTop, scrollY].join(' ');", css));
     }
+
+    // ── How long it takes ────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Many that stick in one another, each a pixel further down than the one around it. Every one more took twice as long
+    /// as those before it, so that forty never came to an end.
+    /// </summary>
+    [Fact]
+    public async Task ManyThatStickInOneAnother()
+    {
+        var all = Enumerable.Range(0, 40).ToList();
+        var body = "<div id=\"above\" style=\"height: 100px\"></div><div id=\"k\" style=\"height: 3000px\">" +
+            string.Concat(all.Select(static i => $"<div id=\"s{i}\" style=\"position: sticky; top: {i}px; height: {400 - i}px\">")) + string.Concat(all.Select(static _ => "</div>")) + "</div>";
+        var boxes = "root 0,0,1024,3100 body 0,0,1024,3100 above 0,0,1024,100 k 0,100,1024,3000 " + string.Join(" ", all.Select(static i => $"s{i} 0,100,1024,{400 - i}"));
+
+        var answer = Task.Run(() => Run(body, boxes, "scrollTo(0, 500); return [rect('s0'), rect('s39'), hit(50, 10), hit(50, 50), $('s39').offsetTop].join(' ');"));
+
+        Assert.Equal("0,0,1024,400 0,39,1024,361 s10 s39 1", await answer.WaitAsync(TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken));
+    }
 }
