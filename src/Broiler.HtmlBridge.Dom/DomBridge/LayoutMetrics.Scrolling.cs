@@ -235,6 +235,7 @@ public sealed partial class DomBridge
         if (_realm is null || DocumentElement is not { } root)
             return false;
 
+        NoteDrawn(x, y);
         CancelSmoothScroll(root);
         if (AreClose(x, GetElementScrollOffset(root, vertical: false)) && AreClose(y, GetElementScrollOffset(root, vertical: true)))
             return false;

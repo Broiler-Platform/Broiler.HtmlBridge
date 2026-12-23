@@ -64,8 +64,9 @@ internal sealed class ComponentPage : IDisposable
     /// <param name="head">What is in its head.</param>
     /// <param name="size">How big the page is, when it is bigger than its window: <c>width,height</c>.</param>
     /// <param name="laidOut">Called with each document that is laid out.</param>
+    /// <param name="says">What the layout says of a box besides (<see cref="DeclaredFrameLayoutView.Says"/>).</param>
     internal ComponentPage(string body, string boxes = "", string script = "", string head = "", string? size = null,
-        Action<Broiler.Dom.DomDocument>? laidOut = null)
+        Action<Broiler.Dom.DomDocument>? laidOut = null, Func<string, Broiler.Layout.BoxGeometry, Broiler.Layout.BoxGeometry>? says = null)
     {
         var declared = Boxes(size is null ? boxes : $"{boxes} root 0,0,{size}");
         var engine = new ScriptEngine(new DomBridgeFactory(new DomBridgeSessionOptions
@@ -77,6 +78,7 @@ internal sealed class ComponentPage : IDisposable
                     Layouts++;
                     laidOut?.Invoke(document);
                 },
+                Says = says,
             },
         }));
 
@@ -114,6 +116,13 @@ internal sealed class ComponentPage : IDisposable
     internal ComponentPage Resize(int width, int height)
     {
         _session.SetViewport(width, height);
+        return this;
+    }
+
+    /// <summary>The user scrolls the page, and its host tells it with the next picture. Nothing else is done.</summary>
+    internal ComponentPage ScrollByUser(double x, double y)
+    {
+        _session.ScrollViewportTo(x, y);
         return this;
     }
 
