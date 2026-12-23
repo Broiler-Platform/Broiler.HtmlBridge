@@ -223,6 +223,19 @@ internal sealed class StyleSheetRuntimeState
     /// </summary>
     public string? LoadEventFiredForHref { get; set; }
 
+    /// <summary>
+    /// Forgets all that is about the sheet that the element has had, and nothing that is about the element.
+    /// </summary>
+    public void ForgetSheet()
+    {
+        FetchedCss.Remove();
+        FetchedCssIsCrossOrigin = false;
+        Rules = null;
+        RulesSourceText = null;
+        RulesMutated = false;
+        DisabledFlag = false;
+    }
+
     // The rule list is deep-copied (a fresh List) so the clone's insertRule/deleteRule do not
     // mutate the source sheet; the source text / mutated flag are copied verbatim. The
     // script-set DisabledFlag is deliberately NOT copied: a clone re-derives its disabled
