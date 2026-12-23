@@ -359,7 +359,8 @@ public sealed partial class DomBridge
         var document = GetOwningDocument(element);
         var frame = GetFrameForContentDocument(document);
         var window = WindowOfDocument(document);
-        var hit = new InputHit(element, frame, Affine.Identity, 0, 0) { Window = window };
+        // At the corner of the window, which is as far down the page as that is scrolled (measured).
+        var hit = new InputHit(element, frame, Affine.Identity, 0, 0) { FrameScroll = DocumentScrollOf(element), Window = window };
         var input = new PointerInput(PointerInputKind.Up, 0, 0)
         {
             CtrlKey = key.CtrlKey,

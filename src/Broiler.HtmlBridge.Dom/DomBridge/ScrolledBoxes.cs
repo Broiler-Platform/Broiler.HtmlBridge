@@ -20,7 +20,8 @@ namespace Broiler.HtmlBridge;
 /// </para>
 /// <para>
 /// <b>The page's own viewport is not one of these boxes.</b> The host scrolls it (<see cref="ViewportScroll"/>), and
-/// draws it so without another markup.
+/// draws it so without another markup. It is scrolled back from here only when a change has made the page shorter
+/// (<see cref="BringPageIntoRange"/>).
 /// </para>
 /// </remarks>
 public sealed partial class DomBridge
@@ -88,6 +89,7 @@ public sealed partial class DomBridge
     {
         _scrolledBoxes.Clear();
         _scrollsInRangeOf = null;
+        _pageEnd = null;
     }
 
     /// <summary>
@@ -103,25 +105,9 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// Whether <paramref name="element"/> has a box to scroll, or is the root of a document. One that is not displayed says
-    /// that it is at the top, takes no other place, and is where it was once it is displayed again. In a closed
-    /// <c>details</c> it has one all the same (measured).
+    /// that it is at the top, takes no other place, and is where it was once it is displayed again (measured).
     /// </summary>
-    private bool HasBoxToScroll(DomElement element)
-    {
-        if (IsDocumentElement(element))
-            return true;
-
-        if (!HasAssociatedLayoutBox(element))
-            return false;
-
-        for (var around = DrawnParentOf(element); around is not null; around = DrawnParentOf(around))
-        {
-            if (DisplayOf(GetComputedProps(around)) == "none")
-                return false;
-        }
-
-        return true;
-    }
+    private bool HasBoxToScroll(DomElement element) => IsDocumentElement(element) || HasBox(element);
 
     /// <summary>
     /// Scrolls every box back that is further than its content goes by the layout of the geometry pass that starts --
@@ -163,6 +149,83 @@ public sealed partial class DomBridge
             NoteRenderStateChange(affectsLayout: false);
             PendScrollEvent(_pendingScrollTargets, box);
             PendScrollEvent(_pendingScrollEndTargets, box);
+        }
+    }
+
+    // Where the page ended by the layout that was looked at last.
+    private PageEnd? _pageEnd;
+
+    /// <summary>Where a page ends by one layout: its root element, and the last of all that is on it, seen or not.</summary>
+    private sealed record PageEnd(object Layout, double RootRight, double RootBottom, double Right, double Bottom);
+
+    /// <summary>
+    /// Scrolls the page back when a change has left it shorter than it is scrolled to, as Chromium does as soon as it
+    /// has laid it out, with <c>scroll</c> and <c>scrollend</c> (measured).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Its host does so as well, but only when it draws the page again. A script that takes most of a page out and then
+    /// measures what is left would have that as far above the window as the page had been scrolled.
+    /// </para>
+    /// <para>
+    /// <b>Only what the change took is taken back.</b> How far the page goes the host knows best
+    /// (<see cref="ScrollViewportTo"/>): it has the images, and may have it longer than the layout here does. One that
+    /// is past the end by this layout alone is left there, or the user would not get to the end of it. So it has to have
+    /// got shorter since the layout before: by its root element, or by all that is on it, for a page whose root is as
+    /// high as the window, whatever comes out of it.
+    /// </para>
+    /// </remarks>
+    private void BringPageIntoRange()
+    {
+        if (DocumentElement is not { } root || _anchorPassAppliedToLiveTree ||
+            _sharedGeometrySnapshot is not { } layout || ReferenceEquals(_pageEnd?.Layout, layout))
+        {
+            return;
+        }
+
+        double right = 0, bottom = 0;
+        foreach (var (element, geometry) in layout)
+        {
+            if (ReferenceEquals(element.OwnerDocument, _document))
+                (right, bottom) = (Math.Max(right, geometry.BorderBox.Right), Math.Max(bottom, geometry.BorderBox.Bottom));
+        }
+
+        var before = _pageEnd;
+        var now = _pageEnd = layout.TryGetValue(root, out var page)
+            ? new PageEnd(layout, page.BorderBox.Right, page.BorderBox.Bottom, right, bottom)
+            : null;
+        if (before is null || now is null)
+            return;
+
+        var state = ScrollStateFor(root);
+        var (left, top, zoom) = (state.Left.Value, state.Top.Value, ScrollZoomOf(root));
+        var (pastRight, pastBottom) = (
+            PastTheEnd(left, _viewportWidth, before.RootRight, now.RootRight, before.Right, now.Right),
+            PastTheEnd(top, _viewportHeight, before.RootBottom, now.RootBottom, before.Bottom, now.Bottom));
+        if (pastRight is null && pastBottom is null)
+            return;
+
+        var (_, maxLeft, _, maxTop) = GetScrollBounds(root);
+        var back = (Left: Math.Min(left, (maxLeft + pastRight) ?? left), Top: Math.Min(top, (maxTop + pastBottom) ?? top));
+        if (AreClose(back.Left, left) && AreClose(back.Top, top))
+            return;
+
+        StoreScrollOffset(root, back.Left, back.Top);
+        if (ViewportScrollIsHeard())
+        {
+            PendScrollEvent(_pendingScrollTargets, root);
+            PendScrollEvent(_pendingScrollEndTargets, root);
+        }
+
+        // How far past the end of the page the host had the window before a change that has made the page end before it;
+        // null when none has.
+        double? PastTheEnd(double scrolled, double size, double rootBefore, double rootNow, double allBefore, double allNow)
+        {
+            var end = (scrolled + size) * zoom;
+            return scrolled <= 0 ? null
+                : end > rootNow + 1 && end <= rootBefore + 1 ? 0
+                : end > allNow + 1 && allNow < allBefore ? Math.Max(0, end - allBefore) / zoom
+                : null;
         }
     }
 
