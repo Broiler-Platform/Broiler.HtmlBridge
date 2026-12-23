@@ -471,7 +471,6 @@ public sealed class InteractiveSession : IDisposable
         if (_bridge is Dom.Runtime.IWorkInFlight { HasWorkInFlight: true, HasWorkDueNow: false })
             return null;
 
-        NoteDrawn();
         if (!_bridge.FlushTimerStep())
             return null;
 
@@ -545,19 +544,11 @@ public sealed class InteractiveSession : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        NoteDrawn();
         if (!_bridge.FlushTimerStep())
             return null;
 
         _microTasks.Drain();
         return _bridge.GetRenderDocument();
-    }
-
-    // A host draws the page between two steps, scrolled to where a script has scrolled it in the one before.
-    private void NoteDrawn()
-    {
-        if (_bridge is DomBridge { ViewportScroll: var (x, y) } bridge)
-            bridge.NoteDrawn(x, y);
     }
 
     /// <summary>

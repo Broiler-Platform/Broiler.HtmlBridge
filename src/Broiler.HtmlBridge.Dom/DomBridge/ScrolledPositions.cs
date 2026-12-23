@@ -350,7 +350,7 @@ public sealed partial class DomBridge
     /// Notes that a host has drawn the page scrolled to (<paramref name="scrollX"/>, <paramref name="scrollY"/>). That is all
     /// it does: a host may say so with every frame, and must not wait for a layout then.
     /// </summary>
-    internal void NoteDrawn(double scrollX, double scrollY)
+    private void NoteDrawn(double scrollX, double scrollY)
     {
         var at = new Shift(scrollX, scrollY);
         if (_drawnAt.Count > 0 && _drawnAt[^1] == at)
