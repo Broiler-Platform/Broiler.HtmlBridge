@@ -31,10 +31,15 @@ public sealed partial class DomBridge
     /// What an event at a point goes to where <paramref name="hit"/> is the topmost element: the area that the
     /// point is in, when that is an image with a map, or else <paramref name="hit"/> itself.
     /// </summary>
-    private DomElement TargetAt(DomElement hit, double x, double y) =>
-        MapOf(hit) is { } map && PointInBorderBox(hit, x, y) is { } point && AreaAt(map, point.X, point.Y) is { } area
-            ? area
-            : hit;
+    /// <param name="shifts">How far everything is from where the layout has it.</param>
+    private DomElement TargetAt(DomElement hit, double x, double y, Shifts shifts)
+    {
+        if (MapOf(hit) is not { } map)
+            return hit;
+
+        var shift = shifts.Of(hit);
+        return PointInBorderBox(hit, x - shift.X, y - shift.Y) is { } point && AreaAt(map, point.X, point.Y) is { } area ? area : hit;
+    }
 
     /// <summary>
     /// The area of <paramref name="map"/> at a point of an image, counted from the corner of its border box in its

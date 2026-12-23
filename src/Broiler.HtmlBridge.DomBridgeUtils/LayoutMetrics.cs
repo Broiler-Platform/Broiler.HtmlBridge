@@ -42,12 +42,12 @@ public static partial class DomBridgeUtils
         ReferenceEquals(ParentEl(element), documentElement);
 
     /// <summary>
-    /// Picks the side named by <paramref name="longhandName"/> out of the matching
-    /// <c>scroll-margin</c>/<c>scroll-padding</c> box shorthand in <paramref name="props"/>,
-    /// or null when the shorthand is absent. Logical (<c>-block</c>/<c>-inline</c>) shorthands
+    /// Picks the side named by <paramref name="longhandName"/> out of the matching box shorthand
+    /// in <paramref name="props"/> -- <c>scroll-margin</c> for <c>scroll-margin-top</c>, <c>inset</c> for
+    /// <c>inset-top</c> -- or null when the shorthand is absent. Logical (<c>-block</c>/<c>-inline</c>) shorthands
     /// are not consulted — only the physical four-side form.
     /// </summary>
-    internal static string? ResolveScrollInsetFromShorthand(
+    internal static string? ResolveSideFromShorthand(
         Dictionary<string, string> props, string longhandName)
     {
         var lastDash = longhandName.LastIndexOf('-');

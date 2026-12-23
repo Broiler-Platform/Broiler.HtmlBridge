@@ -169,7 +169,7 @@ public sealed partial class DomBridge
             return ResolveScrollIntoViewInset(ParentEl(element), propertyName, percentageBasis);
 
         if (string.IsNullOrWhiteSpace(value))
-            value = ResolveScrollInsetFromShorthand(props, propertyName);
+            value = ResolveSideFromShorthand(props, propertyName);
 
         return (ParseCssLengthToPixelsWithViewport(value, element, percentageBasis: percentageBasis), element);
     }

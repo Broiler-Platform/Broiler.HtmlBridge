@@ -103,13 +103,13 @@ public sealed partial class DomBridge
         if (previous is not null)
         {
             if (previous.IsConnected)
-                FireInputEvent(LevelsFor(previous)[^1], input, "lostpointercapture", detail: 0);
+                FireInputEvent(LevelsFor(previous, input)[^1], input, "lostpointercapture", detail: 0);
             else
                 FireLostCaptureAtDocument(GetOwningDocument(previous));
         }
 
         if (_pointerCaptureTarget is { } next)
-            FireInputEvent(LevelsFor(next)[^1], input, "gotpointercapture", detail: 0);
+            FireInputEvent(LevelsFor(next, input)[^1], input, "gotpointercapture", detail: 0);
     }
 
     /// <summary>Releases the capture a gesture held once its button came up (Pointer Events "implicit release").</summary>
@@ -135,7 +135,7 @@ public sealed partial class DomBridge
     /// frame's inward -- as a hit test would report them, so a captured pointer's events go where they would
     /// go with the pointer over the element.
     /// </summary>
-    private List<InputHit> LevelsFor(DomElement element)
+    private List<InputHit> LevelsFor(DomElement element, PointerInput input)
     {
         var chain = new List<DomElement> { element };
         for (var document = GetOwningDocument(element); GetFrameForContentDocument(document) is { } container; document = GetOwningDocument(container))
@@ -146,19 +146,21 @@ public sealed partial class DomBridge
         // building one can run the frame's scripts (as DispatchPointerInput does for a hit test).
         var levels = WithLayoutGeometryCache(() =>
         {
+            var shifts = Shifts.AsDrawn(this, input.ScrollX, input.ScrollY);
             var measured = new List<InputHit>(chain.Count);
             DomElement? frame = null;
             double originX = 0, originY = 0;
             foreach (var target in chain)
             {
-                var (left, top) = OffsetOriginOf(target, originX, originY);
+                var (left, top) = OffsetOriginOf(target, originX, originY, shifts);
                 measured.Add(new InputHit(target, frame, originX, originY, left, top));
 
                 if (IsFrameContainerElement(target) && TryGetSharedLayoutGeometry(target, out var geometry))
                 {
+                    var shift = shifts.Of(target);
                     frame = target;
-                    originX = geometry.ContentBox.Left;
-                    originY = geometry.ContentBox.Top;
+                    originX = geometry.ContentBox.Left + shift.X;
+                    originY = geometry.ContentBox.Top + shift.Y;
                 }
             }
 
@@ -171,8 +173,8 @@ public sealed partial class DomBridge
     }
 
     /// <summary>The levels of the element that has captured the mouse, or null when nothing has.</summary>
-    private List<InputHit>? CapturedLevels() =>
-        _pointerCaptureTarget is { IsConnected: true } captured ? LevelsFor(captured) : null;
+    private List<InputHit>? CapturedLevels(PointerInput input) =>
+        _pointerCaptureTarget is { IsConnected: true } captured ? LevelsFor(captured, input) : null;
 
     /// <summary><c>PointerEvent.prototype</c>, so a pointer event is a <c>PointerEvent</c> to <c>instanceof</c>; missing when there is none.</summary>
     private static JsValue PointerEventPrototype(IJsRealm realm) => InterfacePrototype(realm, "PointerEvent");
