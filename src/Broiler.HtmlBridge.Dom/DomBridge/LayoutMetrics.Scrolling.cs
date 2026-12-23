@@ -240,7 +240,7 @@ public sealed partial class DomBridge
             return false;
 
         StoreScrollOffset(root, x, y);
-        if (!ViewportScrollIsHeard())
+        if (!ScrollIsHeard(root))
             return false;
 
         PendScrollEvent(_pendingScrollTargets, root);
@@ -248,33 +248,20 @@ public sealed partial class DomBridge
         return true;
     }
 
-    // What a scroll of the viewport fires in its frame (RunScrollSteps).
-    private static readonly string[] ViewportScrollEventTypes = ["scroll", "scrollend"];
+    // What a scroll fires in its frame (RunScrollSteps).
+    private static readonly string[] ScrollEventTypes = ["scroll", "scrollend"];
 
     /// <summary>
-    /// Whether anything hears a scroll of the viewport: a <c>scroll</c> or <c>scrollend</c> listener or
-    /// <c>on…</c> handler on the window or the document, the event's path (<see cref="DispatchScrollEvent"/>).
-    /// <c>&lt;body onscroll&gt;</c> is the window's handler. Answering yes for nothing costs a step, answering
+    /// Whether anything hears a scroll of <paramref name="scroller"/>: a <c>scroll</c> or <c>scrollend</c> listener or
+    /// <c>on…</c> handler on the event's path (<see cref="DispatchScrollEvent"/>), which for a viewport is the document and
+    /// the window. <c>&lt;body onscroll&gt;</c> is the window's handler. Answering yes for nothing costs a step, answering
     /// no for a listener loses its event.
     /// </summary>
-    private bool ViewportScrollIsHeard()
+    private bool ScrollIsHeard(DomElement scroller)
     {
-        foreach (var type in ViewportScrollEventTypes)
-        {
-            if (_eventTargets.TryGetWindowListeners(type, out var listeners) && listeners.Count > 0 ||
-                PageWindowHandler("on" + type).IsObject ||
-                HasListenerOrHandler(_document, type))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        var target = scroller.ParentNode is DomDocument document ? (DomNode)document : scroller;
+        return ScrollEventTypes.Any(type => _eventDispatch.IsHeard(target, type, bubbles: target is DomDocument, composed: false));
     }
-
-    private bool HasListenerOrHandler(DomNode node, string type) =>
-        GetEventListeners(node).TryGetValue(type, out var listeners) && listeners.Count > 0 ||
-        GetInlineEventHandlers(node).TryGetValue(type, out var handler) && handler.IsFunction;
 
     // The elements whose scroll position changed, and those whose scrolling ended, since the last frame, each
     // once and in the order it first did: HTML's "pending scroll event targets" and CSSOM View's scrollend
@@ -366,20 +353,9 @@ public sealed partial class DomBridge
     /// </remarks>
     private void DispatchScrollEvent(DomElement element, string eventType)
     {
-        if (element.ParentNode is DomDocument document)
-            DispatchAsScriptOfTarget(document, SimpleEvent(eventType, bubbles: true));
-        else
-            DispatchElementEvent(element, eventType);
-    }
-
-    private void DispatchElementEvent(DomElement element, string eventType)
-    {
-        var evt = Realm.NewObject();
-        Realm.DefineValue(evt, "type", JsValue.String(eventType));
-        Realm.DefineValue(evt, "bubbles", JsValue.False);
-        // The dispatcher takes the handle as it is, so the listeners see the object built here. (This
-        // said element dispatch had not migrated and the event crossed back as the engine's object.)
-        DispatchAsScriptOfTarget(element, evt);
+        DomNode target = element.ParentNode is DomDocument document ? document : element;
+        DispatchAsScriptOfTarget(target, NewTrustedEvent(Realm, eventType, bubbles: target is DomDocument, cancelable: false,
+            composed: false, InterfacePrototype(Realm, "Event")));
     }
 
     private string ResolveScrollBehavior(DomElement element, string? requestedBehavior)
@@ -665,8 +641,17 @@ public sealed partial class DomBridge
     /// <paramref name="scrollContainer"/> is not a mandatory snap container on that axis or
     /// has no snap areas.
     /// </summary>
+    /// <remarks>
+    /// A snap area that is bigger than the view can rest wherever it fills that, as in Chromium (measured): its end could
+    /// not be scrolled to when it was always put back to where it is aligned.
+    /// </remarks>
     /// <param name="proposedOffset">The already-clamped offset the scroll would land on.</param>
-    private double ResolveScrollSnapPosition(DomElement scrollContainer, bool vertical, double proposedOffset)
+    /// <param name="towards">
+    /// Which way the user turned the wheel, less or more than 0: the scroll goes on to the closest position that way, when
+    /// there is one. So it does in Chromium with a wheel that turns (measured), and a turn that is less than half of the way
+    /// does not go back to where it came from. 0 is for a script's scroll, which goes to the closest one either way.
+    /// </param>
+    private double ResolveScrollSnapPosition(DomElement scrollContainer, bool vertical, double proposedOffset, int towards = 0)
     {
         if (!double.IsFinite(proposedOffset) || !HasMandatoryScrollSnapOnAxis(scrollContainer, vertical))
             return proposedOffset;
@@ -676,7 +661,7 @@ public sealed partial class DomBridge
         var max = vertical ? maxTop : maxLeft;
 
         var best = proposedOffset;
-        var bestDistance = double.PositiveInfinity;
+        var (bestIsBehind, bestDistance) = (true, double.PositiveInfinity);
 
         foreach (var descendant in EnumerateRenderedDescendants(scrollContainer))
         {
@@ -689,21 +674,34 @@ public sealed partial class DomBridge
             if (!ReferenceEquals(ScrollersInDocumentOf(descendant).FirstOrDefault(), scrollContainer))
                 continue;
 
-            var candidate = ScrollOffsetToAlign(scrollContainer, descendant, vertical, ScrollAlignment.For(alignment));
-            if (!double.IsFinite(candidate))
-                continue;
-
-            candidate = Math.Clamp(candidate, min, max);
-
-            var distance = Math.Abs(candidate - proposedOffset);
-            if (distance < bestDistance)
+            var (fillsFrom, fillsTo) = (OffsetFor("start"), OffsetFor("end"));
+            if (fillsFrom < fillsTo)
             {
-                bestDistance = distance;
-                best = candidate;
+                if (proposedOffset >= fillsFrom && proposedOffset <= fillsTo)
+                    return proposedOffset;
+
+                Consider(fillsFrom);
+                Consider(fillsTo);
             }
+
+            Consider(OffsetFor(alignment));
+
+            double OffsetFor(string edge) => ScrollOffsetToAlign(scrollContainer, descendant, vertical, ScrollAlignment.For(edge));
         }
 
         return best;
+
+        void Consider(double candidate)
+        {
+            if (!double.IsFinite(candidate))
+                return;
+
+            candidate = Math.Clamp(candidate, min, max);
+            var isBehind = (candidate - proposedOffset) * towards < 0;
+            var distance = Math.Abs(candidate - proposedOffset);
+            if (isBehind ? bestIsBehind && distance < bestDistance : bestIsBehind || distance < bestDistance)
+                (best, bestIsBehind, bestDistance) = (candidate, isBehind, distance);
+        }
     }
 
     /// <summary>

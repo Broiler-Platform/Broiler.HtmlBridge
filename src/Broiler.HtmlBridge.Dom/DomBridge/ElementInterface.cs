@@ -284,6 +284,8 @@ public sealed partial class DomBridge
             Dom.Features.ElementTraversalBinding.GetNextElementSibling(this, element(in call, "nextElementSibling")));
         AddInterfaceAccessor(target, "previousElementSibling", (in call) =>
             Dom.Features.ElementTraversalBinding.GetPreviousElementSibling(this, element(in call, "previousElementSibling")));
+        AddInterfaceAccessor(target, "assignedSlot", (in call) =>
+            Dom.Features.SlotBinding.AssignedSlot(this, element(in call, "assignedSlot")));
 
         Realm.DefineMethod(target, "append", 0,
             (in call) => Dom.Features.TreeMutationBinding.Append(this, element(in call, "append"), in call));

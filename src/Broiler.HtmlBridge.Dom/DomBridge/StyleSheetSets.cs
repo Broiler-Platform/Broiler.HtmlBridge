@@ -55,24 +55,32 @@ public sealed partial class DomBridge
     private void OnStyleSheetsChanged(DomMutationRecord record)
     {
         if ((record.Type == DomMutationType.CharacterData ? record.Target.ParentNode : record.Target) is DomElement target)
-            ForgetStyleSheetDisabled(target);
-        foreach (var removed in record.RemovedNodes ?? [])
+            ForgetStyleSheet(target);
+        // One that is put elsewhere leaves the document and comes back. A clone comes with a copy of what is known of the original's.
+        foreach (var node in (IEnumerable<DomNode>)[.. record.RemovedNodes ?? [], .. record.AddedNodes ?? []])
         {
-            foreach (var element in removed.InclusiveDescendants().OfType<DomElement>())
-                ForgetStyleSheetDisabled(element);
+            foreach (var element in node.InclusiveDescendants().OfType<DomElement>())
+                ForgetStyleSheet(element);
         }
 
         NamePreferredSheetSet(record.AddedNodes ?? []);
     }
 
     /// <summary>
-    /// <paramref name="owner"/> gives up its sheet. If it has another one afterwards, that is not the one that a script has turned
-    /// off with <c>sheet.disabled</c>.
+    /// <paramref name="owner"/> gives up its sheet. If it has another one afterwards, that is as it was written or loaded: what a
+    /// script has done to the one before is not done to it, and it may come from another address.
     /// </summary>
-    private void ForgetStyleSheetDisabled(DomElement owner)
+    /// <remarks>
+    /// The text of a linked sheet stays known by its address (<see cref="FetchExternalStylesheet"/>), so the same one again is not
+    /// asked for again.
+    /// </remarks>
+    private void ForgetStyleSheet(DomElement owner)
     {
-        if (IsStyleSheetOwner(owner) && StyleSheetStateFor(owner) is { DisabledFlag: true } state)
-            state.DisabledFlag = false;
+        if (!_styleSheetRuntimeStates.TryGetValue(owner, out var state))
+            return;
+
+        state.ForgetSheet();
+        _styleSheetCache.Remove(owner);
     }
 
     /// <summary>
@@ -112,16 +120,20 @@ public sealed partial class DomBridge
     private static bool IsLink(DomElement element) => element.TagName.Equals("link", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// A change to an attribute that decides whether a sheet is on. Whenever <c>disabled</c> is taken off a link, by whatever means
-    /// and wherever the link is, that enables it for good (HTML, "explicitly enabled").
+    /// A change to an attribute that decides which sheet an element has, or whether it is on. Whenever <c>disabled</c> is taken off
+    /// a link, by whatever means and wherever the link is, that enables it for good (HTML, "explicitly enabled").
     /// </summary>
+    /// <remarks>
+    /// A link has another sheet with another address, and also with the same one after it has been disabled or its <c>rel</c> has
+    /// changed. To write the value that an attribute has already is no change.
+    /// </remarks>
     private void OnStyleSheetAttributeMutation(DomElement element, string name)
     {
         if (IsLink(element))
         {
             var isDisabled = name.Equals("disabled", StringComparison.OrdinalIgnoreCase);
-            if (isDisabled || name.Equals("href", StringComparison.OrdinalIgnoreCase))
-                ForgetStyleSheetDisabled(element);
+            if (isDisabled || name.Equals("href", StringComparison.OrdinalIgnoreCase) || name.Equals("rel", StringComparison.OrdinalIgnoreCase))
+                ForgetStyleSheet(element);
             if (isDisabled && !HasAttr(element, "disabled"))
                 StyleSheetStateFor(element).IsEnabledByScript = true;
         }

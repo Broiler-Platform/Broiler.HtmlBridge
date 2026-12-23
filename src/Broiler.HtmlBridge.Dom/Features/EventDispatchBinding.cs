@@ -1,4 +1,5 @@
 ﻿using Broiler.JSeal;
+using Broiler.HtmlBridge.Dom.Runtime;
 using Broiler.HtmlBridge.Logging;
 using Broiler.Dom;
 
@@ -108,6 +109,7 @@ internal sealed class EventDispatchBinding(IEventDispatchHost host)
         var prevented = realm.GetProperty(evt, "defaultPrevented").AsBoolean;
         var currentListenerPassive = false;
         var legacyCancelBubble = false;
+        var isUsersWheel = eventType == "wheel" && realm.GetProperty(evt, "isTrusted").AsBoolean;
 
         // Where the event is on its path, and what it names there; nowhere once it is over.
         var current = -1;
@@ -183,10 +185,21 @@ internal sealed class EventDispatchBinding(IEventDispatchHost host)
             Name(stop.Target, stop.RelatedTarget);
             realm.SetProperty(evt, "eventPhase", JsValue.Number(stop.IsAtTarget ? 2 : capturePhase ? 1 : 3));
             realm.SetProperty(evt, "currentTarget", Wrap(stop.Node));
+
+            // What has a listener for mousewheel and none for wheel hears the user's wheel by that name (measured).
+            var type = isUsersWheel && !HasListenerFor(stop.Node, window, eventType) && HasListenerFor(stop.Node, window, LegacyWheelType)
+                ? LegacyWheelType
+                : eventType;
+            if (type != eventType)
+                realm.SetProperty(evt, "type", JsValue.String(type));
+
             if (stop.Node is { } node)
-                FireListeners(node, eventType, evt, capturePhase, ref immediateStopped, ref currentListenerPassive, ref prevented);
+                FireListeners(node, type, evt, capturePhase, ref immediateStopped, ref currentListenerPassive, ref prevented);
             else
-                FireWindowListeners(window, eventType, evt, capturePhase, ref immediateStopped, ref currentListenerPassive, ref prevented);
+                FireWindowListeners(window, type, evt, capturePhase, ref immediateStopped, ref currentListenerPassive, ref prevented);
+
+            if (type != eventType)
+                realm.SetProperty(evt, "type", JsValue.String(eventType));
         }
 
         void Name(DomNode seen, DomNode? seenRelated)
@@ -251,6 +264,46 @@ internal sealed class EventDispatchBinding(IEventDispatchHost host)
         return JsValue.Boolean(!prevented);
     }
 
+    /// <summary>What <c>wheel</c> was called before it had a standard. Chromium has it still.</summary>
+    internal const string LegacyWheelType = "mousewheel";
+
+    /// <summary>Whether there is a listener or a handler for <paramref name="type"/> at <paramref name="node"/>, or at <paramref name="window"/> when that is null.</summary>
+    private bool HasListenerFor(DomNode? node, JsValue window, string type) => node is null
+        ? _host.WindowListeners(window, type) is { Count: > 0 } || _host.WindowEventHandler(window, "on" + type).IsObject
+        : _host.GetEventListeners(node).TryGetValue(type, out var listeners) && listeners.Count > 0 || _host.InlineEventHandler(node, type).IsObject;
+
+    /// <summary>
+    /// Whether anything on the path of an event of <paramref name="eventType"/> at <paramref name="target"/> hears it: a
+    /// listener or an <c>on…</c> handler. An event that nothing hears need not be made.
+    /// </summary>
+    /// <param name="bubbles">Whether the event bubbles. What is around the target hears one that does not on its way in alone.</param>
+    /// <param name="composed">Whether it leaves the shadow tree that it is in.</param>
+    /// <param name="canCancel">Whether only what can cancel it counts: not what is passive.</param>
+    internal bool IsHeard(DomNode target, string eventType, bool bubbles, bool composed, bool canCancel = false)
+    {
+        var stops = new EventPath(target, relatedTarget: null, composed).Stops;
+        foreach (var stop in stops)
+        {
+            var node = stop.Node!;
+            var isHeardBack = bubbles || stop.IsAtTarget;
+            if (_host.GetEventListeners(node).TryGetValue(eventType, out var listeners) && Hears(listeners, isHeardBack) ||
+                isHeardBack && _host.InlineEventHandler(node, eventType).IsObject &&
+                !(canCancel && _host.IsInlineEventHandlerPassive(node, eventType)))
+            {
+                return true;
+            }
+        }
+
+        return stops[^1].Node is DomDocument document &&
+               _host.TryGetDocumentTargets(document, out _, out var window) && window.IsObject &&
+               (_host.WindowListeners(window, eventType) is { } ofWindow && Hears(ofWindow, bubbles) ||
+                bubbles && _host.WindowEventHandler(window, "on" + eventType).IsObject &&
+                !(canCancel && EventListenerBinding.IsPassiveByDefault(eventType, target: null)));
+
+        bool Hears(List<EventListenerRegistration> listeners, bool isHeardBack) =>
+            listeners.Exists(listener => (isHeardBack || listener.Capture) && !(canCancel && listener.Passive));
+    }
+
     /// <summary>
     /// Fires registered listeners for the given event type on a single element.
     /// When <paramref name="capturePhase"/> is <c>true</c>, only capture listeners fire.
@@ -268,8 +321,8 @@ internal sealed class EventDispatchBinding(IEventDispatchHost host)
 
         // Fire inline event handler (on* property) — fires after addEventListener listeners on the target,
         // and during bubble phase on ancestors (like a bubble listener).
-        if (!immediateStopped && !capturePhase)
-            FireInlineHandler(_host.InlineEventHandler(el, eventType), evt, ref currentListenerPassive, ref prevented);
+        if (!immediateStopped && !capturePhase && _host.InlineEventHandler(el, eventType) is { IsObject: true } handler)
+            FireInlineHandler(handler, evt, _host.IsInlineEventHandlerPassive(el, eventType), ref currentListenerPassive, ref prevented);
     }
 
     /// <summary>
@@ -289,7 +342,7 @@ internal sealed class EventDispatchBinding(IEventDispatchHost host)
         if (!immediateStopped && !capturePhase)
         {
             var handler = _host.WindowEventHandler(window, "on" + eventType);
-            FireInlineHandler(handler.IsFunction ? handler : JsValue.Missing, evt, ref currentListenerPassive, ref prevented);
+            FireInlineHandler(handler.IsFunction ? handler : JsValue.Missing, evt, EventListenerBinding.IsPassiveByDefault(eventType, target: null), ref currentListenerPassive, ref prevented);
         }
     }
 
@@ -302,13 +355,13 @@ internal sealed class EventDispatchBinding(IEventDispatchHost host)
     /// <c>onclick</c> ends in <c>return false</c> -- the commonest way an old page says "do not follow
     /// me" -- was followed anyway.
     /// </remarks>
-    private void FireInlineHandler(JsValue inlineHandler, JsValue evt, ref bool currentListenerPassive, ref bool prevented)
+    /// <param name="passive">Whether the handler is passive, as a listener in its place would be, and cancels nothing.</param>
+    private void FireInlineHandler(JsValue inlineHandler, JsValue evt, bool passive, ref bool currentListenerPassive, ref bool prevented)
     {
         if (!inlineHandler.IsObject)
             return;
 
-        // Inline on* handlers behave like regular non-passive listeners.
-        currentListenerPassive = false;
+        currentListenerPassive = passive;
         var realm = _host.Realm;
         try
         {
@@ -318,6 +371,7 @@ internal sealed class EventDispatchBinding(IEventDispatchHost host)
                 EventPreventDefault(realm, currentListenerPassive, evt, ref prevented);
         }
         catch (Exception ex) { RenderLogger.LogWarning(LogCategory.JavaScript, "DomBridge.dispatchEvent", $"Inline handler error: {ex.Message}", ex); }
+        finally { currentListenerPassive = false; }
     }
 
     // -------- Event object propagation-control methods --------
