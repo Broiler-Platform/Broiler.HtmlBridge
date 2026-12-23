@@ -135,13 +135,14 @@ public sealed partial class DomBridge
 
         if (changesSheets)
         {
+            OnStyleSheetsChanged(record);
             ClearComputedPropsCache();
             _scrollsInDoubt = true;
         }
 
         static bool HoldsStyleSheetOwner(IReadOnlyList<DomNode>? nodes) =>
             nodes is not null &&
-            nodes.OfType<DomElement>().Any(node => IsStyleSheetOwner(node) || node.Descendants().OfType<DomElement>().Any(IsStyleSheetOwner));
+            nodes.OfType<DomElement>().Any(static node => node.InclusiveDescendants().OfType<DomElement>().Any(static element => IsStyleSheetOwner(element) || IsDefaultStyle(element)));
     }
 
     // ------------------------------------------------------------------
@@ -245,9 +246,9 @@ public sealed partial class DomBridge
     {
         foreach (var element in CollectStyleSheetCandidatesInTree(root))
         {
-            // A disabled sheet (CSSOM CSSStyleSheet.disabled, or a <link disabled> content
-            // attribute) does not contribute to the cascade — CSSOM §2.3.
-            if (IsStyleSheetDisabled(element))
+            // A sheet that is off, because it is disabled or in another set than the preferred one, does
+            // not contribute to the cascade — CSSOM §2.3.
+            if (!IsStyleSheetOn(element))
                 continue;
 
             styleElements.Add(element);
@@ -255,16 +256,16 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// The tree walk behind <see cref="CollectStyleElementsInTree"/>, without the disabled filter:
+    /// The tree walk behind <see cref="CollectStyleElementsInTree"/>, without the filter for those that are on:
     /// every <c>&lt;style&gt;</c> and external-stylesheet <c>&lt;link&gt;</c> in the tree, in
     /// document order.
     /// </summary>
     /// <remarks>
     /// Split out so the walk can be cached per document root (see
-    /// <c>DomBridge.GetStyleSheetCandidates</c>) while the disabled filter stays live. The split is
+    /// <c>DomBridge.GetStyleSheetCandidates</c>) while that filter stays live. The split is
     /// exactly where the cache can be keyed on <see cref="DomDocument.Version"/>: what this returns
     /// depends only on the tree and on element attributes, both of which bump that counter.
-    /// <c>disabled</c> does not — <see cref="IsStyleSheetDisabled"/> also honours the CSSOM
+    /// Whether a sheet is on does not — <see cref="IsStyleSheetDisabled"/> also honours the CSSOM
     /// <c>CSSStyleSheet.disabled</c> override, which is set on bridge-side state and never touches
     /// the DOM — so it must be re-evaluated on every call and cannot be baked into the cache.
     /// </remarks>
@@ -701,14 +702,14 @@ public sealed partial class DomBridge
     /// <c>view-transition-group</c> values — which are read from the raw author rules here rather than
     /// through computed style — routinely live in a linked stylesheet (the WPT
     /// <c>css-view-transitions-2 nested</c> tests keep the entire pseudo tree styling in
-    /// <c>resources/*.css</c>). A disabled sheet contributes nothing (CSSOM §2.3).</summary>
+    /// <c>resources/*.css</c>). A sheet that is off contributes nothing (CSSOM §2.3).</summary>
     private IEnumerable<(string SelectorText, CssDeclarationBlock Declarations)> EnumerateAuthorStyleRules(DomElement root)
     {
         foreach (var styleEl in root.Descendants().OfType<DomElement>())
         {
             if (!(styleEl.TagName.Equals("style", System.StringComparison.OrdinalIgnoreCase)
                     || IsExternalStylesheet(styleEl))
-                || IsStyleSheetDisabled(styleEl))
+                || !IsStyleSheetOn(styleEl))
                 continue;
 
             var source = GetStyleElementSourceText(styleEl);

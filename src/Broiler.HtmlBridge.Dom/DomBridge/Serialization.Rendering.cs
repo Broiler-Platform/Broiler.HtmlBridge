@@ -148,6 +148,7 @@ public sealed partial class DomBridge
             projectedToSource[projectedElement] = sourceElement;
             sourceToProjected[sourceElement] = projectedElement;
             CopyBridgeRuntimeStateTo(sourceElement, projectedElement);
+            ProjectStyleSheet(sourceElement, projectedElement);
 
             if (sourceElement.LocalName.Equals("canvas", StringComparison.OrdinalIgnoreCase))
             {
@@ -231,7 +232,7 @@ public sealed partial class DomBridge
     private readonly Dictionary<DomDocument, string> _subDocumentDoctype = [];
 
     // Set while a frame's live document is serialized for the renderer, so that it carries the user's
-    // state of its elements (GetSerializableAttributes).
+    // state of its elements, and which of its style sheets are on (GetSerializableAttributes).
     private bool _stampUserActionInMarkup;
 
     /// <summary>
@@ -258,6 +259,11 @@ public sealed partial class DomBridge
     /// rendering mode once it is stamped.</summary>
     /// <remarks>
     /// <para>
+    /// It is recorded in the words that the renderer is told the live document in. These say of each style
+    /// sheet whether it is on, which would otherwise make a frame with a titled one differ from its resource
+    /// for good.
+    /// </para>
+    /// <para>
     /// The mode is the one the renderer gives the resource itself. An unscripted frame is rendered
     /// straight from its file, and Broiler.HTML's <c>SetHtmlWithStyleSet</c> classifies that markup
     /// with <see cref="HtmlDocumentQueries.IsQuirksMode"/>. Before it moved there, Layout's copy did,
@@ -277,7 +283,7 @@ public sealed partial class DomBridge
     /// </remarks>
     private void RecordSubDocumentSourceMarkup(DomDocument document, string html)
     {
-        if (SerializeSubDocumentChildren(document) is { } markup)
+        if (RenderedFrameMarkup(document) is { } markup)
             _subDocumentSourceMarkup[document] = markup;
         _subDocumentDoctype[document] = HtmlDocumentQueries.IsQuirksMode(html) ? string.Empty : "<!DOCTYPE html>";
     }
