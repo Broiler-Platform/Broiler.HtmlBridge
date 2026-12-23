@@ -65,6 +65,7 @@ public class HostDrawnPositionTests
     [Theory]
     [InlineData("position-area: bottom", 100, 50)]
     [InlineData("top: anchor(bottom); left: anchor(left)", 100, 50)]
+    [InlineData("top: anchor(bottom); left: 0; right: 0; justify-self: anchor-center", 100, 50)]
     [InlineData("top: anchor(bottom); left: 20px", 20, 20)]
     public void AMenuOnAScrolledPage(string placed, int laidOut, int left)
     {

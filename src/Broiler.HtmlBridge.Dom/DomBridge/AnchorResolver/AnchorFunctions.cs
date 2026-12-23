@@ -124,6 +124,8 @@ public sealed partial class DomBridge
             ResolveAnchorSizeFunctions(element, cssProps, anchorRegistry);
         }
 
+        CenterOnScrolledAnchor(element, cssProps, anchorRegistry);
+
         // Snapshot the child list: resolving anchor functions on a descendant can
         // mutate the live DOM (e.g. anchor-driven style/structure changes under
         // content-visibility), and iterating the live collection while it changes
@@ -131,6 +133,51 @@ public sealed partial class DomBridge
         // or overflows the ToList() copy. SnapshotChildren tolerates both.
         foreach (var child in SnapshotChildren(element))
             ResolveAnchorFunctions(child, anchorRegistry, positionTryRules);
+    }
+
+    /// <summary>
+    /// Centers a fixed box with an <c>anchor-center</c> on its anchor, on an axis on which that has been scrolled away
+    /// from where the layout engine has it, which centers any other (<see cref="IsScrolledPastFixedBox"/>).
+    /// </summary>
+    /// <remarks>
+    /// Chromium (measured): the box is centered with its margins, and is moved as far as it takes to stay within its
+    /// insets. A wide tooltip of a button at the edge of the window is all in that.
+    /// </remarks>
+    private void CenterOnScrolledAnchor(DomElement element, Dictionary<string, string> cssProps, Dictionary<string, AnchorInfo> anchorRegistry)
+    {
+        bool IsCentered(string property) =>
+            cssProps.GetValueOrDefault(property) is { } value && value.Trim().Equals("anchor-center", StringComparison.OrdinalIgnoreCase);
+
+        var (across, down) = (IsCentered("justify-self"), IsCentered("align-self"));
+        if (!across && !down || cssProps.GetValueOrDefault("position-area")?.Trim() is not (null or "" or "none") || !IsLaidOutAsFixed(element) ||
+            ResolveAnchorForElement(cssProps.GetValueOrDefault("position-anchor"), element, anchorRegistry) is not { SourceElement: { } source } anchor)
+        {
+            return;
+        }
+
+        var away = ScrolledAway(source, element);
+        (across, down) = (across && away.X != 0, down && away.Y != 0);
+        if (!across && !down || !UseSharedLayoutGeometry || !TryGetSharedLayoutGeometry(element, out var laidOut))
+            return;
+
+        var seen = AnchorSeenFrom(element, anchor, defaultAnchor: anchor);
+        var style = GetSyncedScopedEngine(element).GetCascadedStyle(element, includeInlineStyle: true);
+        var (width, height) = ContainingBlockSizeOf(element);
+        if (across)
+            Center("justify-self", "left", "right", (seen.Left + seen.Right) / 2, laidOut.BorderBox.Width, width);
+        if (down)
+            Center("align-self", "top", "bottom", (seen.Top + seen.Bottom) / 2, laidOut.BorderBox.Height, height);
+
+        void Center(string alignment, string start, string end, double center, double size, double available)
+        {
+            double Length(string property, double basis) => ResolvePctOrPx(style.GetValueOrDefault(property), basis);
+            var taken = size + Length("margin-" + start, width) + Length("margin-" + end, width);
+            var at = Math.Max(Length(start, available), Math.Min(center - taken / 2, available - Length(end, available) - taken));
+
+            BakedInlineStyle(element)[start] = $"{at.ToString(CultureInfo.InvariantCulture)}px";
+            BakedInlineStyle(element)[end] = "auto";
+            BakedInlineStyle(element)[alignment] = "auto";
+        }
     }
 
     private static readonly string[] FlowRelativeInsets =

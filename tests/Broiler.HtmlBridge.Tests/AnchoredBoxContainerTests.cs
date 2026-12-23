@@ -183,6 +183,33 @@ public class AnchoredBoxContainerTests
             StyleOf("q", Page(BelowWithAGap + "#card { overflow: auto } " + css, Card(Anchor + Box + Tall), "card.scrollTop = 35;", "tall 20,40,400,900", drawnOnce: true)));
 
     /// <summary>
+    /// The layout engine centers a box where it has the anchor, and that is somewhere else on a page that is scrolled
+    /// across or down. There the bridge does it: with the margins of the box, and as far as its insets leave room for it.
+    /// </summary>
+    [Theory]
+    [InlineData("justify-self: anchor-center; top: anchor(--a bottom)", 60, "left: 100px; right: auto; top: 110px")]
+    [InlineData("justify-self: anchor-center; top: anchor(--a bottom); margin-left: 20px", 60, "left: 90px; top: 110px")]
+    [InlineData("justify-self: anchor-center; top: anchor(--a bottom); width: 400px", 400, "left: 0px; top: 110px")]
+    [InlineData("justify-self: anchor-center; top: anchor(--a bottom); width: 400px; left: 10px; right: 10px", 400, "left: 10px; top: 110px")]
+    [InlineData("justify-self: anchor-center; top: anchor(--a bottom); right: 900px", 60, "left: 64px; top: 110px")]
+    [InlineData("align-self: anchor-center; left: anchor(--a right)", 60, "top: 85px; bottom: auto; left: 170px")]
+    public void AFixedBoxIsCenteredOnItsAnchorOnAScrolledPage(string declarations, int width, string expected) =>
+        AssertDrawn(
+            expected + (declarations.StartsWith("justify", StringComparison.Ordinal) ? "; justify-self: auto" : "; align-self: auto"),
+            Drawn($"#tall {{ width: 3000px }} #q {{ position-anchor: --a; {declarations} }}", Card(Anchor + Box) + Tall, "scrollTo(30, 60);",
+                $"root 0,0,3000,3340 body 0,0,1024,3340 tall 0,340,3000,3000 q 0,0,{width},20"));
+
+    /// <summary>Control: on an axis on which nothing is scrolled, the layout engine centers the box.</summary>
+    [Fact]
+    public void OnTheOtherAxisTheLayoutEngineCentersTheBox()
+    {
+        var drawn = Drawn("#q { position-anchor: --a; justify-self: anchor-center; top: anchor(--a bottom) }", Card(Anchor + Box) + Tall, Scrolled, "tall 0,340,1024,3000");
+
+        AssertDrawn("top: 110px", drawn);
+        Assert.DoesNotMatch("(^|; )(left: [0-9]|justify-self: auto)", drawn);
+    }
+
+    /// <summary>
     /// The default anchor is the one that the <c>style</c> attribute names, over the style sheets. Of a popover with a
     /// <c>position-anchor: auto</c> it is the button that showed it, for an <c>anchor()</c> as well.
     /// </summary>
