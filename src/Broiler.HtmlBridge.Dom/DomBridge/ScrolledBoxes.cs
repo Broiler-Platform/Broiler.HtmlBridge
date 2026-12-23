@@ -105,25 +105,9 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// Whether <paramref name="element"/> has a box to scroll, or is the root of a document. One that is not displayed says
-    /// that it is at the top, takes no other place, and is where it was once it is displayed again. In a closed
-    /// <c>details</c> it has one all the same (measured).
+    /// that it is at the top, takes no other place, and is where it was once it is displayed again (measured).
     /// </summary>
-    private bool HasBoxToScroll(DomElement element)
-    {
-        if (IsDocumentElement(element))
-            return true;
-
-        if (!HasAssociatedLayoutBox(element))
-            return false;
-
-        for (var around = DrawnParentOf(element); around is not null; around = DrawnParentOf(around))
-        {
-            if (DisplayOf(GetComputedProps(around)) == "none")
-                return false;
-        }
-
-        return true;
-    }
+    private bool HasBoxToScroll(DomElement element) => IsDocumentElement(element) || HasBox(element);
 
     /// <summary>
     /// Scrolls every box back that is further than its content goes by the layout of the geometry pass that starts --

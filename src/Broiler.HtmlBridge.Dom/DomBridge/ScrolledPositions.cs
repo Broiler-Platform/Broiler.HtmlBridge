@@ -246,7 +246,7 @@ public sealed partial class DomBridge
         (double Left, double Top, double Width, double Height) rect;
         if (TryGetSvgClientRect(element, out var shape))
             rect = shape;
-        else if (HasAssociatedLayoutBox(element) && TryGetBox(element, out var box))
+        else if (HasBox(element) && TryGetBox(element, out var box))
             rect = ApplyTransformChain(element, (box.BorderBox.Left, box.BorderBox.Top, box.BorderBox.Width, box.BorderBox.Height));
         else
             return null;

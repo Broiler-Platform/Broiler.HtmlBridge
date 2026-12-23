@@ -88,6 +88,39 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
+    /// The box that the layout gave <paramref name="element"/>, for a script that asks how big it is: none when it is not
+    /// displayed.
+    /// </summary>
+    /// <remarks>
+    /// The layout has one for that as well: as high as the page is before it, or, for a closed dialog and a closed popover,
+    /// the one they would have. So a script that asked how high something is, to see whether it is shown, was told that it
+    /// is.
+    /// </remarks>
+    private bool TryGetDisplayedBox(DomElement element, out BoxGeometry geometry)
+    {
+        geometry = default;
+        return HasBox(element) && TryGetSharedLayoutGeometry(element, out geometry);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="element"/> has a box, by itself and by all that it is in. What is in a closed
+    /// <c>details</c> has one all the same (measured).
+    /// </summary>
+    private bool HasBox(DomElement element)
+    {
+        if (!HasAssociatedLayoutBox(element))
+            return false;
+
+        for (var around = DrawnParentOf(element); around is not null; around = DrawnParentOf(around))
+        {
+            if (DisplayOf(GetComputedProps(around)) == "none")
+                return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// Everything a shared geometry snapshot is a function of, so that two queries carrying the same
     /// key are guaranteed to lay out to the same boxes.
     /// </summary>
