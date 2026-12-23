@@ -95,7 +95,7 @@ public sealed partial class DomBridge
         // when nothing has changed in between. A run is not looked for again, unless what heard it is gone.
         var levels = run is { Target.IsConnected: true } ? null : LevelsTurnedOver(pointer, ref isHeard);
         var target = levels is null ? run!.Target : levels[^1].Target;
-        if (_eventDispatch.IsHeard(target, "wheel", bubbles: true, composed: true))
+        if (IsWheelHeard(target))
         {
             isHeard = true;
             levels ??= LevelsFor(target, pointer);
@@ -103,7 +103,7 @@ public sealed partial class DomBridge
 
             // It says that it can be cancelled when a listener can: one here, or around the frame that it is in (measured).
             var cancelable = (run is null || _wheelWasKept) &&
-                levels.Exists(level => _eventDispatch.IsHeard(level.Target, "wheel", bubbles: true, composed: true, canCancel: true));
+                levels.Exists(level => IsWheelHeard(level.Target, canCancel: true));
             if (!FireWheelEvent(hit, pointer, input, cancelable))
             {
                 _wheelWasKept = true;
@@ -194,6 +194,13 @@ public sealed partial class DomBridge
         FireSubDocumentOnload(target);
         return GetContentDocument(target) is not null;
     }
+
+    private static readonly string[] WheelEventTypes = ["wheel", Dom.Features.EventDispatchBinding.LegacyWheelType];
+
+    /// <summary>Whether a turn over <paramref name="target"/> is heard, by either name.</summary>
+    /// <param name="canCancel">Whether only what can cancel it counts.</param>
+    private bool IsWheelHeard(DomElement target, bool canCancel = false) =>
+        WheelEventTypes.Any(type => _eventDispatch.IsHeard(target, type, bubbles: true, composed: true, canCancel));
 
     /// <summary>A trusted <c>wheel</c> at <paramref name="hit"/>'s target. Answers whether it was not cancelled.</summary>
     private bool FireWheelEvent(InputHit hit, PointerInput pointer, WheelInput input, bool cancelable)
