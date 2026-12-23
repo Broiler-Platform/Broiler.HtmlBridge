@@ -137,37 +137,37 @@ public sealed partial class DomBridge
     /// </summary>
     private List<InputHit> LevelsFor(DomElement element, PointerInput input)
     {
-        // One geometry pass, in which no script may run; each frame's window is resolved after it, since
-        // building one can run the frame's scripts (as DispatchPointerInput does for a hit test).
-        var levels = WhereShown(input, () => MeasureLevelsOf(element));
-        for (var i = 0; i < levels.Count; i++)
-            levels[i] = levels[i] with { Window = levels[i].Frame is { } frame ? _subWindows.GetOrCreate(frame) : WindowHandle };
-        return levels;
-    }
-
-    /// <summary>As <see cref="LevelsFor"/>, in a geometry pass, and without the window that each is in.</summary>
-    private List<InputHit> MeasureLevelsOf(DomElement element)
-    {
         var chain = new List<DomElement> { element };
         for (var document = GetOwningDocument(element); GetFrameForContentDocument(document) is { } container; document = GetOwningDocument(container))
             chain.Add(container);
         chain.Reverse();
 
-        var measured = new List<InputHit>(chain.Count);
-        DomElement? frame = null;
-        var intoDocument = Affine.Identity;
-        foreach (var target in chain)
+        // One geometry pass, in which no script may run; each frame's window is resolved after it, since
+        // building one can run the frame's scripts (as DispatchPointerInput does for a hit test).
+        var levels = WithLayoutGeometryCache(() =>
         {
-            measured.Add(HitAt(target, frame, intoDocument));
-
-            if (IsFrameContainerElement(target) && ViewportIn(target) is { } viewport)
+            var shifts = Shifts.AsDrawn(this, input.ScrollX, input.ScrollY);
+            var measured = new List<InputHit>(chain.Count);
+            DomElement? frame = null;
+            var intoDocument = Affine.Identity;
+            foreach (var target in chain)
             {
-                frame = target;
-                intoDocument = intoDocument.Then(viewport.Into);
-            }
-        }
+                measured.Add(HitAt(target, target, frame, intoDocument, shifts));
 
-        return measured;
+                if (IsFrameContainerElement(target) && GetContentDocument(target) is { } content &&
+                    GetDocumentElement(content) is { } frameRoot && IntoFrame(target, frameRoot, shifts) is { } intoFrame)
+                {
+                    frame = target;
+                    intoDocument = intoDocument.Then(intoFrame);
+                }
+            }
+
+            return measured;
+        });
+
+        for (var i = 0; i < levels.Count; i++)
+            levels[i] = levels[i] with { Window = levels[i].Frame is { } frame ? _subWindows.GetOrCreate(frame) : WindowHandle };
+        return levels;
     }
 
     /// <summary>The levels of the element that has captured the mouse, or null when nothing has.</summary>

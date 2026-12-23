@@ -593,11 +593,9 @@ public sealed partial class DomBridge : Dom.Features.IElementGeometryHost
     DomElement? Dom.Features.IElementGeometryHost.GetOffsetParentForDomElement(DomElement element) => GetOffsetParentForDomElement(element);
     DomElement? Dom.Features.IElementGeometryHost.GetScrollParentForDomElement(DomElement element) => GetScrollParentForDomElement(element);
 
-    (double Left, double Top, double Width, double Height) Dom.Features.IElementGeometryHost.GetBoundingClientRectForDomElement(DomElement element, bool isRoot)
-        => GetBoundingClientRectForDomElement(element, isRoot);
+    (double Left, double Top, double Width, double Height) Dom.Features.IElementGeometryHost.ClientRectOf(DomElement element) => ClientRectOf(element);
 
-    IReadOnlyList<(double Left, double Top, double Width, double Height)> Dom.Features.IElementGeometryHost.GetClientRectsForDomElement(DomElement element, bool isRoot)
-        => GetClientRectsForDomElement(element, isRoot);
+    IReadOnlyList<(double Left, double Top, double Width, double Height)> Dom.Features.IElementGeometryHost.ClientRectsOf(DomElement element) => ClientRectsOf(element);
 
     /// <summary>
     /// <c>scrollIntoView</c>'s argument, which is a dictionary, a boolean, or nothing at all: which is the

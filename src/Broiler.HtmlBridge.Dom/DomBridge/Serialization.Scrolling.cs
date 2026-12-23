@@ -50,13 +50,13 @@ public sealed partial class DomBridge
     private const string ScrollLeftAttr = "data-broiler-scroll-left";
 
     /// <summary>What the markup says of scrolled boxes, by the page's own elements and those of its frames.</summary>
-    /// <param name="Shifts">How far each scrolled box has moved what is in it, to the left and up.</param>
+    /// <param name="Offsets">How far each scrolled box has moved what is in it, to the left and up.</param>
     /// <param name="Moves">
     /// How far each element is to be moved that the engine would leave somewhere else, to the right and down. What sticks
-    /// is in it with nothing: it only has to be drawn over what comes by.
+    /// is in it as well, also with nothing: it has to be drawn over what comes by.
     /// </param>
     private sealed record DrawnScrolls(
-        Dictionary<DomElement, (double X, double Y)> Shifts, Dictionary<DomElement, (double X, double Y)> Moves);
+        Dictionary<DomElement, (double X, double Y)> Offsets, Dictionary<DomElement, (double X, double Y)> Moves);
 
     // Of the projection that is built or serialized; null for one that is not drawn, and when nothing is scrolled.
     private DrawnScrolls? _drawnScrolls;
@@ -67,30 +67,31 @@ public sealed partial class DomBridge
     /// </summary>
     private DrawnScrolls? FindDrawnScrolls()
     {
-        if (_scrolledBoxes.IsEmpty || !TakesScrollsOff)
+        if (!HasScrolledBoxes)
             return null;
 
-        return _scrollsInDoubt || AnyIsScrolledBackwards() ? WithLayoutGeometryCache(Find) : Find();
+        var backwards = AnyIsScrolledBackwards();
+        return _scrollsInDoubt || backwards ? WithLayoutGeometryCache(Find) : Find();
 
         DrawnScrolls? Find()
         {
-            var shifts = new Dictionary<DomElement, (double X, double Y)>(ReferenceEqualityComparer.Instance);
+            var offsets = new Dictionary<DomElement, (double X, double Y)>(ReferenceEqualityComparer.Instance);
             foreach (var box in _scrolledBoxes.Keys)
             {
                 // The renderer has the options of a list box in one line, and would move that out of sight.
-                if (!IsSelectListBox(box) && ContentShiftOf(box, GetComputedProps(box)) is var shift && shift != default)
-                    shifts[box] = shift;
+                if (!IsSelectListBox(box) && ScrolledBy(box) is var offset && offset != default)
+                    offsets[box] = offset;
             }
 
-            if (shifts.Count == 0)
+            if (offsets.Count == 0)
                 return null;
 
-            var moves = new Dictionary<DomElement, (double X, double Y)>(ReferenceEqualityComparer.Instance);
+            var scrolls = new DrawnScrolls(offsets, new(ReferenceEqualityComparer.Instance));
             var seen = new HashSet<DomElement>(ReferenceEqualityComparer.Instance);
-            foreach (var box in shifts.Keys)
-                FindMovesIn(box, shifts, moves, seen);
+            foreach (var box in offsets.Keys)
+                FindMovesIn(box, scrolls, backwards, seen);
 
-            return new DrawnScrolls(shifts, moves);
+            return scrolls;
         }
     }
 
@@ -98,8 +99,8 @@ public sealed partial class DomBridge
     /// Finds what in <paramref name="parent"/> the engine moves otherwise than the boxes around it do, and what sticks to
     /// them.
     /// </summary>
-    private void FindMovesIn(DomElement parent, Dictionary<DomElement, (double X, double Y)> shifts,
-        Dictionary<DomElement, (double X, double Y)> moves, HashSet<DomElement> seen)
+    /// <param name="backwards">Whether any box is scrolled by less than nothing.</param>
+    private void FindMovesIn(DomElement parent, DrawnScrolls scrolls, bool backwards, HashSet<DomElement> seen)
     {
         foreach (var element in ChildElements(DrawnContentOf(parent)))
         {
@@ -110,28 +111,27 @@ public sealed partial class DomBridge
             if (ClipEscapeOf(element, props) != ClipEscape.None)
             {
                 // What has moved its containing block has it move along, be it moved by the engine or from here.
-                var (off, around) = (LeftOffBy(element, shifts), (X: 0d, Y: 0d));
+                var (off, around) = (LeftOffBy(element, scrolls.Offsets), (X: 0d, Y: 0d));
                 foreach (var (box, _) in BoxesAround(element))
                 {
-                    around = LeftOffBy(box, shifts);
+                    around = LeftOffBy(box, scrolls.Offsets);
                     break;
                 }
 
                 var x = AreClose(off.X, around.X) || IsPlacedAfterMoving(element, props, vertical: false) ? 0 : off.X - around.X;
                 var y = AreClose(off.Y, around.Y) || IsPlacedAfterMoving(element, props, vertical: true) ? 0 : off.Y - around.Y;
                 if (x != 0 || y != 0)
-                    moves[element] = (x, y);
+                    scrolls.Moves[element] = (x, y);
             }
-            else if (IsSticky(props))
+            else if ((backwards ? LaidOutAstray(element) : default) is var astray && (astray != default || IsSticky(props)))
             {
-                moves[element] = default;
-            }
-            else if (LaidOutAstray(element) is var astray && astray != default)
-            {
-                moves[element] = astray;
+                // What sticks to an edge the engine puts there from wherever it has it.
+                scrolls.Moves[element] = !IsSticky(props) ? astray : (
+                    IsAutoInset(props.GetValueOrDefault("left")) && IsAutoInset(props.GetValueOrDefault("right")) ? astray.X : 0,
+                    IsAutoInset(props.GetValueOrDefault("top")) && IsAutoInset(props.GetValueOrDefault("bottom")) ? astray.Y : 0);
             }
 
-            FindMovesIn(element, shifts, moves, seen);
+            FindMovesIn(element, scrolls, backwards, seen);
         }
     }
 
@@ -146,6 +146,69 @@ public sealed partial class DomBridge
 
     private static readonly string[] InsetSides = ["top", "right", "bottom", "left"];
 
+    /// <summary>Whether an inset with the value <paramref name="value"/> leaves it to the layout where the box is.</summary>
+    private static bool IsAutoInset(string? value) =>
+        value?.Trim().ToLowerInvariant() is null or "" or "auto" or "initial" or "unset" or "revert" or "revert-layer";
+
+    /// <summary>
+    /// How far <paramref name="box"/> has moved what is in it, to the left and up, in the pixels that is drawn in: not at
+    /// all once it is no box that scrolls.
+    /// </summary>
+    private (double X, double Y) ScrolledBy(DomElement box)
+    {
+        if (!IsDocumentElement(box) && !IsScrollContainer(box, GetComputedProps(box)))
+            return default;
+
+        var zoom = ScrollZoomOf(box) / ZoomNotDrawnOf(box);
+        return (GetElementScrollOffset(box, vertical: false) * zoom, GetElementScrollOffset(box, vertical: true) * zoom);
+    }
+
+    /// <summary>
+    /// How many times as large as it is drawn the layout has what is in <paramref name="element"/>: the markup of a frame
+    /// says nothing of a <c>zoom</c>, on the frame, around it or in it, and that of a page has it in the lengths.
+    /// </summary>
+    private double ZoomNotDrawnOf(DomElement element) =>
+        GetFrameForContentDocument(GetOwningDocument(element)) is not null && GetUsedZoomForElement(element) is > 0.0001 and var zoom ? zoom : 1;
+
+    /// <summary>
+    /// How far <paramref name="element"/> itself is drawn from where Chromium has it, by what is around it, in a box that
+    /// is scrolled from right to left, or from the bottom up.
+    /// </summary>
+    /// <remarks>
+    /// The layout engine has what is too wide for such a box go over on the wrong side of it, each block by as much as
+    /// it is too wide (<see cref="LaidOutTooFar"/>). It is drawn so until the box is scrolled, as the end of the box that
+    /// it is scrolled to is empty without this.
+    /// </remarks>
+    private (double X, double Y) LaidOutAstray(DomElement element)
+    {
+        DomElement? around = null;
+        foreach (var (box, props) in BoxesAround(element))
+        {
+            around ??= box;
+            if (IsDocumentElement(box) || IsScrollContainer(box, props))
+                return IsRootOfPage(box) ? default : (Own(box, vertical: false), Own(box, vertical: true));
+        }
+
+        return default;
+
+        // What is around it is as far off itself.
+        double Own(DomElement scroller, bool vertical) =>
+            GetElementScrollOffset(scroller, vertical) >= 0 ? 0
+            : ((ReferenceEquals(around, scroller) ? 0 : LaidOutTooFar(around!, scroller, vertical)) - LaidOutTooFar(element, scroller, vertical)) / ZoomNotDrawnOf(element);
+    }
+
+    /// <summary>Whether a box is scrolled by less than nothing: what is in it starts at its right edge, or at the bottom.</summary>
+    private bool AnyIsScrolledBackwards()
+    {
+        foreach (var box in _scrolledBoxes.Keys)
+        {
+            if (GetElementScrollOffset(box, vertical: false) < 0 || GetElementScrollOffset(box, vertical: true) < 0)
+                return true;
+        }
+
+        return false;
+    }
+
     /// <summary>Whether <paramref name="element"/>, which is in the flow, is a block with nothing beside it: no float, no table, and no item of a flex or grid box.</summary>
     private bool IsPlainBlock(DomElement element, Dictionary<string, string> props) =>
         DisplayOf(props) is "block" or "flow-root" or "list-item" or "flex" or "grid" &&
@@ -153,13 +216,13 @@ public sealed partial class DomBridge
         !(DrawnParentOf(element) is { } parent && LaysOutItems(GetComputedProps(parent)));
 
     /// <summary>How far from where the boxes around <paramref name="element"/> move it to the engine leaves it.</summary>
-    private (double X, double Y) LeftOffBy(DomElement element, Dictionary<DomElement, (double X, double Y)> shifts)
+    private (double X, double Y) LeftOffBy(DomElement element, Dictionary<DomElement, (double X, double Y)> offsets)
     {
         double x = 0, y = 0;
         foreach (var (box, _) in BoxesAround(element))
         {
-            var shift = shifts.GetValueOrDefault(box);
-            (x, y) = (x - shift.X, y - shift.Y);
+            var offset = offsets.GetValueOrDefault(box);
+            (x, y) = (x - offset.X, y - offset.Y);
         }
 
         // The engine goes by what it is in, up to one that is fixed, which it leaves with all that is in it.
@@ -168,8 +231,8 @@ public sealed partial class DomBridge
             if (DrawnParentOf(current) is not { } parent)
                 break;
 
-            var shift = shifts.GetValueOrDefault(parent);
-            (x, y) = (x + shift.X, y + shift.Y);
+            var offset = offsets.GetValueOrDefault(parent);
+            (x, y) = (x + offset.X, y + offset.Y);
         }
 
         return (x, y);
@@ -182,7 +245,7 @@ public sealed partial class DomBridge
             return;
 
         // One that is scrolled can be moved as well, and is so once.
-        foreach (var element in new HashSet<DomElement>(scrolls.Shifts.Keys.Concat(scrolls.Moves.Keys), ReferenceEqualityComparer.Instance))
+        foreach (var element in new HashSet<DomElement>(scrolls.Offsets.Keys.Concat(scrolls.Moves.Keys), ReferenceEqualityComparer.Instance))
         {
             if (!projected.TryGetValue(element, out var target))
                 continue;
@@ -200,13 +263,13 @@ public sealed partial class DomBridge
     /// <summary>The attributes that say how far <paramref name="box"/> is scrolled, in markup that is drawn.</summary>
     private IEnumerable<KeyValuePair<string, string>> ScrollMarksOf(DomElement box)
     {
-        if (_drawnScrolls?.Shifts.TryGetValue(box, out var shift) != true)
+        if (_drawnScrolls?.Offsets.TryGetValue(box, out var offset) != true)
             yield break;
 
-        if (shift.Y != 0)
-            yield return new(ScrollTopAttr, shift.Y.ToString(CultureInfo.InvariantCulture));
-        if (shift.X != 0)
-            yield return new(ScrollLeftAttr, shift.X.ToString(CultureInfo.InvariantCulture));
+        if (offset.Y != 0)
+            yield return new(ScrollTopAttr, offset.Y.ToString(CultureInfo.InvariantCulture));
+        if (offset.X != 0)
+            yield return new(ScrollLeftAttr, offset.X.ToString(CultureInfo.InvariantCulture));
     }
 
     /// <summary>
@@ -216,7 +279,7 @@ public sealed partial class DomBridge
     /// <param name="inlineStyle">What its <c>style</c> has for a property, over what its style sheets have.</param>
     private IEnumerable<KeyValuePair<string, string>> DrawnDeclarationsOf(DomElement element, Func<string, string?> inlineStyle)
     {
-        if (_drawnScrolls?.Shifts.ContainsKey(element) == true && !IsDocumentElement(element) &&
+        if (_drawnScrolls?.Offsets.ContainsKey(element) == true && !IsDocumentElement(element) &&
             CssPriority.Strip(inlineStyle("overflow") ?? GetComputedProps(element).GetValueOrDefault("overflow") ?? "") is not ("hidden" or "auto" or "scroll"))
         {
             yield return new("overflow", "hidden !important");
@@ -229,7 +292,7 @@ public sealed partial class DomBridge
     /// <summary>
     /// What puts <paramref name="element"/> where it belongs, in markup that is drawn, when the engine leaves it somewhere
     /// else: each inset that it has, by as much more or less, or its margins, where it is placed by the flow. What sticks
-    /// to a box is placed, and only has to be over what comes by.
+    /// to a box has to be over what comes by, too.
     /// </summary>
     /// <remarks>
     /// What is in the flow has margins too, when it is a block. Those next to each other in a row would move each other by
@@ -243,17 +306,18 @@ public sealed partial class DomBridge
             return [];
 
         var props = GetComputedProps(element);
-        if (IsSticky(props))
-            return [new("isolation", "isolate !important")];
+        KeyValuePair<string, string>[] over = IsSticky(props) ? [new("isolation", "isolate !important")] : [];
+        if (move == default)
+            return over;
 
         var inFlow = ClipEscapeOf(element, props) == ClipEscape.None;
         if (inFlow && !IsPlainBlock(element, props))
         {
             var own = Of("transform")?.Trim();
-            return [new("transform", FormattableString.Invariant($"translate({move.X}px, {move.Y}px){(own is null or "" or "none" ? "" : " " + own)} !important"))];
+            return [.. over, new("transform", FormattableString.Invariant($"translate({move.X}px, {move.Y}px){(own is null or "" or "none" ? "" : " " + own)} !important"))];
         }
 
-        return [.. OnAxis("left", "right", move.X), .. OnAxis("top", "bottom", move.Y)];
+        return [.. over, .. OnAxis("left", "right", move.X), .. OnAxis("top", "bottom", move.Y)];
 
         IEnumerable<KeyValuePair<string, string>> OnAxis(string start, string end, double distance)
         {

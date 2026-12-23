@@ -152,20 +152,19 @@ public readonly record struct KeyboardInputResult(bool Delivered, bool DefaultPr
 
 /// <summary>
 /// The text field that has focus, for a host that edits text with an editor of its own: what it is,
-/// what it holds, and where its border box is across the page's layout, in CSS pixels. That is where the
-/// host draws it: in a box or a frame that is scrolled, where that has moved it, and in something that is fixed
-/// in the viewport, as far down the page as that is scrolled. Less the viewport's scroll it is a place in the
-/// viewport, as a <see cref="PointerInput"/> is.
+/// what it holds, and where its border box is on the page as the host draws it, in CSS pixels: a field that is
+/// fixed in the window is as much further on as the page is scrolled, and one in a box or a frame that is scrolled
+/// is where that has moved it.
 /// </summary>
 /// <param name="InputType">The field's type: <c>"text"</c>, <c>"password"</c>, <c>"search"</c>, … or <c>"textarea"</c>.</param>
 /// <param name="Value">The field's value.</param>
 /// <param name="InFrame">Whether the field is in a frame's document rather than the page's.</param>
 public sealed record FocusedTextField(string InputType, string Value, bool InFrame)
 {
-    /// <summary>Where the field's border box starts across the page's layout.</summary>
+    /// <summary>Where the field's border box starts across the page.</summary>
     public double X { get; init; }
 
-    /// <summary>Where it starts down the page's layout.</summary>
+    /// <summary>Where it starts down the page.</summary>
     public double Y { get; init; }
 
     /// <summary>How wide it is.</summary>

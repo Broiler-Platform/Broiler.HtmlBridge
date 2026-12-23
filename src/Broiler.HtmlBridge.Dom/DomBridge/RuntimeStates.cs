@@ -311,7 +311,7 @@ internal static class BridgeRuntimeStateEpoch
 /// <see cref="DomDocument"/> handed to <c>ILayoutView.GetGeometry</c> — no attribute, inline-style
 /// declaration or serialized text of that one carries them, only those of a projection a host draws
 /// (DomBridge/Serialization.Scrolling.cs) — so box geometry cannot depend on one, and what reads it
-/// takes the offsets off (DomBridge/ScrolledBoxes.cs). (The reader that does consult scroll state, the bridge-side
+/// shifts things by them (DomBridge/ScrolledPositions.cs). (The reader that does consult scroll state, the bridge-side
 /// anchor resolver, is off the snapshot path since the Phase-5 endgame moved anchor placement into
 /// the engine's native pass; see <c>ComputeUnzoomedLayoutRect</c>.) Excluding them is what lets a
 /// loop of <c>scrollTop</c>/<c>scrollLeft</c> writes reuse one layout instead of forcing one per

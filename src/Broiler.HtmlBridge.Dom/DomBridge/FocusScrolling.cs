@@ -140,7 +140,7 @@ public sealed partial class DomBridge
         // visual viewport can be somewhere else in the window.
         var scrollers = ScrollersOf(element);
         var inWindow = HasActiveVisualViewport() && element.IsConnected && !scrollers.Contains(DocumentElement);
-        if (scrollers.Count == 0 && !inWindow || !IsDisplayed(element))
+        if (scrollers.Count == 0 && !inWindow || !HasAssociatedLayoutBox(element))
             return;
 
         // Worked out in one geometry pass, in which no script may run, and done after it: a scroll of the page
@@ -165,21 +165,27 @@ public sealed partial class DomBridge
     /// What each of <paramref name="scrollers"/> that has to scroll scrolls to, for <paramref name="box"/> to be in
     /// view, and where that is then.
     /// </summary>
+    /// <param name="box">Where that is drawn on the page before anything is scrolled, and before anything sticks.</param>
     /// <param name="element">The element whose box it is.</param>
     /// <param name="margins">The element whose <c>scroll-margin</c> is around the box; none for the line of a caret (measured).</param>
     private (List<(DomElement Scroller, double Left, double Top)> Scrolls, (Stretch Across, Stretch Down)? Box) ScrollsThatShow(
         (double Left, double Top, double Width, double Height) box, DomElement element, DomElement? margins, List<DomElement> scrollers,
         ScrollAlignment alignAcross, ScrollAlignment alignDown)
     {
+        // What sticks is scrolled to where it sticks now (measured).
         var scrolls = new List<(DomElement, double, double)>();
-        Stretch across = new(box.Left, box.Left + Math.Max(box.Width, 1)), down = new(box.Top, box.Top + Math.Max(box.Height, 1));
+        var shifts = Shifts.ForScripts(this);
+        var stuck = shifts.StuckBy(element);
+        Stretch across = new Stretch(box.Left, box.Left + Math.Max(box.Width, 1)).MovedBy(stuck.X);
+        Stretch down = new Stretch(box.Top, box.Top + Math.Max(box.Height, 1)).MovedBy(stuck.Y);
         foreach (var scroller in scrollers)
         {
             // Out of a frame, whose document is laid out in the page as if the frame were not transformed.
             if (GetContentDocument(scroller) is not null)
             {
                 var (left, top, width, height) = ApplyTransformChain(scroller, (across.Start, down.Start, across.Length, down.Length));
-                (across, down) = (new(left, left + width), new(top, top + height));
+                stuck = shifts.StuckBy(scroller);
+                (across, down) = (new Stretch(left, left + width).MovedBy(stuck.X), new Stretch(top, top + height).MovedBy(stuck.Y));
                 element = scroller;
                 continue;
             }
@@ -187,6 +193,8 @@ public sealed partial class DomBridge
             if (ViewOf(scroller, visual: true) is not { } view)
                 continue;
 
+            stuck = shifts.StuckBy(scroller);
+            view = view with { Across = view.Across.MovedBy(stuck.X), Down = view.Down.MovedBy(stuck.Y) };
             across = across.MovedBy(-LaidOutTooFar(element, scroller, vertical: false) * view.ScaleAcross);
             down = down.MovedBy(-LaidOutTooFar(element, scroller, vertical: true) * view.ScaleDown);
             var (x, y) = ResolveElementScrollOffsets(scroller,
@@ -302,8 +310,8 @@ public sealed partial class DomBridge
     /// <para>
     /// What is laid out in rows -- the items of a flex box, the cells of a table, the boxes of a line that is too
     /// long -- it has from left to right, whatever the direction: each is as far from the left edge as it should be
-    /// from the right one. Where the first of them is says so, as a grid's are where they belong. Nothing is left of
-    /// any of this when the engine puts them all there.
+    /// from the right one, but for its own margins, of which the wrong one is before it. Where the first of them is says
+    /// so, as a grid's are where they belong. Nothing is left of any of this when the engine puts them all there.
     /// </para>
     /// </remarks>
     private double LaidOutTooFar(DomElement element, DomElement scroller, bool vertical)
@@ -320,12 +328,13 @@ public sealed partial class DomBridge
                 if (vertical == CssWritingMode.IsVertical(props.GetValueOrDefault("writing-mode")) && IsRightToLeft(box) &&
                     IsInFlow(element, own) && TryGetLaidOutBox(element, out var laidOut))
                 {
-                    var margin = GetScrollableOverflowEndMargin(element, vertical, reversed: false, vertical ? around.ContentBox.Height : around.ContentBox.Width);
+                    var size = vertical ? around.ContentBox.Height : around.ContentBox.Width;
+                    var margin = GetScrollableOverflowEndMargin(element, vertical, reversed: false, size);
                     var (fromStart, pastEnd) = Within(around, laidOut);
                     if (!IsLaidOutInRows(props, own))
                         distance += Math.Max(0, pastEnd + margin);
                     else if (FirstLaidOutIn(box) is { } first && Within(around, first) is var (firstFromStart, firstPastEnd) && Math.Abs(firstFromStart) < Math.Abs(firstPastEnd))
-                        distance += fromStart + pastEnd;
+                        distance += fromStart + pastEnd + margin - GetScrollableOverflowEndMargin(element, vertical, reversed: true, size);
                 }
 
                 element = box;
@@ -424,19 +433,22 @@ public sealed partial class DomBridge
     /// <param name="visual">Whether the page's viewport is what the user sees of it, and not all of the window when they have zoomed in.</param>
     private ScrollView? ViewOf(DomElement scroller, bool visual = false)
     {
-        if (ScrollportOf(scroller) is not { } box)
-            return null;
-
-        if (visual && IsZoomedIn(scroller))
+        if (ReferenceEquals(scroller, DocumentElement))
         {
             var zoom = ScrollZoomOf(scroller);
-            (box.Width, box.Height) = ((float)(GetVisualViewportWidth() * zoom), (float)(GetVisualViewportHeight() * zoom));
+            var (across, down) = visual ? (GetVisualViewportWidth(), GetVisualViewportHeight()) : (_viewportWidth, _viewportHeight);
+            return new(new(0, across * zoom), new(0, down * zoom), 1, 1);
         }
 
+        var frame = IsDocumentElement(scroller) ? GetOuterFrameElement(scroller) : null;
+        if (!TryGetSharedLayoutGeometry(frame ?? scroller, out var geometry))
+            return null;
+
         // A frame's content is laid out before the frame is transformed, and compared with it so.
-        var (left, top, width, height) = IsDocumentElement(scroller)
-            ? (box.Left, box.Top, box.Width, box.Height)
-            : ApplyTransformChain(scroller, (box.Left, box.Top, box.Width, box.Height));
+        var box = frame is null ? geometry.PaddingBox : geometry.ContentBox;
+        var (left, top, width, height) = frame is null
+            ? ApplyTransformChain(scroller, (box.Left, box.Top, box.Width, box.Height))
+            : (box.Left, box.Top, box.Width, box.Height);
         return new(new(left, left + width), new(top, top + height), ScaleOf(width, box.Width), ScaleOf(height, box.Height));
 
         static double ScaleOf(double drawn, double laidOut) => drawn > 0 && laidOut > 0 ? drawn / laidOut : 1;
@@ -451,20 +463,19 @@ public sealed partial class DomBridge
     /// A row of a table, or a link in an SVG image, has none in the layout, or an empty one at the top of the page:
     /// it is where what is in it is.
     /// </remarks>
-    private (double Left, double Top, double Width, double Height)? DrawnBoxOf(DomElement element, bool insideBorder) =>
-        AsLaidOut<(double, double, double, double)?>(() =>
+    private (double Left, double Top, double Width, double Height)? DrawnBoxOf(DomElement element, bool insideBorder)
+    {
+        if (TryGetSvgClientRect(element, out var shape))
+            return shape;
+
+        if (TryGetLaidOutBox(element, out var geometry))
         {
-            if (TryGetSvgClientRect(element, out var shape))
-                return shape;
+            var box = insideBorder && IsScrollContainer(element, GetComputedProps(element)) ? geometry.PaddingBox : geometry.BorderBox;
+            return ApplyTransformChain(element, (box.Left, box.Top, box.Width, box.Height));
+        }
 
-            if (TryGetLaidOutBox(element, out var geometry))
-            {
-                var box = insideBorder && IsScrollContainer(element, GetComputedProps(element)) ? geometry.PaddingBox : geometry.BorderBox;
-                return ApplyTransformChain(element, (box.Left, box.Top, box.Width, box.Height));
-            }
-
-            return TryGetSvgChildrenUnionRect(element, out var union) ? union : null;
-        });
+        return TryGetSvgChildrenUnionRect(element, out var union) ? union : null;
+    }
 
     /// <summary>The box the styles of <paramref name="element"/> give it, at the top left of the window: without a layout there is no other.</summary>
     private (double Left, double Top, double Width, double Height)? DeclaredBoxOf(DomElement element)

@@ -125,8 +125,8 @@ public sealed partial class DomBridge
     private bool DispatchScriptClick(DomElement target, JsValue evt)
     {
         var realm = Realm;
-        var (activation, aroundLabel) = ActivationElementOf(target, realm.GetProperty(evt, "bubbles").AsBoolean, realm.GetProperty(evt, "composed").AsBoolean);
-        var undo = PreActivate(activation, out var changed);
+        var activations = ActivationElementsOf(target, realm.GetProperty(evt, "bubbles").AsBoolean, realm.GetProperty(evt, "composed").AsBoolean);
+        var undo = PreActivate(activations.FirstOrDefault(), out var changed);
 
         if (!DispatchKeyboardEvent(target, evt))
         {
@@ -134,16 +134,20 @@ public sealed partial class DomBridge
             return false;
         }
 
-        if (activation is not null)
-            ActivateByScript(activation, aroundLabel, target, evt, changed);
+        foreach (var activation in activations)
+        {
+            if (ActivateByScript(activation, target, evt, changed))
+                break;
+        }
+
         return true;
     }
 
     /// <summary>
-    /// The element a click at <paramref name="target"/> activates: the target or the nearest element after it on
-    /// the event's path with an activation behaviour -- a form control, a label, a link or a summary -- or null. And
-    /// for a label the button or link around it, or null: the click is theirs when the label has nothing to click
-    /// (<see cref="ActivateLabel"/>). A user's click bubbles and is composed. One a script made need not be.
+    /// The elements that a click at <paramref name="target"/> is for, in turn: the target or the nearest element after
+    /// it on the event's path with an activation behaviour -- a form control, a label, a link or a summary -- and
+    /// then each button and link around that. The first one that does something for the click keeps it. A user's click
+    /// bubbles and is composed. One a script made need not be.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -153,42 +157,65 @@ public sealed partial class DomBridge
     /// not bubble.
     /// </para>
     /// <para>
-    /// One that does nothing when clicked still stops the search (measured): a click on a text field, a select or a
-    /// link in a label does not click the label's control, nor does one in a summary open the details. A label in
-    /// a summary, or in another label, keeps the click to itself even when it labels nothing.
+    /// <b>One that does nothing for a click lets it go on</b> to a button or a link, but to no label and no summary
+    /// (all measured). A click on a text field in a label does not click the label's control, nor does one in a
+    /// summary open the details, and in a link it follows the link. So it is with a select, a button that belongs to
+    /// no form, a label that has nothing to click, and with a button that opens a popover, though it does open that.
+    /// It ended at the first one: <c>&lt;button&gt;&lt;label&gt;Send&lt;/label&gt;&lt;/button&gt;</c> could not be
+    /// pressed at its text, and Enter at the button in <c>&lt;a href&gt;&lt;button&gt;</c> did nothing.
     /// </para>
     /// <para>
-    /// <b>A label did so in a button, too</b>, and <c>&lt;button&gt;&lt;label&gt;Send&lt;/label&gt;&lt;/button&gt;</c>
-    /// could not be pressed at its text. What is around the label is that before any listener runs, which can take
-    /// the label out. What the label is for is looked at only afterwards. (Both measured.)
+    /// What is around the target is that before any listener of the click runs: one can take the target out. What each
+    /// of them does is looked at only afterwards. (Both measured.)
     /// </para>
     /// </remarks>
-    private static (DomElement? Element, DomElement? AroundLabel) ActivationElementOf(DomElement target, bool bubbles = true, bool composed = true)
+    private static List<DomElement> ActivationElementsOf(DomElement target, bool bubbles = true, bool composed = true)
     {
         var beyond = !bubbles ? FlatParentOf(target) : !composed ? GetShadowHost(target) : null;
-        DomElement? label = null;
+        var elements = new List<DomElement>();
         for (var current = target; current != null && !ReferenceEquals(current, beyond); current = FlatParentOf(current))
         {
             var tag = current.TagName.ToLowerInvariant();
-            if (tag == "button" || IsHyperlink(current))
-                return label is null ? (current, null) : (label, current);
-            if (label is null && tag is "input" or "select" or "textarea" or "summary")
-                return (current, null);
-            if (tag == "label")
-                label ??= current;
+            if (tag == "button" || IsHyperlink(current) ||
+                elements.Count == 0 && tag is "input" or "select" or "textarea" or "label" or "summary")
+            {
+                elements.Add(current);
+            }
         }
 
-        return (label, null);
+        return elements;
     }
 
     /// <summary>
-    /// The activation behaviour of <paramref name="activation"/> for <paramref name="evt"/>, a script's click at
-    /// <paramref name="target"/> that nobody cancelled, or that of <paramref name="aroundLabel"/> when it is a label
-    /// with nothing to click; <paramref name="changed"/> says whether a checkbox or a radio button it is changed
-    /// before the click.
+    /// Whether <paramref name="element"/> does something for a click and keeps it from what is around it, as a label
+    /// that has something to click, a summary, a checkbox and a radio button do as well: a link, a button that submits
+    /// a form or resets it, and a color or a file input, which the host has a picker for. (All measured.)
     /// </summary>
-    private void ActivateByScript(DomElement activation, DomElement? aroundLabel, DomElement target, JsValue evt, bool changed)
+    private static bool KeepsClick(DomElement element) =>
+        IsHyperlink(element) ||
+        !IsDisabledFormControl(element) &&
+        (IsFileInput(element) || IsColorInput(element) ||
+         (IsSubmitButton(element) || IsResetButton(element)) && FormOwnerOf(element) is not null);
+
+    private static bool IsColorInput(DomElement element) =>
+        element.TagName.Equals("input", StringComparison.OrdinalIgnoreCase) && InputTypeOf(element) == "color";
+
+    /// <summary>
+    /// The activation behaviour of <paramref name="activation"/> for <paramref name="evt"/>, a script's click at
+    /// <paramref name="target"/> that nobody cancelled; <paramref name="changed"/> says whether a checkbox
+    /// or a radio button it is changed before the click. Answers whether it keeps the click from what is around it.
+    /// </summary>
+    private bool ActivateByScript(DomElement activation, DomElement target, JsValue evt, bool changed)
     {
+        if (IsLabel(activation))
+            return ActivateLabel(activation, target, FocusOrigin.Script, control => ClickByScript(control, evt));
+
+        if (DetailsOf(activation) is { } details)
+        {
+            ToggleDetails(details);
+            return true;
+        }
+
         if (IsCheckable(activation, out _))
         {
             // Not the user's change, so not :user-valid or :user-invalid (DomBridge/ElementStates.cs).
@@ -198,47 +225,23 @@ public sealed partial class DomBridge
                 FireChangeNotification(activation, "change", composed: false);
             }
 
-            return;
+            return true;
         }
 
-        if (IsLabel(activation))
+        if (!KeepsClick(activation))
         {
-            if (ActivateLabel(activation, target, FocusOrigin.Script, control => ClickByScript(control, evt)) || aroundLabel is null)
-                return;
-            activation = aroundLabel;
-        }
-
-        if (DetailsOf(activation) is { } details)
-        {
-            ToggleDetails(details);
-            return;
-        }
-
-        if (IsDisabledFormControl(activation))
-            return;
-
-        if (IsSubmitButton(activation))
-        {
-            if (FormOwnerOf(activation) is { } form)
-                SubmitForm(form, activation);
-        }
-        else if (IsResetButton(activation))
-        {
-            if (FormOwnerOf(activation) is { } form)
-                ResetForm(form);
-        }
-        else if (IsFileInput(activation))
-        {
-            RequestFilePick(activation);
-        }
-        else if (IsHyperlink(activation))
-        {
-            FollowHyperlinkByScript(activation);
-        }
-
-        // A button's popovertarget, after its form's part: a form's submit button has none (DomBridge/Popovers.cs).
-        if (activation.TagName.ToLowerInvariant() is "button" or "input")
+            // A popover is shown or hidden, and the click goes on all the same (DomBridge/Popovers.cs).
             ActivatePopoverTarget(activation, target);
+            return false;
+        }
+
+        if (IsHyperlink(activation))
+            FollowHyperlinkByScript(activation);
+        else if (IsFileInput(activation))
+            RequestFilePick(activation);
+        else
+            ActivateFormButton(activation);
+        return true;
     }
 
     /// <summary>A trusted <c>input</c> or <c>change</c> at a control a script's click changed: not cancelable, and only <c>input</c> leaves a shadow tree.</summary>
@@ -310,8 +313,7 @@ public sealed partial class DomBridge
     /// <summary>
     /// The click <c>click()</c> fires, as Chromium makes it (measured): a pointer event with no pointer --
     /// <c>pointerId</c> -1 and an empty <c>pointerType</c> -- untrusted, bubbling, cancelable and composed,
-    /// its coordinates, buttons and modifier keys all zero, but for the <c>pageX</c> and <c>pageY</c> of a page that is
-    /// scrolled. A <c>PointerEvent</c>, and so a
+    /// its coordinates, buttons and modifier keys all zero. A <c>PointerEvent</c>, and so a
     /// <c>MouseEvent</c>, to <c>instanceof</c>. One that follows from <paramref name="labelClick"/>, a click on
     /// the label of <paramref name="target"/>, has the coordinates and modifier keys of that (measured).
     /// </summary>
@@ -324,13 +326,8 @@ public sealed partial class DomBridge
         Define(realm, evt, "detail", JsValue.Number(0));
         foreach (var zero in ScriptClickZeroes)
             Define(realm, evt, zero, JsValue.Number(0));
-        var (scrolledX, scrolledY) = ViewportScrollOf(target);
         foreach (var coordinate in ScriptClickCoordinates)
-        {
-            var corner = coordinate switch { "pageX" => scrolledX, "pageY" => scrolledY, _ => 0 };
-            Define(realm, evt, coordinate, FromLabel(coordinate) is { IsNumber: true } value ? value : JsValue.Number(corner));
-        }
-
+            Define(realm, evt, coordinate, FromLabel(coordinate) is { IsNumber: true } value ? value : JsValue.Number(0));
         foreach (var modifier in ScriptClickModifiers)
             Define(realm, evt, modifier, FromLabel(modifier) is { IsBoolean: true } value ? value : JsValue.False);
         Define(realm, evt, "relatedTarget", JsValue.Null);

@@ -150,6 +150,9 @@ public sealed partial class DomBridge
         bool relative = false, bool clamp = true,
         string? behavior = null)
     {
+        if (!HasBoxToScroll(element))
+            return;
+
         var trackVisualViewport = ReferenceEquals(element, DocumentElement);
         var previousVisualPageLeft = trackVisualViewport ? GetVisualViewportPageOffset(vertical: false) : 0;
         var previousVisualPageTop = trackVisualViewport ? GetVisualViewportPageOffset(vertical: true) : 0;
@@ -586,14 +589,14 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// The size <paramref name="element"/> shows its content in, in the pixels its scroll positions are in
-    /// (<see cref="ScrollZoomOf"/>). A frame's viewport is as big as the frame is laid out, which its style need not say:
-    /// it was taken to be as big as the page's, and scrolled less far for it than it goes.
+    /// The size, in its own pixels, <paramref name="element"/> shows its content in. A frame's viewport is as big as the
+    /// frame is laid out, which its style need not say: it was taken to be as big as the page's then, and scrolled less
+    /// far for it than it goes.
     /// </summary>
     private (double Width, double Height) ScrollportSizeOf(DomElement element, bool isRoot) =>
         WithLayoutGeometryCache(() =>
-            IsDocumentElement(element) && !IsRootOfPage(element) && ScrollportOf(element) is { } port
-                ? (port.Width / ScrollZoomOf(element), port.Height / ScrollZoomOf(element))
+            IsDocumentElement(element) && !IsRootOfPage(element) && ViewportOf(element) is var viewport
+                ? (viewport.Width, viewport.Height)
                 : (GetClientWidthForDomElement(element, isRoot), GetClientHeightForDomElement(element, isRoot)));
 
     private bool CanProgrammaticallyScrollSelectListBox(DomElement element, bool vertical)

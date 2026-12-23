@@ -7,7 +7,7 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// <summary>
 /// The <c>document</c> point hit-testing methods — <c>document.elementFromPoint</c>,
 /// <c>document.elementsFromPoint</c> — co-located as an HtmlBridge feature module.
-/// <c>elementFromPoint</c> returns the element a press at a point of the viewport goes to (or <c>null</c>);
+/// <c>elementFromPoint</c> returns the element that is at a point of the document's viewport now (or <c>null</c>);
 /// <c>elementsFromPoint</c> returns the whole front-to-back stack. The first of that is not always the same: on an
 /// image map the one is the area and the other lists the image. The realm, the document root, the
 /// wrapper factory and the point hit-test are reached through the narrow <see cref="IHitTestHost"/>

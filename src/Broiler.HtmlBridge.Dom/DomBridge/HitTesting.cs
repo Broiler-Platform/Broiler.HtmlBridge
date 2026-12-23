@@ -22,11 +22,11 @@ public sealed partial class DomBridge
         _documentRuntimeStates.GetValue(node, static _ => new DocumentRuntimeState());
 
     /// <summary>
-    /// What <paramref name="hitTest"/> answers for the root element of the document that <paramref name="scope"/>
-    /// is, or is in, or null where that has no such point: one outside of its viewport, which a frame's has where the
-    /// frame shows it, as big as that is.
+    /// What <paramref name="hitTest"/> answers for a point that a script names in the viewport of the document that
+    /// <paramref name="scope"/> is, or is in, or null where that has no such point. It is given the root element, the
+    /// point in the coordinates of the layout, and how far everything is from where the layout has it.
     /// </summary>
-    private T? HitTestDocumentPoint<T>(DomNode scope, double x, double y, Func<DomElement, T?> hitTest)
+    private T? HitTestDocumentPoint<T>(DomNode scope, double x, double y, Func<DomElement, double, double, Shifts, T?> hitTest)
         where T : class
     {
         if (!double.IsFinite(x) || !double.IsFinite(y))
@@ -43,11 +43,7 @@ public sealed partial class DomBridge
         if (documentElement == null)
             return null;
 
-        if (!DocumentHasViewport(documentElement) || x < 0 || y < 0)
-            return null;
-
-        var inFrame = GetOuterFrameElement(documentElement) is not null;
-        if (!inFrame && !IsInViewport(GetViewportReferenceLength(documentElement, vertical: false), GetViewportReferenceLength(documentElement, vertical: true)))
+        if (!DocumentHasViewport(documentElement))
             return null;
 
         // One geometry pass for the whole walk, not one per element. CollectHitTestMatches asks
@@ -71,17 +67,11 @@ public sealed partial class DomBridge
         // IHitTestHost), which delegate here.
         return WithLayoutGeometryCache(() =>
         {
-            if (inFrame)
-            {
-                var (width, height) = ScrollportSizeOf(documentElement, isRoot: true);
-                if (!IsInViewport(width, height))
-                    return null;
-            }
-
-            return hitTest(documentElement);
+            var viewport = ViewportOf(documentElement);
+            return x < 0 || y < 0 || x >= viewport.Width || y >= viewport.Height
+                ? null
+                : hitTest(documentElement, viewport.Left + x * viewport.Zoom, viewport.Top + y * viewport.Zoom, Shifts.ForScripts(this));
         });
-
-        bool IsInViewport(double width, double height) => x < width && y < height;
     }
 
     /// <summary>
@@ -90,7 +80,7 @@ public sealed partial class DomBridge
     /// </summary>
     private IReadOnlyList<DomElement> ElementsAt(DomNode scope, double x, double y) =>
     [
-        .. (HitTestDocumentPoint(scope, x, y, root => HitTest(root, x, y)) ?? [])
+        .. (HitTestDocumentPoint(scope, x, y, HitTest) ?? [])
             .Select(hit => Retarget(hit, scope)).OfType<DomElement>().Distinct(),
     ];
 
@@ -99,7 +89,7 @@ public sealed partial class DomBridge
     /// to, as it is seen from there. It is the topmost one, or an area of its map (DomBridge/ImageMaps.cs).
     /// </summary>
     private DomElement? ElementAt(DomNode scope, double x, double y) =>
-        HitTestDocumentPoint(scope, x, y, root => TargetAt(HitTest(root, x, y)[0], x, y)) is { } target
+        HitTestDocumentPoint(scope, x, y, (root, atX, atY, shifts) => TargetAt(HitTest(root, atX, atY, shifts)[0], atX, atY, shifts)) is { } target
             ? Retarget(target, scope) as DomElement
             : null;
 
@@ -112,10 +102,11 @@ public sealed partial class DomBridge
     /// component was pressed, its host was hit, and no button in one could be clicked. It goes by what is drawn
     /// now. Where the renderer draws the text of a host in place of the slot that shows it, the slot is hit.
     /// </remarks>
-    private List<DomElement> HitTest(DomElement root, double x, double y)
+    /// <param name="shifts">How far everything is from where the layout has it, for whoever asks.</param>
+    private List<DomElement> HitTest(DomElement root, double x, double y, Shifts shifts)
     {
         var hits = new List<DomElement>();
-        CollectHitTestMatches(root, Shown.Visible, x, y, hits);
+        CollectHitTestMatches(root, Shown.Visible, x, y, shifts, hits);
 
         // The root is hit where nothing else is, also when it is hidden or takes no pointer events (measured).
         if (!hits.Contains(root))
@@ -129,7 +120,7 @@ public sealed partial class DomBridge
     }
 
     /// <param name="around">How the element that <paramref name="element"/> is drawn in is shown.</param>
-    private void CollectHitTestMatches(DomElement element, Shown around, double x, double y, List<DomElement> hits)
+    private void CollectHitTestMatches(DomElement element, Shown around, double x, double y, Shifts shifts, List<DomElement> hits)
     {
         var shown = ShownIn(around, element);
         var content = DrawnContentOf(element);
@@ -137,39 +128,40 @@ public sealed partial class DomBridge
         {
             // Only element children are hit-test candidates (skip text/comment).
             if (ChildAt(content, i) is DomElement child && !child.TagName.StartsWith('#'))
-                CollectHitTestMatches(child, shown, x, y, hits);
+                CollectHitTestMatches(child, shown, x, y, shifts, hits);
         }
 
-        if (IsElementHitTestCandidate(element, shown, x, y))
+        if (IsElementHitTestCandidate(element, shown, x, y, shifts))
             hits.Add(element);
     }
 
-    private bool IsElementHitTestCandidate(DomElement element, Shown shown, double x, double y)
+    private bool IsElementHitTestCandidate(DomElement element, Shown shown, double x, double y, Shifts shifts)
     {
         if (shown != Shown.Visible)
             return false;
 
-        // A group draws nothing itself: what is in it is hit, and between that what is behind it (measured).
-        if (IsTableStructuralHitTestOnlyElement(element) || IsSvgGroupElement(element))
+        if (IsTableStructuralHitTestOnlyElement(element))
             return false;
 
         if (OwnPointerEvents(element) == false)
             return false;
 
+        // Every element of the page comes this far with every move of the pointer, and few of them can be at the point.
         var rect = GetHitTestRectForElement(element);
-        if (rect.Width <= 0 || rect.Height <= 0)
+        if (rect.Width <= 0 || rect.Height <= 0 || !shifts.CanCover(rect, x, y))
             return false;
 
-        if (!IsPointInsideRoundedHitRect(element, rect, x, y))
-            return false;
-
-        // Every element of the page comes this far with every move of the pointer. The two that climb come last,
-        // for the few that are at the point.
-        return x >= rect.Left && x < rect.Left + rect.Width &&
-               y >= rect.Top && y < rect.Top + rect.Height &&
-               !IsClippedAwayAt(element, x, y) &&
+        // The two that climb come last, for those that are.
+        var shift = shifts.Of(element);
+        rect = (rect.Left + shift.X, rect.Top + shift.Y, rect.Width, rect.Height);
+        return Covers(rect, x, y) &&
+               IsPointInsideRoundedHitRect(element, rect, x, y) &&
+               !IsClippedAwayAt(element, x, y, shifts) &&
                TakesPointerEvents(element);
     }
+
+    private static bool Covers((double Left, double Top, double Width, double Height) rect, double x, double y) =>
+        x >= rect.Left && x < rect.Left + rect.Width && y >= rect.Top && y < rect.Top + rect.Height;
 
     /// <summary>How a box's containing block is found, which decides the ancestors whose clips it escapes.</summary>
     private enum ClipEscape
@@ -208,19 +200,22 @@ public sealed partial class DomBridge
     /// a table cell clip (measured).
     /// </para>
     /// <para>
-    /// <b>The clip</b> is the ancestor's padding box, after its own transforms and its ancestors', and where
-    /// the boxes around it are scrolled to (DomBridge/ScrolledBoxes.cs): a
+    /// <b>The clip</b> is the ancestor's padding box, after its own transforms and its ancestors': a
     /// selected reCAPTCHA tile's wrapper is scaled down, and clips to the box it is drawn in. The root
     /// element's overflow is the viewport's, and so is the body's while the root's is visible
     /// (CSS Overflow 3 §3.3), so neither clips as a box. Rounded corners are not followed: the clip is
     /// the padding box's rectangle.
     /// </para>
     /// </remarks>
-    private bool IsClippedAwayAt(DomElement element, double x, double y)
+    private bool IsClippedAwayAt(DomElement element, double x, double y, Shifts shifts)
     {
         foreach (var (box, props) in BoxesAround(element))
         {
-            if (!IsDocumentElement(box) && OverflowAppliesTo(box, props) && !IsInsideOverflowClip(box, props, x, y))
+            if (IsDocumentElement(box) || !OverflowAppliesTo(box, props))
+                continue;
+
+            var shift = shifts.Of(box);
+            if (!IsInsideOverflowClip(box, props, x - shift.X, y - shift.Y))
                 return true;
         }
 
@@ -234,8 +229,7 @@ public sealed partial class DomBridge
     /// </summary>
     /// <remarks>
     /// What is in the top layer is laid out in the viewport, whatever is around it: its ancestors neither clip nor
-    /// scroll it (measured). A root element with a transform, or that contains its layout or its paint, has the fixed
-    /// boxes laid out in it, as any other element has, and they are scrolled with the page (measured).
+    /// scroll it (measured).
     /// </remarks>
     private IEnumerable<(DomElement Box, Dictionary<string, string> Props)> BoxesAround(DomElement element)
     {
@@ -246,7 +240,7 @@ public sealed partial class DomBridge
             var props = GetComputedProps(ancestor);
             if (IsDocumentElement(ancestor))
             {
-                if (escape != ClipEscape.ToTransformedAncestor || !inTopLayer && ContainsFixedBoxes(props))
+                if (escape != ClipEscape.ToTransformedAncestor)
                     yield return (ancestor, props);
                 yield break;
             }
@@ -259,7 +253,10 @@ public sealed partial class DomBridge
             var containsBox = escape switch
             {
                 ClipEscape.ToPositionedAncestor => EstablishesContainingBlock(props) || ClipEscapeOf(ancestor, props) != ClipEscape.None,
-                ClipEscape.ToTransformedAncestor => !inline && ContainsFixedBoxes(props),
+                ClipEscape.ToTransformedAncestor => !inline && CssContainingBlock.CreatedByTransformContainOrWillChange(
+                    props.GetValueOrDefault("transform"),
+                    props.GetValueOrDefault("contain"),
+                    props.GetValueOrDefault("will-change")),
                 _ => true,
             };
             if (!containsBox)
@@ -270,11 +267,6 @@ public sealed partial class DomBridge
             inTopLayer = IsInTopLayer(ancestor);
             escape = ClipEscapeOf(ancestor, props);
         }
-
-        static bool ContainsFixedBoxes(Dictionary<string, string> props) => CssContainingBlock.CreatedByTransformContainOrWillChange(
-            props.GetValueOrDefault("transform"),
-            props.GetValueOrDefault("contain"),
-            props.GetValueOrDefault("will-change"));
     }
 
     /// <summary>
@@ -335,7 +327,7 @@ public sealed partial class DomBridge
             return true;
 
         var padding = geometry.PaddingBox;
-        var (left, top, width, height) = WhereDrawn(ancestor, (padding.Left, padding.Top, padding.Width, padding.Height));
+        var (left, top, width, height) = ApplyTransformChain(ancestor, (padding.Left, padding.Top, padding.Width, padding.Height));
         return (!clipsX || x >= left && x < left + width) &&
                (!clipsY || y >= top && y < top + height);
     }
@@ -364,8 +356,8 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// The <c>overflow</c> of <paramref name="element"/> on each axis as Chromium uses it. Whether a box clips,
-    /// whether it scrolls and what it lets out of it all go by this.
+    /// The <c>overflow</c> of <paramref name="element"/> on each axis as Chromium computes it. Whether a box clips,
+    /// whether it scrolls, what it lets out of it and what <c>getComputedStyle()</c> says of it all go by this.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -374,20 +366,34 @@ public sealed partial class DomBridge
     /// axis alone (measured; the specification has it <c>hidden</c>).
     /// </para>
     /// <para>
-    /// The bridge's styles leave out what the user agent's sheet gives a modal dialog, a popover and a text area,
-    /// which is <c>auto</c> until the page says otherwise.
+    /// The style engine leaves this to the bridge, as its styles have nothing of the user agent's sheet, which counts
+    /// on an axis the page says nothing of: a modal dialog, a popover and a text area are <c>auto</c>, and a list box
+    /// is <c>scroll</c> on the axis its rows follow each other on and <c>hidden</c> on the other. A text area is never
+    /// <c>visible</c>, even where the page says so (measured).
+    /// </para>
+    /// <para>
+    /// A table does not scroll. It is <c>hidden</c> when that is what it has on both axes, and <c>visible</c> with
+    /// anything else that would make it scroll on one (measured).
     /// </para>
     /// </remarks>
     private (string X, string Y) UsedOverflowOf(DomElement element, Dictionary<string, string> props)
     {
-        var x = Keyword(GetOverflowAxisValue(props, vertical: false));
-        var y = Keyword(GetOverflowAxisValue(props, vertical: true));
-        return (x == "visible" && Scrolls(y) ? "auto" : x, y == "visible" && Scrolls(x) ? "auto" : y);
+        var isTextArea = element.TagName.Equals("textarea", StringComparison.OrdinalIgnoreCase);
+        var (defaultX, defaultY) =
+            isTextArea || HasAttr(element, "popover") || IsModalDialog(element) ? ("auto", "auto")
+            : !IsSelectListBox(element) ? ("visible", "visible")
+            : CssWritingMode.IsVertical(props.GetValueOrDefault("writing-mode")) ? ("scroll", "hidden")
+            : ("hidden", "scroll");
 
-        string Keyword(string? declared) =>
-            !string.IsNullOrWhiteSpace(declared) ? declared.Trim().ToLowerInvariant()
-            : HasAttr(element, "popover") || IsModalDialog(element) || element.TagName.Equals("textarea", StringComparison.OrdinalIgnoreCase) ? "auto"
-            : "visible";
+        var x = Keyword(GetOverflowAxisValue(props, vertical: false), defaultX);
+        var y = Keyword(GetOverflowAxisValue(props, vertical: true), defaultY);
+        if (DisplayOf(props) is "table" or "inline-table" && (Scrolls(x) || Scrolls(y)))
+            return (x, y) is ("hidden", "hidden") ? (x, y) : ("visible", "visible");
+
+        return (x == "visible" && (isTextArea || Scrolls(y)) ? "auto" : x, y == "visible" && (isTextArea || Scrolls(x)) ? "auto" : y);
+
+        static string Keyword(string? declared, string byDefault) =>
+            string.IsNullOrWhiteSpace(declared) ? byDefault : declared.Trim().ToLowerInvariant();
     }
 
     /// <summary>Whether a box with <paramref name="overflow"/> on an axis scrolls there: by the user, or by a script alone when it is <c>hidden</c>.</summary>
@@ -396,7 +402,7 @@ public sealed partial class DomBridge
     private (double Left, double Top, double Width, double Height) GetHitTestRectForElement(DomElement element)
     {
         if (IsDocumentElement(element))
-            return GetBoundingClientRectForDomElement(element, isRoot: true);
+            return ViewportRectOf(element);
 
         if (TryGetListItemMarkerHitTestRect(element, out var listItemRect))
             return listItemRect;
@@ -420,7 +426,7 @@ public sealed partial class DomBridge
             return svgTextChildrenRect;
         }
 
-        return ComputeRenderedRect(element);
+        return DocumentRectOf(element);
     }
 
     private bool TryGetListItemMarkerHitTestRect(DomElement element,
@@ -431,7 +437,7 @@ public sealed partial class DomBridge
         if (!IsOutsideListItemMarkerCandidate(element, props))
             return false;
 
-        var (Left, Top, Width, Height) = GetBoundingClientRectForDomElement(element, isRoot: false);
+        var (Left, Top, Width, Height) = DocumentRectOf(element);
         if (Width <= 0 || Height <= 0)
             return false;
 
