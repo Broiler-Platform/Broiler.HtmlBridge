@@ -43,12 +43,29 @@ public sealed partial class DomBridge
     /// filtered here. That of a <c>&lt;link&gt;</c> used to be, and no script could find it to turn
     /// it on again.
     /// </para>
+    /// <para>
+    /// Nor does one with a blank address have a sheet, in Chromium as here. One whose sheet could not be loaded has
+    /// an empty sheet.
+    /// </para>
     /// </remarks>
     private bool HasAssociatedStyleSheet(DomElement element)
     {
         bool isStyle = string.Equals(element.TagName, "style", StringComparison.OrdinalIgnoreCase);
-        return isStyle || (IsExternalStylesheet(element) && !HasAttr(element, "disabled"));
+        return isStyle || (IsExternalStylesheet(element) && !HasAttr(element, "disabled") &&
+                           !string.IsNullOrWhiteSpace(GetAttr(element, "href")));
     }
+
+    /// <summary>
+    /// <c>style.sheet</c> and <c>link.sheet</c> (CSSOM §6.3.2, <c>LinkStyle</c>): the object that
+    /// <c>document.styleSheets</c> has for <paramref name="owner"/>, or <c>null</c> if it has no sheet or is in
+    /// no document. An element in a shadow tree has a sheet that no list has.
+    /// </summary>
+    /// <remarks>
+    /// A linked sheet is there as soon as the link is, as it is in the list. In Chromium both have to wait until it
+    /// has been loaded.
+    /// </remarks>
+    private JsValue SheetOf(DomElement owner) =>
+        owner.IsConnected && HasAssociatedStyleSheet(owner) ? BuildStyleSheet(owner) : JsValue.Null;
 
     /// <summary>
     /// The effective CSSOM <c>disabled</c> state of a <c>&lt;style&gt;</c>/<c>&lt;link&gt;</c>
