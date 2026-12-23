@@ -249,12 +249,12 @@ public partial class CssRuleObjectTests
     }
 
     [Fact]
-    public void Characterization_AClonedSheetHasTheInsertedRulesAndHidesTheNestedOnesToo()
+    public void AClonedSheetHasTheRulesOfItsTextOnly()
     {
-        // The clone's list holds the same rule objects. Chromium answers source=3 clone=2: a cloned <style>
-        // has the rules of its text only.
+        // As in Chromium. This used to answer source=3 clone=3: the clone's list was a copy of the source's, with
+        // the rule that the script has inserted there.
         Assert.Equal(
-            "source=3 clone=3",
+            "source=3 clone=2",
             RunNested("""
                 var s = sheetOf('mapped');
                 s.insertRule('.n { .inner { color: rgb(4, 5, 6); } }', 0);
