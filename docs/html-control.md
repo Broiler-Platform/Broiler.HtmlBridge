@@ -135,6 +135,12 @@ and where the fix would go.
   and the markup a host renders then marks none -- which is also what a select with nothing marked looks
   like, whose first option is selected. A host that draws its own drop-down shows the first option;
   Chromium draws the select blank. The markup needs a way to say "none".
+- **The `overflow` of controls and replaced elements.** In Chromium a text field, a drop-down, an `iframe`,
+  an `embed` and an `object` compute to `overflow: clip` whatever the page says, an image, a video and a
+  canvas do where it says nothing, and an `hr` and an `svg` to `hidden`. Here `getComputedStyle()` answers
+  what the page says, or `visible`. And an `all: unset` does not take from a modal dialog, a popover or a
+  list box what the user agent's sheet gives it. Both would go into `UsedOverflowOf`
+  (`DomBridge/HitTesting.cs`), by which a box scrolls and clips as well.
 - **One policy at run time.** `ScriptEngine` runs a document under its own `<meta>` policy when it
   declares one, otherwise under the one the host set (`Csp`): a policy the host delivered -- a header,
   or a `javascript:` document's inherited one -- is dropped when the document declares its own, where

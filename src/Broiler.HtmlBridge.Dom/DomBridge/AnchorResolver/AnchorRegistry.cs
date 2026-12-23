@@ -316,10 +316,11 @@ public sealed partial class DomBridge
             if (!string.Equals(value?.Trim(), "inherit", StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            if (ParentEl(element) != null)
+            if (FlatParentOf(element) is { } parent)
             {
-                parentProps ??= GetComputedProps(ParentEl(element));
-                if (parentProps.TryGetValue(key, out var parentValue) && !string.IsNullOrWhiteSpace(parentValue))
+                parentProps ??= GetComputedProps(parent);
+                var parentValue = InheritedOverflow(parent, parentProps, key) ?? parentProps.GetValueOrDefault(key);
+                if (!string.IsNullOrWhiteSpace(parentValue))
                 {
                     props[key] = parentValue;
                     continue;
@@ -331,6 +332,26 @@ public sealed partial class DomBridge
             else
                 props.Remove(key);
         }
+    }
+
+    /// <summary>
+    /// What an <c>inherit</c> for <paramref name="property"/> takes from <paramref name="parent"/> if that is one of
+    /// the names of <c>overflow</c>, and null for any other property. It is what the parent computes to, of which its
+    /// own styles may say nothing: the <c>auto</c> beside its <c>overflow-x: hidden</c>, or that of a dialog.
+    /// </summary>
+    private string? InheritedOverflow(DomElement parent, Dictionary<string, string> parentProps, string property)
+    {
+        if (!property.StartsWith("overflow", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var (x, y) = UsedOverflowOf(parent, parentProps);
+        return property.ToLowerInvariant() switch
+        {
+            "overflow" => OverflowOfBoth(x, y),
+            "overflow-x" => x,
+            "overflow-y" => y,
+            _ => null,
+        };
     }
 
     /// <summary>
