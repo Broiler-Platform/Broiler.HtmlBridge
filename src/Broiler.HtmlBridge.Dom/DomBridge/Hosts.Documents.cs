@@ -405,12 +405,12 @@ public sealed partial class DomBridge : ISubWindowHost
     JsValue ISubWindowHost.FrameStorage(DomElement container, bool session, IJsRealm realm) =>
         StorageOf(FrameDocumentContext(container), session, realm);
 
-    bool ISubWindowHost.IsWindowCrossOriginToTop(JsValue window) =>
-        AreCrossOriginForAccess(DocumentContextOfWindow(window), TopDocumentContext);
+    bool ISubWindowHost.IsTopCrossOriginTo(JsValue window) =>
+        IsRefused(target: TopDocumentContext, script: DocumentContextOfWindow(window));
 
     bool ISubWindowHost.MayNavigateTop() =>
         CurrentScriptFrame() is not { } frame ||
-        !AreCrossOriginForAccess(FrameDocumentContext(frame), TopDocumentContext) ||
+        !IsRefused(target: TopDocumentContext, script: FrameDocumentContext(frame)) ||
         GetContentDocument(frame) is { } document && HasTransientActivation(document);
 
     bool ISubWindowHost.IsWindowCrossOriginToCurrentScript(JsValue window) => IsWindowCrossOriginToCurrentScript(window);
@@ -435,12 +435,6 @@ public sealed partial class DomBridge : ISubWindowHost
     DomDocument? ISubWindowHost.GetContentDocument(DomElement container) => GetContentDocument(container);
 
     DomElement? ISubWindowHost.ParentFrameOf(DomElement container) => FrameOf(container);
-
-    string ISubWindowHost.ResolveSubResourceUrl(string resourceUrl, string? baseUrl) =>
-        ResolveSubResourceUrl(resourceUrl, baseUrl);
-
-    string ISubWindowHost.GetInheritedSubDocumentBaseUrl(DomElement container) =>
-        GetInheritedSubDocumentBaseUrl(container);
 
     double ISubWindowHost.GetElementScrollOffset(DomElement element, bool vertical) =>
         GetScrollOffsetAfterLayout(element, vertical);

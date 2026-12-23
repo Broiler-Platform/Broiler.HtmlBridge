@@ -414,7 +414,7 @@ public sealed partial class DomBridge
                     // The loader only dispatches file/http(s), so a data: href fetched as an
                     // ordinary URL came back empty and the sheet — the whole sheet, for a link a
                     // script builds at run time — silently did not apply.
-                    var sheetUrl = ResolveStyleSheetLinkUrl(href);
+                    var sheetUrl = LinkedStyleSheetUrl(styleEl, href);
                     var fetchedCss = FetchStyleSheetText(sheetUrl, LinkStyleSheetRequest(styleEl));
                     if (!string.IsNullOrEmpty(fetchedCss))
                     {

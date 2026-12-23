@@ -534,7 +534,7 @@ public sealed partial class DomBridge
         var rootName = ResolveRootViewTransitionName(rootStyle);
         if (rootName is not null)
         {
-            var (l, t, w, h) = GetBoundingClientRectForDomElement(root, isRoot: true);
+            var (l, t, w, h) = ViewportRectOf(root);
             // Content-less unless the live page provably cannot stand in for this snapshot — see
             // RootSnapshotNeedsContent for the two ways that happens and why cloning it
             // unconditionally was reverted.
@@ -551,7 +551,7 @@ public sealed partial class DomBridge
             if (name is null || string.Equals(name, rootName, System.StringComparison.Ordinal))
                 continue;
 
-            var (l, t, w, h) = GetBoundingClientRectForDomElement(element, isRoot: false);
+            var (l, t, w, h) = DocumentRectOf(element);
             AddNew(name, new NamedSnapshot(l, t, w, h,
                 style.GetValueOrDefault("background-color") ?? "transparent",
                 BuildViewTransitionSnapshotContent(element)));

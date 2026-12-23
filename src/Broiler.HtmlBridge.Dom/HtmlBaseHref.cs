@@ -1,6 +1,7 @@
 using System;
 using Broiler.Dom.Html;
 using Broiler.HtmlBridge.Dom;
+using Broiler.HtmlBridge.Internal.Scripting;
 
 namespace Broiler.HtmlBridge;
 
@@ -111,8 +112,8 @@ public static class HtmlBaseHref
         if (baseHref.StartsWith("/", StringComparison.Ordinal))
             return ResolveUnderPlaceholderAuthority(url, baseHref, keepLeadingSlash: true);
 
-        // HasScheme guards the same Unix trap as ResolveDocumentBaseUrl: a bare path
-        // must not be mistaken for an absolute file: URI.
+        // HasScheme guards the same Unix trap as UrlResolver.IsPathAbsoluteReference: a bare
+        // path must not be mistaken for an absolute file: URI.
         if (HasScheme(baseHref) &&
             Uri.TryCreate(baseHref, UriKind.Absolute, out var absoluteBase) &&
             Uri.TryCreate(absoluteBase, url, out var absoluteResolved))
@@ -133,7 +134,9 @@ public static class HtmlBaseHref
     /// <summary>
     /// The document base URL in effect: <paramref name="baseHref"/> resolved
     /// against <paramref name="pageUrl"/> when it is relative, itself when it is
-    /// absolute, and <paramref name="pageUrl"/> when there is no usable base.
+    /// absolute, and <paramref name="pageUrl"/> when there is no usable base: none
+    /// declared, one that resolves to nothing, or a <c>data:</c> or
+    /// <c>javascript:</c> one, which HTML does not let set a document's base.
     /// <para>
     /// This is the URL a relative <c>@import</c> resolves against. HTML §4.2.3
     /// makes <c>&lt;base href&gt;</c> replace the document URL for that purpose,
@@ -147,20 +150,9 @@ public static class HtmlBaseHref
         if (string.IsNullOrWhiteSpace(baseHref))
             return page;
 
-        var trimmed = baseHref.Trim();
-
-        // HasScheme first: on a Unix host Uri.TryCreate(UriKind.Absolute) accepts a
-        // root-relative path like "/css/" as the FILE path file:///css/, which would
-        // silently drop the page's origin.
-        if (HasScheme(trimmed) && Uri.TryCreate(trimmed, UriKind.Absolute, out var absolute))
-            return absolute.AbsoluteUri;
-
-        if (!string.IsNullOrEmpty(page) &&
-            Uri.TryCreate(page, UriKind.Absolute, out var pageBase) &&
-            Uri.TryCreate(pageBase, trimmed, out var resolved))
-            return resolved.AbsoluteUri;
-
-        return page;
+        return UrlResolver.Resolve(baseHref.Trim(), page) is { Scheme: not ("data" or "javascript") } resolved
+            ? resolved.AbsoluteUri
+            : page;
     }
 
     /// <summary>

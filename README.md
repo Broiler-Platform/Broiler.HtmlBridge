@@ -53,14 +53,15 @@ microtasks, promise reactions, `await`s, timers and module scripts run as the fr
 once the frame has navigated to another document. So do the listeners, observers and custom element
 reactions the bridge calls, each as the document it belongs to, whichever document set it off; and
 what a frame's script makes — `new Image()`, the fragment of a range, a custom element — is its own
-document's, not the page's. Origins are judged from the documents' request contexts, never from
-anything page script can assign: a frame of another origin (an opaque one — a sandboxed or `file:`
-frame — is same-origin with nothing but itself) is withheld from
-`contentDocument`, `contentWindow` and `window.frames`. One exception is kept from earlier releases:
-an unsandboxed `data:` frame's DOM is judged by its creator's origin (HTML makes it cross-origin),
-while its cookies, requests and messages keep its opaque origin. A message's `source` from a
-cross-origin frame can only be
-posted to, and its messages carry its real `origin`; a cross-origin linked sheet's `cssRules` throw
+document's, not the page's. An address goes by the document it is written in: a frame's link names a
+file beside the frame's document, and an empty one that document, not the page. Origins are judged
+from the documents' request contexts, never from anything page script can assign: a frame of another
+origin (an opaque one — a sandboxed or `file:` frame — is same-origin with nothing but itself) is
+withheld from `contentDocument`, `contentWindow` and `window.frames`. One exception is kept from
+earlier releases: a page may reach into its unsandboxed `data:` frames, whose markup it wrote (HTML
+makes them cross-origin). It goes one way: such a frame has its opaque origin in all it does itself,
+and reaches nothing of the page. A message's `source` from a cross-origin frame can only be posted
+to, and its messages carry its real `origin`; a cross-origin linked sheet's `cssRules` throw
 `SecurityError`; `document.cookie` answers only a script of its document's origin; and a web
 document never has the bridge read a `file:` URL (scripts, modules, stylesheets, frames, workers).
 

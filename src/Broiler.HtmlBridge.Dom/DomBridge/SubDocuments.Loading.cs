@@ -11,19 +11,19 @@ namespace Broiler.HtmlBridge;
 
 /// <summary>
 /// Sibling partial peeled out of <c>SubDocuments.cs</c> to keep it
-/// under the 750-line guideline: XML/XHTML/SVG sub-document construction and sub-document script
-/// execution. Builds a canonical <see cref="DomDocument"/> tree from XML content
+/// under the 750-line guideline: XML/XHTML/SVG sub-document construction. Builds a canonical
+/// <see cref="DomDocument"/> tree from XML content
 /// (<see cref="BuildSubDocumentFromXml"/> / <see cref="BuildDomElementFromXElement"/>), and — for
-/// correctly-namespaced XHTML — collects and runs embedded <c>&lt;script&gt;</c> content in the
-/// main JS context. Pure partial-class relocation — no signature, accessibility, or logic change.
+/// correctly-namespaced XHTML — collects the embedded <c>&lt;script&gt;</c> content and runs it as the
+/// frame's (<see cref="ExecuteXmlSubDocumentScripts"/>).
 /// </summary>
 public sealed partial class DomBridge
 {
     private const string XhtmlNamespace = "http://www.w3.org/1999/xhtml";
 
     /// <summary>
-    /// Builds a sub-document tree from XML/SVG/XHTML content using an XML parser, and runs the
-    /// document's HTML <c>script</c> elements — <c>script</c> in the XHTML namespace — whatever XML
+    /// Builds a sub-document tree from XML/SVG/XHTML content using an XML parser, and answers the text
+    /// of the document's HTML <c>script</c> elements — <c>script</c> in the XHTML namespace — whatever XML
     /// type it was served as. XML well-formedness errors result in an empty document.
     /// </summary>
     /// <remarks>
@@ -38,9 +38,10 @@ public sealed partial class DomBridge
         string xmlContent,
         string contentType,
         DomElement containerElement,
-        ContentSecurityPolicy? deliveredPolicy = null)
+        out IReadOnlyList<string> scripts)
     {
         var document = CreateBrowsingContextDocument();
+        scripts = [];
 
         try
         {
@@ -78,18 +79,12 @@ public sealed partial class DomBridge
 
             LinkContentDocument(containerElement, document);
 
-            // Execute the document's XHTML scripts, whatever XML type it was served as.
-            var scripts = xdoc.Root
+            // The document's XHTML scripts, whatever XML type it was served as.
+            scripts = xdoc.Root
                 .DescendantsAndSelf(XName.Get("script", XhtmlNamespace))
                 .Select(script => script.Value)
                 .Where(text => !string.IsNullOrWhiteSpace(text))
                 .ToList();
-            if (scripts.Count > 0)
-            {
-                var policies = new ContentSecurityPolicySet(deliveredPolicy, ContentSecurityPolicy.FromHtml(xmlContent));
-                SetFrameScriptPolicies(document, policies);
-                ExecuteSubDocumentScripts(scripts, policies);
-            }
         }
         catch (System.Xml.XmlException)
         {
@@ -132,9 +127,10 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Executes the text of an XML sub-document's script elements.
-    /// Scripts call parent.notify() etc. in the main JS context.
+    /// Executes the text of an XML sub-document's script elements, as the script of the frame's document.
     /// </summary>
+    /// <param name="containerElement">The frame.</param>
+    /// <param name="scripts">The text of its document's script elements, in document order.</param>
     /// <param name="policies">
     /// The Content-Security-Policies enforced for this sub-document: the first one its own markup
     /// declares, plus the one delivered to it — its embedder's when the frame has a local scheme and inherits
@@ -142,16 +138,27 @@ public sealed partial class DomBridge
     /// them admit it.
     /// </param>
     /// <remarks>
+    /// <para>
+    /// <b>They ran as the page's.</b> The document's builder ran them, before the frame had a window or a
+    /// request context, and so with the page's <c>document</c>, <c>location</c>, storage and cookies: an XHTML
+    /// document of any site, or an SVG one with an XHTML script, read the page that had it in a frame,
+    /// sandboxed or not. Now they run once its document is the frame's, as an HTML document's do.
+    /// </para>
+    /// <para>
     /// <b>This path consulted no policy at all before, which is a different failure from consulting
     /// one that turned out to be null.</b> The HTML path at least asked, and got <c>null</c> for a
     /// frame that declared nothing; here nothing was ever looked for, so an XHTML frame ran its
     /// scripts under any policy whatever. <c>SubDocumentContentSecurityPolicyTests</c> pins it, with
     /// the control that says the same document still runs when nothing forbids it — without that
     /// control the test would pass on a path where scripts never run.
+    /// </para>
     /// </remarks>
-    private void ExecuteSubDocumentScripts(IReadOnlyList<string> scripts, ContentSecurityPolicySet policies = default)
+    private void ExecuteXmlSubDocumentScripts(DomElement containerElement, IReadOnlyList<string> scripts, ContentSecurityPolicySet policies)
     {
-        if (_realm is not { } realm) return;
+        if (_realm is null || GetContentDocument(containerElement) is not { } frameDocument)
+            return;
+
+        SetFrameScriptPolicies(frameDocument, policies);
 
         // An XML sub-document's scripts are inline by construction -- the caller takes an
         // element's text and never a src -- so the inline directive is the one that decides.
@@ -165,10 +172,9 @@ public sealed partial class DomBridge
         // when a policy refused one, which is the moment a reader is most likely to be
         // reading these labels. Refusing before the shared loop sees the script is what keeps that
         // true: the counter only ever advances for a script that runs.
-        RunSubDocumentScripts(
-            realm,
-            scripts.Where(scriptCode => policies.AllowsInlineScript(scriptText: scriptCode)),
-            "subdocument:xml:");
+        var admitted = scripts.Where(scriptCode => policies.AllowsInlineScript(scriptText: scriptCode)).ToList();
+        if (admitted.Count > 0)
+            RunAsFramesScripts(containerElement, _ => RunSubDocumentScripts(Realm, admitted, "subdocument:xml:"));
     }
 }
 

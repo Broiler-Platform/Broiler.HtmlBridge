@@ -39,12 +39,14 @@ public class ScrollLayoutTests
 
     /// <summary>
     /// The page is drawn over that layout as well, whatever changes, but for what is in the box or around it. That can
-    /// leave the box further than its content goes.
+    /// leave the box further than its content goes, unless it only comes in: a list grows without another layout.
     /// </summary>
     [Theory]
     [InlineData("$('clock').firstChild.data = '1'; $('clock').style.color = 'red'", 0)]
+    [InlineData("$('b').appendChild(document.createElement('p')).textContent = 'x'", 0)]
+    [InlineData("$('fill').textContent = 'x'", 0)]
     [InlineData("$('clock').remove()", 1)]
-    [InlineData("$('fill').textContent = 'x'", 1)]
+    [InlineData("$('c').textContent = 'y'", 1)]
     [InlineData("$('fill').remove()", 1)]
     [InlineData("$('b').style.height = '300px'", 1)]
     [InlineData("document.body.style.zoom = 1", 1)]

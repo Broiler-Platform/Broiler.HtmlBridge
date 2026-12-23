@@ -42,18 +42,37 @@ public class BrowsingContextManagerTests
         var frame = Frame();
         var subWindow = realm.NewObject();
         manager.SetSubWindow(frame, subWindow);
-        manager.SetLocation(frame, "about:srcdoc");
-        manager.SetBaseUrl(frame, "file:///a");
+        manager.SetLocation(frame, "about:srcdoc", inheritedBaseUrl: "file:///a");
 
         manager.RemoveContainerCaches(frame);
 
         Assert.False(manager.TryGetSubWindow(frame, out _));
         Assert.False(manager.TryGetLocation(frame, out _));
-        Assert.False(manager.TryGetBaseUrl(frame, out _));
+        Assert.False(manager.TryGetInheritedBaseUrl(frame, out _));
         Assert.True(manager.TryGetRetiredSubWindow(frame, out var retired));
         Assert.True(retired == subWindow);
         Assert.True(manager.IsSubWindow(subWindow));
         Assert.True(manager.TryGetSubWindowContainer(subWindow, out _));
+    }
+
+    [Fact]
+    public void ADocumentAtItsOwnAddressInheritsNoBase()
+    {
+        // The frame's Location and History move the URL they were handed; the next document has another.
+        var manager = new BrowsingContextManager();
+        var frame = Frame();
+        manager.SetLocation(frame, "about:srcdoc", inheritedBaseUrl: "https://a.test/page");
+        manager.UrlOf(frame).Set("about:srcdoc#here");
+
+        Assert.True(manager.TryGetLocation(frame, out var location));
+        Assert.Equal("about:srcdoc#here", location);
+        Assert.True(manager.TryGetInheritedBaseUrl(frame, out var inherited));
+        Assert.Equal("https://a.test/page", inherited);
+
+        manager.SetLocation(frame, "https://a.test/frame");
+
+        Assert.Equal("https://a.test/frame", manager.UrlOf(frame).Href);
+        Assert.False(manager.TryGetInheritedBaseUrl(frame, out _));
     }
 
     [Fact]

@@ -338,7 +338,7 @@ public sealed partial class DomBridge
         SetAttr(element, FrameDocumentAttr,
             _subDocumentDoctype.GetValueOrDefault(subDocumentRoot, string.Empty) + markup);
 
-        if (GetSubDocumentBaseUrl(source) is { Length: > 0 } baseUrl)
+        if (FallbackBaseUrlOf(subDocumentRoot) is { Length: > 0 } baseUrl)
             SetAttr(element, FrameDocumentBaseAttr, baseUrl);
     }
 

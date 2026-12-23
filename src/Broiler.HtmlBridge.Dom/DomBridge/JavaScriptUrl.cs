@@ -52,7 +52,7 @@ public sealed partial class DomBridge
         if (_realm is null || !IsJavaScriptUrl(url))
             return false;
 
-        if (initiator is not null && AreCrossOriginForAccess(frame is null ? TopDocumentContext : FrameDocumentContext(frame), initiator))
+        if (initiator is not null && IsRefused(target: frame is null ? TopDocumentContext : FrameDocumentContext(frame), script: initiator))
         {
             RenderLogger.LogWarning(LogCategory.JavaScript, "DomBridge.javascript-url",
                 "A javascript: URL is not run: the document whose script navigated to it has another origin");

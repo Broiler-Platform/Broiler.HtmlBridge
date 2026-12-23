@@ -97,11 +97,14 @@ public sealed partial class DomBridge
         return null;
     }
 
-    /// <summary>Submits <paramref name="form"/> into <paramref name="frame"/>, which loads what the submission answers.</summary>
-    private void SubmitIntoFrame(DomElement frame, DomElement form, DomElement? submitter, (int X, int Y) imagePoint, IReadOnlyList<FormDataEdit> edits)
+    /// <summary>
+    /// Submits <paramref name="form"/> to <paramref name="action"/> into <paramref name="frame"/>, which loads what the
+    /// submission answers.
+    /// </summary>
+    private void SubmitIntoFrame(
+        DomElement frame, string action, DomElement form, DomElement? submitter, (int X, int Y) imagePoint, IReadOnlyList<FormDataEdit> edits)
     {
         var entries = ApplyFormDataEdits(BuildFormEntryList(form, submitter, imagePoint), edits);
-        var action = ResolveFormActionOf(form, submitter);
         RenderLogger.LogDebug(LogCategory.JavaScript, FormSubmitLogContext, $"A submission into a frame, to {action}");
         if (SubmissionMethodOf(form, submitter) == "post")
         {
@@ -116,10 +119,10 @@ public sealed partial class DomBridge
     /// Submits a frame's <paramref name="form"/> into the page, as the page's navigation: a <c>get</c> to the
     /// URL with the entries in it, a <c>post</c> to its action with the entries encoded as its body.
     /// </summary>
-    private bool SubmitFromFrameIntoPage(DomElement form, DomElement? submitter, (int X, int Y) imagePoint, IReadOnlyList<FormDataEdit> edits)
+    private bool SubmitFromFrameIntoPage(
+        string action, DomElement form, DomElement? submitter, (int X, int Y) imagePoint, IReadOnlyList<FormDataEdit> edits)
     {
         var entries = ApplyFormDataEdits(BuildFormEntryList(form, submitter, imagePoint), edits);
-        var action = ResolveFormActionOf(form, submitter);
         if (SubmissionMethodOf(form, submitter) == "post")
         {
             var body = EncodeFormBody(entries, FormEncodingOf(form, submitter));
@@ -137,22 +140,6 @@ public sealed partial class DomBridge
             Initiator = DocumentContextFor(form),
         });
         return true;
-    }
-
-    /// <summary>The submission's action URL, resolved against the form's own document -- a frame's, or the page's.</summary>
-    private string ResolveFormActionOf(DomElement form, DomElement? submitter)
-    {
-        if (GetFrameForContentDocument(GetOwningDocument(form)) is not { } frame)
-            return ResolveFormAction(form, submitter);
-
-        var action = submitter?.GetAttribute("formaction") ?? form.GetAttribute("action");
-        var baseUrl = GetSubDocumentBaseUrl(frame);
-        if (string.IsNullOrWhiteSpace(action))
-            return _browsingContexts.TryGetLocation(frame, out var location) ? location : baseUrl;
-
-        return Uri.TryCreate(baseUrl, UriKind.Absolute, out var baseUri) && Uri.TryCreate(baseUri, action, out var resolved)
-            ? resolved.ToString()
-            : action;
     }
 
     /// <summary>The changes a form's <c>formdata</c> listeners made, applied to its entry list as <c>FormData</c> made them.</summary>

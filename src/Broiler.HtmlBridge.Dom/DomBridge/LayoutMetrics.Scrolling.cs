@@ -150,6 +150,9 @@ public sealed partial class DomBridge
         bool relative = false, bool clamp = true,
         string? behavior = null)
     {
+        if (!HasBoxToScroll(element))
+            return;
+
         var trackVisualViewport = ReferenceEquals(element, DocumentElement);
         var previousVisualPageLeft = trackVisualViewport ? GetVisualViewportPageOffset(vertical: false) : 0;
         var previousVisualPageTop = trackVisualViewport ? GetVisualViewportPageOffset(vertical: true) : 0;
@@ -592,8 +595,8 @@ public sealed partial class DomBridge
     /// </summary>
     private (double Width, double Height) ScrollportSizeOf(DomElement element, bool isRoot) =>
         WithLayoutGeometryCache(() =>
-            IsDocumentElement(element) && !IsRootOfPage(element) && ScrollportOf(element) is { } port
-                ? (port.Width / ScrollZoomOf(element), port.Height / ScrollZoomOf(element))
+            IsDocumentElement(element) && !IsRootOfPage(element) && ViewportOf(element) is var viewport
+                ? (viewport.Width, viewport.Height)
                 : (GetClientWidthForDomElement(element, isRoot), GetClientHeightForDomElement(element, isRoot)));
 
     private bool CanProgrammaticallyScrollSelectListBox(DomElement element, bool vertical)

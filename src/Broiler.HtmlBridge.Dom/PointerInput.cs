@@ -30,10 +30,13 @@ public enum PointerInputKind
 /// <param name="Y">As <paramref name="X"/>, down the page's layout.</param>
 public readonly record struct PointerInput(PointerInputKind Kind, double X, double Y)
 {
-    /// <summary>How far the viewport is scrolled across, in CSS pixels; <c>clientX</c> is <see cref="X"/> less this.</summary>
+    /// <summary>
+    /// How far the viewport is scrolled across, in CSS pixels; <c>clientX</c> is <see cref="X"/> less this, and what is
+    /// fixed in the window is that much further across the page than it is laid out.
+    /// </summary>
     public double ScrollX { get; init; }
 
-    /// <summary>How far the viewport is scrolled down, in CSS pixels; <c>clientY</c> is <see cref="Y"/> less this.</summary>
+    /// <summary>As <see cref="ScrollX"/>, down the page.</summary>
     public double ScrollY { get; init; }
 
     /// <summary>The button that changed: 0 the main one, 1 the middle one, 2 the secondary one (<c>MouseEvent.button</c>).</summary>
@@ -81,7 +84,10 @@ public readonly record struct PointerInputResult(bool Delivered, bool DefaultPre
     /// <summary>
     /// Whether the page acted on the click itself -- a submit button's form was validated and submitted
     /// or held back, a reset button's form reset, a click on an area of an image map followed the link that it is
-    /// or is in, if any -- so the host performs no activation of its own for it.
+    /// or is in, if any -- so the host performs no activation of its own for it. So it is with anything in a link
+    /// that had something to do for the click, such as a checkbox, a label for one or a summary, and with a disabled
+    /// control there: the link is not followed. And when a control in the link had nothing to do for the click, such
+    /// as a text field or a button that belongs to no form, the page has followed the link itself.
     /// </summary>
     public bool Handled { get; init; }
 

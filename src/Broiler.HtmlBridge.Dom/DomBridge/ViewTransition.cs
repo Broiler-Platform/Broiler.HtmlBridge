@@ -389,7 +389,7 @@ public sealed partial class DomBridge
         var rootName = ResolveRootViewTransitionName(rootStyle);
         if (rootName is not null)
         {
-            var (l, t, w, h) = GetBoundingClientRectForDomElement(DocumentElement, isRoot: true);
+            var (l, t, w, h) = ViewportRectOf(DocumentElement);
             // Content-less unless the live page provably cannot stand in for this snapshot — see
             // RootSnapshotNeedsContent. The fallback fill stays exactly what it was:
             // AttachSnapshotPaint only uses it when there is no content box, i.e. on the ungated
@@ -410,7 +410,7 @@ public sealed partial class DomBridge
             if (name is null || string.Equals(name, rootName, System.StringComparison.Ordinal))
                 continue;
 
-            var (l, t, w, h) = GetBoundingClientRectForDomElement(element, isRoot: false);
+            var (l, t, w, h) = DocumentRectOf(element);
             (l, t) = ToSnapshotContainingBlockCoordinates(element, l, t);
             // Snapshot the old content now, before the update callback mutates (or removes) the
             // element — the "old" image must show its pre-callback state.
@@ -462,7 +462,7 @@ public sealed partial class DomBridge
     /// Converts a captured rect's origin from the live layout's document coordinates into the
     /// snapshot containing block — i.e. subtracts the page scroll.
     /// <para>
-    /// The old and new captures both call <see cref="GetBoundingClientRectForDomElement"/>, but at
+    /// The old and new captures both call <see cref="DocumentRectOf"/>, but at
     /// different moments against different layouts, and only one of them has the scroll folded in.
     /// The new capture runs on the render projection, where the scroll is already baked into box
     /// positions; the old one runs during script, against a layout where it is not. So a page that

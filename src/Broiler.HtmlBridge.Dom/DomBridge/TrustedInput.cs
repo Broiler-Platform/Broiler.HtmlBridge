@@ -21,11 +21,12 @@ namespace Broiler.HtmlBridge;
 /// listening for exactly these.
 /// </para>
 /// <para>
-/// <b>Coordinates.</b> The point is in the page's layout coordinates, where the host shows the page: in a box
-/// or a frame that is scrolled, that is where it has moved what is in it (DomBridge/ScrolledBoxes.cs). Each frame
-/// the point is in has coordinates of its own, from the corner of its content box as it is drawn.
-/// <c>clientX</c>/<c>clientY</c> are relative to the viewport, the page's or the frame's, and
-/// <c>pageX</c>/<c>pageY</c> count what that is scrolled by as well.
+/// <b>Coordinates.</b> The point is in the page's layout coordinates, where the host draws the page. What is
+/// fixed in the window is that much further on than the user has scrolled the page, and what is in a box or a
+/// frame is where that is scrolled to (DomBridge/ScrolledPositions.cs). Each frame the point is in has
+/// coordinates of its own, from the corner of its viewport as that is drawn. <c>clientX</c>/<c>clientY</c> are
+/// relative to the viewport, the page's or the frame's, and <c>pageX</c>/<c>pageY</c> count what that is
+/// scrolled by as well.
 /// </para>
 /// <para>
 /// <b>Hover is a boundary per document.</b> Each document the pointer is in -- the page, and the frame
@@ -50,8 +51,10 @@ namespace Broiler.HtmlBridge;
 /// </para>
 /// <para>
 /// <b>What is not modelled:</b> the activation of a link, which the host performs when the click was not
-/// cancelled (<see cref="PointerInputResult.DefaultPrevented"/>). It finds the link by its box. An area of an
-/// image map has none, so what a click on one follows is followed here (DomBridge/ImageMaps.cs).
+/// cancelled (<see cref="PointerInputResult.DefaultPrevented"/>) and nothing in the link had something to do for it
+/// (<see cref="PointerInputResult.Handled"/>). It finds the link by its box. An area of an image map has none
+/// (DomBridge/ImageMaps.cs), and over a field in a link the host can have a control of its own, so what a click on
+/// one of those follows is followed here.
 /// </para>
 /// </remarks>
 public sealed partial class DomBridge
@@ -88,7 +91,7 @@ public sealed partial class DomBridge
         // The hit test is one geometry pass, in which no script may run; the window of each frame it
         // passes through is resolved after it, since building a frame's window can run the frame's
         // scripts.
-        var levels = WithLayoutGeometryCache(() => HitTestLevels(input.X, input.Y));
+        var levels = WithLayoutGeometryCache(() => HitTestLevels(input));
         for (var i = 0; i < levels.Count; i++)
             levels[i] = levels[i] with { Window = levels[i].Frame is { } frame ? _subWindows.GetOrCreate(frame) : WindowHandle };
 
@@ -97,13 +100,13 @@ public sealed partial class DomBridge
             // A captured pointer's events go to the element that captured it, wherever the pointer is
             // (DomBridge/PointerCapture.cs).
             ProcessPendingPointerCapture(input);
-            return MovePointer(input, CapturedLevels() ?? levels);
+            return MovePointer(input, CapturedLevels(input) ?? levels);
         }
 
         if (input.Kind == PointerInputKind.Up)
         {
             ProcessPendingPointerCapture(input);
-            levels = CapturedLevels() ?? levels;
+            levels = CapturedLevels(input) ?? levels;
         }
 
         var hit = levels[^1];
@@ -182,33 +185,32 @@ public sealed partial class DomBridge
             return new PointerInputResult(true, !allowed) { ContextMenuPrevented = contextMenuPrevented };
         }
 
-        // A disabled form control is not clicked (HTML §4.10.18.5).
+        // A disabled form control is not clicked (HTML §4.10.18.5), and then nor is a link around it (measured).
         if (IsDisabledFormControl(clickTarget))
-            return new PointerInputResult(true, false);
+            return new PointerInputResult(true, false) { Handled = true };
 
-        (allowed, var activated) = FireClick(clickHit, input, input.ClickCount);
-
-        // A submit or reset button's activation is the page's: the form is validated, gets its submit
-        // event and is submitted, or is reset (DomBridge/FormSubmission.cs). The host performs none of
-        // its own for the click.
-        // An image button submits where in it it was clicked.
-        var (clickX, clickY) = clickHit.PointOf(input);
-        var handled = activated is not null && ActivateFormButton(activated, ReferenceEquals(activated, clickTarget)
-            ? ((int)(clickX - clickHit.TargetLeft), (int)(clickY - clickHit.TargetTop))
-            : default);
+        (allowed, var keeper, var passedOn) = FireClick(clickHit, input, input.ClickCount);
 
         // A link of an image map, or one that the map is in. The host would find none, or the one around the image.
-        if (allowed && !handled && (IsAreaElement(press) || IsAreaElement(hit.Target)))
+        var onArea = IsAreaElement(press) || IsAreaElement(hit.Target);
+        var handled = allowed && onArea;
+        if (keeper is not null && !IsHyperlink(keeper))
         {
-            if (activated is { IsConnected: true } && IsHyperlink(activated))
-                FollowHyperlink(activated);
+            // What did something for the click keeps it from a link around it, which the host would follow. A submit or
+            // reset button's activation is the page's: the form is validated, gets its submit event and is submitted,
+            // or is reset (DomBridge/FormSubmission.cs). An image button submits where in it it was clicked.
+            var (x, y) = clickHit.PointOf(input);
+            ActivateFormButton(keeper, ReferenceEquals(keeper, clickTarget)
+                ? ((int)(x - clickHit.TargetLeft), (int)(y - clickHit.TargetTop))
+                : default);
+            handled = true;
+        }
+        else if (keeper is not null && (onArea || passedOn))
+        {
+            FollowHyperlink(keeper);
             handled = true;
         }
 
-        // A button's popovertarget shows or hides its popover once the click is dispatched (measured:
-        // beforetoggle after the click), unless it is a form's submit button (DomBridge/Popovers.cs).
-        if (activated?.TagName.ToLowerInvariant() is "button" or "input")
-            ActivatePopoverTarget(activated, IsInclusiveAncestor(activated, clickTarget) ? clickTarget : activated);
         if (input.ClickCount == 2)
             FireInputEvent(clickHit, input, "dblclick", 2);
 
@@ -245,19 +247,19 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// The element at (<paramref name="x"/>, <paramref name="y"/>) in the page's layout coordinates in
-    /// each document the point is in: the page's, then the frame's it is over, and so on inward. The
-    /// last is where the pointer's events go.
+    /// The element that is drawn where <paramref name="input"/> is on the page, in each document that is in: the
+    /// page's, then the frame's it is over, and so on inward. The last is where the pointer's events go.
     /// </summary>
     /// <remarks>
     /// The same walk <c>elementFromPoint</c> makes, without its viewport bounds: a point further down
     /// than the viewport is tall is on the page once the page is scrolled. A point on no element is on
     /// the document's root element.
     /// </remarks>
-    private List<InputHit> HitTestLevels(double x, double y)
+    private List<InputHit> HitTestLevels(PointerInput input)
     {
+        var shifts = Shifts.AsDrawn(this, input.ScrollX, input.ScrollY);
         var levels = new List<InputHit>();
-        var target = TopmostElementAt(DocumentElement, x, y);
+        var target = TopmostElementAt(DocumentElement, input.X, input.Y, shifts);
         DomElement? frame = null;
         var intoDocument = Affine.Identity;
 
@@ -265,26 +267,26 @@ public sealed partial class DomBridge
         {
             // A slot has no box. The text in it is drawn in the box of its host.
             var measured = IsSlot(target) && GetShadowHost(target) is { } host ? host : target;
-            levels.Add(HitAt(target, measured, frame, intoDocument));
+            levels.Add(HitAt(target, measured, frame, intoDocument, shifts));
 
             if (depth >= MaxInputFrameDepth ||
                 !IsFrameContainerElement(target) ||
                 GetContentDocument(target) is not { } content ||
                 ChildElements(content).FirstOrDefault(static child => !child.TagName.StartsWith('#')) is not { } frameRoot ||
-                !TryGetSharedLayoutGeometry(target, out var geometry) ||
-                IntoFrame(target, geometry.ContentBox) is not { } intoFrame)
+                IntoFrame(target, frameRoot, shifts) is not { } intoFrame)
             {
                 break;
             }
 
             var into = intoDocument.Then(intoFrame);
-            var (inX, inY) = into.Map(x, y);
-            if (inX < 0 || inY < 0 || inX >= geometry.ContentBox.Width || inY >= geometry.ContentBox.Height)
+            var (x, y) = into.Map(input.X, input.Y);
+            var viewport = ViewportOf(frameRoot);
+            if (x < 0 || y < 0 || x >= viewport.Width || y >= viewport.Height)
                 break;
 
             frame = target;
             intoDocument = into;
-            target = TopmostElementAt(frameRoot, inX, inY);
+            target = TopmostElementAt(frameRoot, viewport.Left + x * viewport.Zoom, viewport.Top + y * viewport.Zoom, shifts);
         }
 
         return levels;
@@ -294,12 +296,12 @@ public sealed partial class DomBridge
     /// <paramref name="target"/> as what an input goes to, in the document that <paramref name="frame"/> shows or in the
     /// page, with the box of <paramref name="measured"/> for its own.
     /// </summary>
-    private InputHit HitAt(DomElement target, DomElement measured, DomElement? frame, Affine intoDocument)
+    private InputHit HitAt(DomElement target, DomElement measured, DomElement? frame, Affine intoDocument, Shifts shifts)
     {
         var scroll = frame is not null && GetContentDocument(frame) is { } content && GetDocumentElement(content) is { } root
             ? (GetElementScrollOffset(root, vertical: false), GetElementScrollOffset(root, vertical: true))
             : (0d, 0d);
-        var (left, top) = OffsetOriginOf(measured, scroll);
+        var (left, top) = OffsetOriginOf(measured, scroll, shifts);
         return new InputHit(target, frame, intoDocument, left, top) { FrameScroll = scroll };
     }
 
@@ -308,12 +310,12 @@ public sealed partial class DomBridge
     /// corner of its border box. For an area of an image map, which has none, that is the corner of its document,
     /// which a frame is scrolled away from by <paramref name="scroll"/>, and not that of the image (measured).
     /// </summary>
-    private (double Left, double Top) OffsetOriginOf(DomElement target, (double X, double Y) scroll)
+    private (double Left, double Top) OffsetOriginOf(DomElement target, (double X, double Y) scroll, Shifts shifts)
     {
         if (IsAreaElement(target) && !TryGetSharedLayoutGeometry(target, out _))
             return (-scroll.X, -scroll.Y);
 
-        var (left, top, _, _) = GetBoundingClientRectForDomElement(target, isRoot: false);
+        var (left, top, _, _) = InViewport(target, DocumentRectOf(target), shifts);
         return (left, top);
     }
 
@@ -442,13 +444,13 @@ public sealed partial class DomBridge
         return ancestors;
     }
 
-    private DomElement TopmostElementAt(DomElement root, double x, double y)
+    private DomElement TopmostElementAt(DomElement root, double x, double y, Shifts shifts)
     {
-        foreach (var hit in HitTest(root, x, y))
+        foreach (var hit in HitTest(root, x, y, shifts))
         {
             // The root's own rectangle is its viewport, which inside a frame is not where the frame is.
             if (!ReferenceEquals(hit, root))
-                return TargetAt(hit, x, y);
+                return TargetAt(hit, x, y, shifts);
         }
 
         return root;
@@ -474,62 +476,88 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// Fires a <c>click</c> at <paramref name="hit"/>'s target with the activation behaviour of the
-    /// element it activates: a checkbox or a radio button changes before the click is dispatched and
-    /// changes back if it is cancelled, and fires <c>input</c> and <c>change</c> when it is not; a
-    /// label focuses its control and clicks it; a summary opens its details or closes it; a file input asks
-    /// the host for its picker (DomBridge/FileInputs.cs). Answers whether the click was not cancelled, and which
-    /// element is left for the caller to activate, if any: a button or a link, which can be the control of the
-    /// label that was clicked, or around a label that has nothing to click.
+    /// elements it is for, in turn, until one of them keeps it (<see cref="ActivationElementsOf"/>): a checkbox or a
+    /// radio button changes before the click is dispatched and changes back if it is cancelled, and fires
+    /// <c>input</c> and <c>change</c> when it is not; a label focuses its control and clicks it; a summary opens its
+    /// details or closes it; a file input asks the host for its picker (DomBridge/FileInputs.cs); a button shows or
+    /// hides its popover once the click is dispatched (measured: <c>beforetoggle</c> after the click), unless it is a
+    /// form's submit button (DomBridge/Popovers.cs), and the click goes on.
     /// </summary>
-    private (bool Allowed, DomElement? Activated) FireClick(InputHit hit, PointerInput input, int detail)
+    /// <param name="byLabel">Whether a label clicks this, which the user clicked.</param>
+    /// <returns>
+    /// Whether the click was not cancelled, and which element keeps it, or null: it is not for what is around that. A
+    /// form's button and a link are left for the caller to activate. <c>PassedOn</c> says that the click came to the
+    /// link by a control that had nothing to do for it, or that a label clicked, and the host may not find the link.
+    /// </returns>
+    private (bool Allowed, DomElement? Keeper, bool PassedOn) FireClick(InputHit hit, PointerInput input, int detail, bool byLabel = false)
     {
-        var (activation, aroundLabel) = ActivationElementOf(hit.Target);
-        var undo = PreActivate(activation, out var changed);
+        var activations = ActivationElementsOf(hit.Target);
+
+        // In a disabled button a user's click is at an end there, and is for nothing around that (measured).
+        DomElement? disabled = null;
+        if (activations.FindIndex(IsDisabledFormControl) is >= 0 and var end)
+        {
+            disabled = activations[end];
+            activations.RemoveRange(end, activations.Count - end);
+        }
+
+        var undo = PreActivate(activations.FirstOrDefault(), out var changed);
 
         if (!FireInputEvent(hit, input, "click", detail))
         {
             undo?.Invoke();
-            return (false, null);
+            return (false, null, false);
         }
 
-        if (activation is not null && IsLabel(activation))
+        var passedOn = false;
+        foreach (var activation in activations)
         {
-            // The control's click is the label's once more, at the same point and with the same count (measured).
-            DomElement? activated = null;
-            if (ActivateLabel(activation, hit.Target, FocusOrigin.Pointer, control => RunAsClickOf(control, () =>
-                    activated = FireClick(hit with { Target = control }, input, detail).Activated)))
+            if (IsLabel(activation))
             {
-                return (true, activated);
+                // The control's click is the label's once more, at the same point and with the same count (measured).
+                DomElement? keeper = null;
+                if (!ActivateLabel(activation, hit.Target, FocusOrigin.Pointer, control => RunAsClickOf(control, () =>
+                        keeper = FireClick(hit with { Target = control }, input, detail, byLabel: true).Keeper)))
+                {
+                    continue;
+                }
+
+                return (true, keeper ?? activation, true);
             }
 
-            activation = aroundLabel;
+            if (DetailsOf(activation) is { } details)
+            {
+                ToggleDetails(details);
+                return (true, activation, false);
+            }
+
+            if (IsCheckable(activation, out _))
+            {
+                // Told also when a listener of the click disabled it, and not when one took it out of the page (measured).
+                if (changed && activation.IsConnected)
+                {
+                    // The user changed the control: it is :user-valid or :user-invalid from now on (DomBridge/ElementStates.cs).
+                    MarkUserInteracted(activation);
+                    FireInputNotification(hit with { Target = activation }, "input", composed: true);
+                    FireInputNotification(hit with { Target = activation }, "change", composed: false);
+                }
+
+                return (true, activation, false);
+            }
+
+            // A select that drops down is opened by a click on its label. On itself the press opens it, and not the click (measured).
+            if (KeepsClick(activation) || byLabel && activation.TagName.Equals("select", StringComparison.OrdinalIgnoreCase) && !IsSelectListBox(activation))
+            {
+                if (IsFileInput(activation))
+                    RequestFilePick(activation);
+                return (true, activation, passedOn);
+            }
+
+            ActivatePopoverTarget(activation, hit.Target);
+            passedOn |= !IsSummary(activation);
         }
 
-        if (activation is null || IsDisabledFormControl(activation))
-            return (true, null);
-
-        if (changed)
-        {
-            // The user changed the control: it is :user-valid or :user-invalid from now on (DomBridge/ElementStates.cs).
-            MarkUserInteracted(activation);
-            FireInputNotification(hit with { Target = activation }, "input", composed: true);
-            FireInputNotification(hit with { Target = activation }, "change", composed: false);
-            return (true, null);
-        }
-
-        if (DetailsOf(activation) is { } details)
-        {
-            ToggleDetails(details);
-            return (true, null);
-        }
-
-        if (IsFileInput(activation))
-        {
-            RequestFilePick(activation);
-            return (true, null);
-        }
-
-        return (true, activation);
+        return (true, disabled, false);
     }
 
     private static bool IsLabel(DomElement element) => element.TagName.Equals("label", StringComparison.OrdinalIgnoreCase);

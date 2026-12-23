@@ -19,6 +19,14 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// </remarks>
 internal interface ILocationHost
 {
+    /// <summary>
+    /// The base URL of the document whose script is navigating, which the URL it gives resolves against,
+    /// whichever document's Location this is: <c>frames[0].location = "next.html"</c> names a file beside the
+    /// page that says it, and <c>top.location = "next.html"</c> in a frame one beside the frame's document
+    /// (Chromium, measured).
+    /// </summary>
+    string BaseUrl { get; }
+
     void RequestNavigation(NavigationRequest request);
 
     /// <summary>

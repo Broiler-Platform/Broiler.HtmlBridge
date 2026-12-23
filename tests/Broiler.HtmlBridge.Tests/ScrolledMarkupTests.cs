@@ -63,7 +63,7 @@ public class ScrolledMarkupTests
         page.Key("Tab");
 
         Assert.Equal("b: top 920", Marks(page));
-        Assert.Equal((20d, 180d, 100d, 40d), page.FocusedField);
+        Assert.Equal((20d, 180d, 100d, 40d), (page.Field!.X, page.Field.Y, page.Field.Width, page.Field.Height));
         Assert.Equal("c", page.Click(30, 190).Ask("focused()"));
     }
 
@@ -105,6 +105,24 @@ public class ScrolledMarkupTests
         using var page = Page($"<div style=\"{zoom}\">{Box}</div>", "b 20,100,600,400 c 20,2100,200,80 fill 20,2300,2,1800");
 
         Assert.Equal(expected, Marks(page.Do("$('b').scrollTop = 900")));
+    }
+
+    /// <summary>
+    /// The renderer draws what is in a frame without any zoom, be that on the frame or in it. So a frame is marked by how far
+    /// it is scrolled in what is drawn, and a box in it by how far a script has scrolled that.
+    /// </summary>
+    [Theory]
+    [InlineData("zoom: 2", "", "in: top 900, q: top 80")]
+    [InlineData("", "zoom: 2", "in: top 450, q: top 80")]
+    [InlineData("", "", "in: top 900, q: top 80")]
+    public void AFrameIsMarkedByWhatItIsDrawnIn(string around, string root, string expected)
+    {
+        using var page = Page($"<div style=\"{around}\"><iframe id=\"f\" srcdoc=\"<html id='in' style='{root}'><body><div id='q' style='overflow: auto'><div id='fill'></div></div></body></html>\"></iframe></div>",
+            "f 20,100,600,400 in 20,100,600,8000 q 20,300,400,200 fill 20,300,2,3000");
+
+        page.Do("$('f').contentWindow.scrollTo(0, 900); $('f').contentDocument.getElementById('q').scrollTop = 80");
+
+        Assert.Equal(expected, Marks(page));
     }
 
     /// <summary>
@@ -219,7 +237,8 @@ public class ScrolledMarkupTests
 
     /// <summary>
     /// What the engine has on the wrong side of a box that runs from right to left is moved to the other: a block by its
-    /// margins, and what is in a row by a transform, before its own. What fits beside it is left alone.
+    /// margins, and what is in a row by a transform, before its own. What fits beside it is left alone, and so is what
+    /// sticks to that side, which the engine puts there from anywhere.
     /// </summary>
     [Theory]
     [InlineData("width: 1000px", "", "margin-left: calc(0px + -700px) !important; margin-right: calc(0px + 700px) !important")]
@@ -227,19 +246,22 @@ public class ScrolledMarkupTests
     [InlineData("display: table; width: 1000px", "", "transform: translate(-700px, 0px) !important")]
     [InlineData("display: inline-block; width: 1000px; transform: scale(.5)", "", "transform: translate(-700px, 0px) scale(.5) !important")]
     [InlineData("width: 1000px", "display: flex", "transform: translate(-700px, 0px) !important")]
+    [InlineData("width: 1000px; position: sticky; top: 0", "", "isolation: isolate !important; margin-left: calc(0px + -700px) !important; margin-right: calc(0px + 700px) !important")]
     public void WhatIsOnTheWrongSideOfARightToLeftBoxIsMovedToTheOther(string wide, string around, string expected)
     {
-        using var page = Page($"<div id=\"b\" style=\"overflow: hidden; direction: rtl; {around}\"><div id=\"m\" style=\"position: static; {wide}\"></div><div id=\"n\" style=\"position: static\"></div></div>",
-            "b 0,0,300,200 m 0,0,1000,40 n 200,40,100,40");
+        using var page = Page($"<div id=\"b\" style=\"overflow: hidden; direction: rtl; {around}\"><div id=\"m\" style=\"position: static; {wide}\"></div><div id=\"n\" style=\"position: static\"></div><div id=\"o\" style=\"position: sticky; right: 0\"></div></div>",
+            "b 0,0,300,200 m 0,0,1000,40 n 200,40,100,40 o 0,80,1000,40");
         Assert.DoesNotContain("-700", Style(page, "m"));
 
-        page.Do("$('b').scrollLeft = -500");
+        // The page has given it a left, which would be an edge to stick to.
+        page.Do("$('m').style.left = ''; $('b').scrollLeft = -500");
 
         Assert.Equal("b: left -500", Marks(page));
         foreach (var declaration in expected.Split("; "))
             Assert.Contains(declaration, Style(page, "m").Split("; "));
         if (around.Length == 0)
             Assert.DoesNotContain("important", Style(page, "n"));
+        Assert.DoesNotContain("calc", Style(page, "o"));
     }
 
     /// <summary>What sticks to the edge of a box is a stacking context, over what comes by. It says so for the renderer, which does not take it for one.</summary>

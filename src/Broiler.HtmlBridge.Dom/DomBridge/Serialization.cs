@@ -656,7 +656,7 @@ public sealed partial class DomBridge
     private IEnumerable<KeyValuePair<string, string>> DrawnInlineStyle(DomElement element)
     {
         var style = EffectiveInlineStyle(element);
-        if (!_stampUserActionInMarkup || _drawnScrolls is not { } scrolls || !scrolls.Shifts.ContainsKey(element) && !scrolls.Moves.ContainsKey(element))
+        if (!_stampUserActionInMarkup || _drawnScrolls is not { } scrolls || !scrolls.Offsets.ContainsKey(element) && !scrolls.Moves.ContainsKey(element))
             return style;
 
         var drawn = new Dictionary<string, string>(style, StringComparer.OrdinalIgnoreCase);

@@ -682,8 +682,8 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// Where (<paramref name="x"/>, <paramref name="y"/>) is in the border box of <paramref name="element"/>, counted
-    /// from the corner of that in the element's own CSS pixels, as if nothing had been transformed, zoomed or scrolled;
-    /// or null for a point outside of the box as it is drawn.
+    /// from the corner of that in the element's own CSS pixels, as if nothing had been transformed or zoomed; or null
+    /// for a point outside of the box as it is drawn.
     /// </summary>
     private (double X, double Y)? PointInBorderBox(DomElement element, double x, double y)
     {
@@ -694,7 +694,7 @@ public sealed partial class DomBridge
         // parallelogram of it, and the point is so far along either side.
         Span<double> xs = [left, left + width * zoom, left];
         Span<double> ys = [top, top, top + height * zoom];
-        MoveToWhereDrawn(element, xs, ys);
+        TryApplyTransformChain(element, xs, ys);
         var (acrossX, acrossY) = (xs[1] - xs[0], ys[1] - ys[0]);
         var (downX, downY) = (xs[2] - xs[0], ys[2] - ys[0]);
         var (fromX, fromY) = (x - xs[0], y - ys[0]);
@@ -708,7 +708,7 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Moves points, by document coordinates, to where the element's own transform and those of its ancestors draw
+    /// Moves points, by the coordinates of the layout, to where the element's own transform and those of its ancestors draw
     /// them. Answers false, and leaves them where they are, when there is none or when it can place none.
     /// </summary>
     private bool TryApplyTransformChain(DomElement element, Span<double> xs, Span<double> ys)
@@ -730,7 +730,26 @@ public sealed partial class DomBridge
             if (SvgLocalName(current) == "foreignobject")
                 break;
 
-            transformed |= TryApplyTransform(current, xs, ys);
+            var transformValue = GetElementTransformValue(current);
+            if (string.IsNullOrWhiteSpace(transformValue))
+                continue;
+
+            if (IsOutOf(current))
+                break;
+
+            var (originX, originY) = GetTransformOriginDocumentSpace(current, out var boxWidth, out var boxHeight);
+            var matrix = ParseTransformFunctions(transformValue, boxWidth, boxHeight);
+            if (matrix.IsIdentity)
+                continue;
+
+            for (var i = 0; i < xs.Length; i++)
+            {
+                var dx = xs[i] - originX;
+                var dy = ys[i] - originY;
+                xs[i] = matrix.A * dx + matrix.C * dy + originX + matrix.E;
+                ys[i] = matrix.B * dx + matrix.D * dy + originY + matrix.F;
+            }
+            transformed = true;
         }
 
         if (!transformed)
@@ -758,32 +777,18 @@ public sealed partial class DomBridge
         }
 
         return true;
-    }
 
-    /// <summary>
-    /// Moves points, by document coordinates, to where the transform of <paramref name="element"/> itself draws them.
-    /// Answers whether it has one that moves anything.
-    /// </summary>
-    private bool TryApplyTransform(DomElement element, Span<double> xs, Span<double> ys)
-    {
-        var transformValue = GetElementTransformValue(element);
-        if (string.IsNullOrWhiteSpace(transformValue))
-            return false;
-
-        var (originX, originY) = GetTransformOriginDocumentSpace(element, out var boxWidth, out var boxHeight);
-        var matrix = ParseTransformFunctions(transformValue, boxWidth, boxHeight);
-        if (matrix.IsIdentity)
-            return false;
-
-        for (var i = 0; i < xs.Length; i++)
+        // What is in the top layer is drawn in the window, out of what is around it and its transforms (measured).
+        bool IsOutOf(DomElement ancestor)
         {
-            var dx = xs[i] - originX;
-            var dy = ys[i] - originY;
-            xs[i] = matrix.A * dx + matrix.C * dy + originX + matrix.E;
-            ys[i] = matrix.B * dx + matrix.D * dy + originY + matrix.F;
-        }
+            for (var inside = element; inside is not null && !ReferenceEquals(inside, ancestor); inside = DrawnParentOf(inside))
+            {
+                if (IsInTopLayer(inside))
+                    return true;
+            }
 
-        return true;
+            return false;
+        }
     }
 
     /// <summary>The element's transform-origin in document space — its untransformed border-box

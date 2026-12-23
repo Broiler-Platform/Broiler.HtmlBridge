@@ -116,20 +116,20 @@ public sealed partial class DomBridge
         }
 
         var target = ResolveSubmissionTarget(form, submitter);
-        if (target.Refused)
+        if (target.Refused || ResolveFormAction(form, submitter) is not { } action)
             return false;
 
         // A frame loads its own submissions (DomBridge/FrameSubmission.cs); the host submits the page's forms.
         if (target.Frame is { } frame)
         {
-            SubmitIntoFrame(frame, form, submitter, imagePoint, constructed.Edits);
+            SubmitIntoFrame(frame, action, form, submitter, imagePoint, constructed.Edits);
             return true;
         }
 
         if (GetFrameForContentDocument(GetOwningDocument(form)) is not null)
-            return SubmitFromFrameIntoPage(form, submitter, imagePoint, constructed.Edits);
+            return SubmitFromFrameIntoPage(action, form, submitter, imagePoint, constructed.Edits);
 
-        RequestFormSubmission(form, submitter, imagePoint, constructed.Edits);
+        RequestFormSubmission(action, form, submitter, imagePoint, constructed.Edits);
         return true;
     }
 

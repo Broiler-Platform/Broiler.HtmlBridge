@@ -304,6 +304,21 @@ public class ScrolledBoxTests
         Assert.Equal($"70,200,100,40 {left},{top},100,40 c", page.Ask($"[rect('a'), rect('c'), hit({left + 50}, {top + 10})].join(' ')"));
     }
 
+    /// <summary>What gets the focus is scrolled to where its anchor has taken it, and not to where it is laid out.</summary>
+    [Fact]
+    public void TheFocusGoesToWhereTheAnchorIs()
+    {
+        using var page = Page("<div id=\"b\" style=\"overflow: hidden\"><div id=\"a\" style=\"anchor-name: --a\"></div><div id=\"tall\"></div></div>" +
+            "<button id=\"c\" style=\"position: absolute; position-anchor: --a; left: auto; top: auto; position-area: bottom\">x</button>",
+            "b 20,1100,300,200 a 120,1400,100,40 c 120,1440,100,40 tall 20,1400,1,1000");
+
+        // Chromium has it follow the anchor with the next frame.
+        page.Do("$('b').scrollTop = 200; scrollTo(0, 3000)").Do("$('c').focus()");
+
+        // From 1240 to 1280 pixels down the page, and in the middle of the window.
+        Assert.Equal("876 120,364,100,40", page.Ask("scrollY + ' ' + rect('c')"));
+    }
+
     /// <summary>A modal dialog is laid out in the viewport: what is around it does not scroll it, nor draw it smaller.</summary>
     [Fact]
     public void AModalDialogStaysWhereItIs()
@@ -435,7 +450,26 @@ public class ScrolledBoxTests
         Assert.Contains("data-broiler-scroll-top=&quot;1840&quot;", page.Rendered);
     }
 
-    /// <summary>A box that is not displayed keeps its place, one that is taken out of the page starts over, and a clone of one starts at the top.</summary>
+    /// <summary>
+    /// A box that is not displayed, or in something that is not, keeps its place for when it is, whatever a script has it
+    /// scrolled to by then. Until then it says that it is at the top.
+    /// </summary>
+    [Theory]
+    [InlineData("b", "")]
+    [InlineData("w", "")]
+    [InlineData("b", "$('b').scrollTop = 50; $('b').scrollBy(0, 50); $('b').scrollTo({ top: 0, behavior: 'smooth' }); $('c').scrollIntoView();")]
+    public void WhatIsHiddenKeepsItsPlace(string hidden, string meanwhile)
+    {
+        using var page = Page($"<div id=\"w\"><div id=\"b\" style=\"overflow: hidden\">{Button}<div id=\"fill\"></div></div></div>",
+            "w 0,0,400,400 b 20,100,300,200 c 20,1100,100,40 fill 20,1200,1,900");
+
+        page.Do($"$('b').scrollTop = 900; $('{hidden}').hidden = true; rect('c')");
+
+        Assert.Equal("0 0", page.Ask($"(function (at) {{ {meanwhile} return at + ' ' + $('b').scrollTop; }})($('b').scrollTop)"));
+        Assert.Equal("900 20,200,100,40", page.Do($"$('{hidden}').hidden = false").Ask("$('b').scrollTop + ' ' + rect('c')"));
+    }
+
+    /// <summary>One that is taken out of the page starts over, and a clone of one starts at the top.</summary>
     [Fact]
     public void WhatBecomesOfTheOffset()
     {
@@ -443,7 +477,6 @@ public class ScrolledBoxTests
             "w 0,0,400,400 b 20,100,300,200 c 20,1100,100,40 fill 20,1200,1,900");
         const string scrolled = "$('b').scrollTop = 900;";
 
-        Assert.Equal("900", page.Do(scrolled + "$('b').style.display = 'none'").Do("$('b').style.display = ''").Ask("$('b').scrollTop"));
         Assert.Equal("0", page.Do(scrolled + "var out = $('b'); out.remove(); $('w').appendChild(out)").Ask("$('b').scrollTop"));
         Assert.Equal("0", page.Do(scrolled + "$('w').appendChild($('b'))").Ask("$('b').scrollTop"));
         Assert.Equal("0 900", page.Do(scrolled).Ask("$('b').cloneNode(true).scrollTop + ' ' + $('b').scrollTop"));
@@ -465,7 +498,7 @@ public class ScrolledBoxTests
 
         page.Do("$('b').scrollTop = 900; $('c').focus({ preventScroll: true })");
 
-        Assert.Equal((x, y, width, height), page.FocusedField);
+        Assert.Equal((x, y, width, height), (page.Field!.X, page.Field.Y, page.Field.Width, page.Field.Height));
     }
 
     /// <summary>As above, in a scrolled frame, in a scrolled box.</summary>
@@ -477,7 +510,7 @@ public class ScrolledBoxTests
 
         page.Do("$('b').scrollTop = 650; $('f').contentWindow.scrollTo(0, 900); $('f').contentDocument.getElementById('c').focus({ preventScroll: true })");
 
-        Assert.Equal((30d, 250d, 200d, 22d), page.FocusedField);
+        Assert.Equal((30d, 250d, 200d, 22d), (page.Field!.X, page.Field.Y, page.Field.Width, page.Field.Height));
     }
 
     /// <summary>What a script's capture sends a pointer's events to in a frame counts them from there, too.</summary>

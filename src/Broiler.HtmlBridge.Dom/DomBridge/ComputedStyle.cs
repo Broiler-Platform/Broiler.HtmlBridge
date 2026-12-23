@@ -203,10 +203,10 @@ public sealed partial class DomBridge
             TryGetAttribute(styleEl, "href", out var href) &&
             !string.IsNullOrEmpty(href))
         {
-            return ResolveStyleSheetLinkUrl(href);
+            return LinkedStyleSheetUrl(styleEl, href);
         }
 
-        return DocumentBaseUrl();
+        return BaseUrlOf(styleEl);
     }
 
     /// <summary>
