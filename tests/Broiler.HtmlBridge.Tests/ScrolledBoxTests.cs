@@ -304,6 +304,20 @@ public class ScrolledBoxTests
         Assert.Equal($"70,200,100,40 {left},{top},100,40 c", page.Ask($"[rect('a'), rect('c'), hit({left + 50}, {top + 10})].join(' ')"));
     }
 
+    /// <summary>It is offset by where it is, too.</summary>
+    [Fact]
+    public void WhatIsAnchoredIsOffsetByWhereItIs()
+    {
+        using var page = Page("<div id=\"b\" style=\"overflow: hidden\"><div id=\"s\"></div><button id=\"a\" style=\"anchor-name: --a\">x</button></div>" +
+            "<div id=\"c\" style=\"position: fixed; position-anchor: --a; left: anchor(right); top: anchor(top)\"></div>",
+            "b 10,10,300,200 s 10,10,900,900 a 220,150,60,20 c 280,150,100,60");
+        Assert.Equal("280,150", page.Ask("$('c').offsetLeft + ',' + $('c').offsetTop"));
+
+        page.Do("$('b').scrollTo(40, 100)");
+
+        Assert.Equal("240,50", page.Ask("$('c').offsetLeft + ',' + $('c').offsetTop"));
+    }
+
     /// <summary>
     /// What is placed by another anchor than that of its <c>position-anchor</c> goes along with it when the same box
     /// scrolls both, and is left behind otherwise.

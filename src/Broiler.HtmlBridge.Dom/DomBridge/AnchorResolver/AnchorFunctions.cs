@@ -293,6 +293,7 @@ public sealed partial class DomBridge
             stickyToNextScroller = false;
         }
     }
+
     /// <summary>
     /// Resolves <c>anchor-size()</c> function calls in CSS properties and inline
     /// styles, replacing them with computed pixel values from the anchor element's

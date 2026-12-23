@@ -909,7 +909,8 @@ internal sealed class SubWindowBinding(
     // frame's script answers for the frame.
     private static readonly string[] TopWindowOwnMembers =
         ["window", "self", "top", "parent", "globalThis", "location", "document", "name", "postMessage", "frameElement",
-         "isSecureContext", "localStorage", "sessionStorage", "frames", "getSelection"];
+         "isSecureContext", "localStorage", "sessionStorage", "frames", "getSelection",
+         "scrollX", "scrollY", "pageXOffset", "pageYOffset"];
 
     /// <summary>The top window as a frame of its origin has it: the whole window, through a forwarding view.</summary>
     private JsValue SameOriginTopView()
@@ -932,6 +933,9 @@ internal sealed class SubWindowBinding(
             "sessionStorage" => _host.PageStorage(session: true),
             // The global's answers for the running script's document; the page's document has its own.
             "getSelection" => realm.GetProperty(_host.MainDocument, "getSelection"),
+            // And for the running script's window, where the page has another.
+            "scrollX" or "pageXOffset" => JsValue.Number(_host.PageScrollOffset(vertical: false)),
+            "scrollY" or "pageYOffset" => JsValue.Number(_host.PageScrollOffset(vertical: true)),
             // The page's onload, onmessage, …: the global's answer for the frame's script is the frame's.
             var handler when DomBridge.IsWindowEventHandlerName(handler) => _host.PageWindowHandler(handler),
             _ => view,

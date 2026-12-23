@@ -385,10 +385,14 @@ public sealed partial class DomBridge
         realm.DefineAccessor(window, "innerHeight", (in _) => JsValue.Number(_viewportHeight), null);
         realm.DefineAccessor(window, "outerWidth", (in _) => JsValue.Number(_viewportWidth), null);
         realm.DefineAccessor(window, "outerHeight", (in _) => JsValue.Number(_viewportHeight), null);
-        realm.DefineAccessor(window, "scrollX", (in _) => JsValue.Number(GetElementScrollOffset(DocumentElement, vertical: false)), null);
-        realm.DefineAccessor(window, "scrollY", (in _) => JsValue.Number(GetElementScrollOffset(DocumentElement, vertical: true)), null);
-        realm.DefineAccessor(window, "pageXOffset", (in _) => JsValue.Number(GetElementScrollOffset(DocumentElement, vertical: false)), null);
-        realm.DefineAccessor(window, "pageYOffset", (in _) => JsValue.Number(GetElementScrollOffset(DocumentElement, vertical: true)), null);
+
+        // Read bare in a frame's script, they are the frame window's; its `parent` answers for the page (TopWindowOwnMembers).
+        foreach (var (name, vertical) in new[] { ("scrollX", false), ("scrollY", true), ("pageXOffset", false), ("pageYOffset", true) })
+        {
+            realm.DefineAccessor(window, name, (in c) => TryGetFrameWindowForGlobalCall(in c, out var frame)
+                ? c.Realm.GetProperty(frame, name)
+                : JsValue.Number(GetElementScrollOffset(DocumentElement, vertical)), null);
+        }
 
         // The window's position on the screen (CSSOM View §4). Zero, and not as a placeholder: the
         // capture's viewport IS its screen — `screen.width`/`height` below are the viewport's own
@@ -421,10 +425,17 @@ public sealed partial class DomBridge
 
         // window scroll / scrollTo / scrollBy, co-located in the WindowScrollBinding feature module.
         // The reading that tells scrollTo(x, y) from scrollTo({ left, top }) is the one
-        // the sub-window contract already performs, shared rather than copied.
-        realm.DefineMethod(window, "scroll", 2, (in c) => Dom.Features.WindowScrollBinding.Scroll(this, in c));
-        realm.DefineMethod(window, "scrollTo", 2, (in c) => Dom.Features.WindowScrollBinding.ScrollTo(this, in c));
-        realm.DefineMethod(window, "scrollBy", 2, (in c) => Dom.Features.WindowScrollBinding.ScrollBy(this, in c));
+        // the sub-window contract already performs, shared rather than copied. Called bare in a frame's
+        // script, they scroll the frame: they scrolled the page around it.
+        realm.DefineMethod(window, "scroll", 2, (in c) => TryGetFrameWindowForGlobalCall(in c, out var frame)
+            ? CallOnFrameWindow(frame, "scroll", in c)
+            : Dom.Features.WindowScrollBinding.Scroll(this, in c));
+        realm.DefineMethod(window, "scrollTo", 2, (in c) => TryGetFrameWindowForGlobalCall(in c, out var frame)
+            ? CallOnFrameWindow(frame, "scrollTo", in c)
+            : Dom.Features.WindowScrollBinding.ScrollTo(this, in c));
+        realm.DefineMethod(window, "scrollBy", 2, (in c) => TryGetFrameWindowForGlobalCall(in c, out var frame)
+            ? CallOnFrameWindow(frame, "scrollBy", in c)
+            : Dom.Features.WindowScrollBinding.ScrollBy(this, in c));
         // window addEventListener / removeEventListener / dispatchEvent, co-located in the
         // WindowEventTargetBinding feature module. These reach the global object — so
         // the idiomatic unqualified `addEventListener("load", …)` registers a window listener,
