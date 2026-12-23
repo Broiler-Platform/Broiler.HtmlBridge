@@ -207,6 +207,20 @@ TYPE Broiler.HtmlBridge.PointerInputResult : System.IEquatable<Broiler.HtmlBridg
   property System.Boolean Handled { get; set; }
 TYPE Broiler.HtmlBridge.Scripting.EngineModuleSupport
   property System.Boolean Available { get; }
+TYPE Broiler.HtmlBridge.ScrolledPart : System.IEquatable<Broiler.HtmlBridge.ScrolledPart>
+  ctor (System.Double, System.Double, System.Double, System.Double, System.Double, System.Double, System.Boolean)
+  method System.Boolean Equals(Broiler.HtmlBridge.ScrolledPart)
+  method System.Boolean Equals(System.Object)
+  method System.Int32 GetHashCode()
+  method System.String ToString()
+  method System.Void Deconstruct(ref System.Double, ref System.Double, ref System.Double, ref System.Double, ref System.Double, ref System.Double, ref System.Boolean)
+  property System.Boolean IsFrame { get; set; }
+  property System.Double ByX { get; set; }
+  property System.Double ByY { get; set; }
+  property System.Double Height { get; set; }
+  property System.Double Width { get; set; }
+  property System.Double X { get; set; }
+  property System.Double Y { get; set; }
 TYPE Broiler.HtmlBridge.TextInput : System.IEquatable<Broiler.HtmlBridge.TextInput>
   ctor (System.String)
   method System.Boolean Equals(Broiler.HtmlBridge.TextInput)
@@ -247,3 +261,4 @@ TYPE Broiler.HtmlBridge.WheelInputResult : System.IEquatable<Broiler.HtmlBridge.
   property System.Boolean Delivered { get; set; }
   property System.Double PageDeltaX { get; set; }
   property System.Double PageDeltaY { get; set; }
+  property System.Nullable<Broiler.HtmlBridge.ScrolledPart> Scrolled { get; set; }

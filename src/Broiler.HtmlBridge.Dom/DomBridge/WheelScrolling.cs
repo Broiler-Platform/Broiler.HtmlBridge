@@ -46,6 +46,12 @@ public sealed partial class DomBridge
 
         /// <inheritdoc cref="Across"/>
         public (double Reached, double Offset)? Down { get; set; }
+
+        /// <summary>
+        /// Where a host draws what the scroller moves (<see cref="FindPartMovedBy"/>), with the <see cref="RenderVersion"/>
+        /// of the page and the scroll of its viewport that this is of.
+        /// </summary>
+        public ((double Left, double Top, double Width, double Height)? Place, long Version, double ScrollX, double ScrollY)? Part { get; set; }
     }
 
     // The run of the last turn; null when that was cancelled or had nothing to scroll.
@@ -80,6 +86,7 @@ public sealed partial class DomBridge
             MetaKey = input.MetaKey,
         };
 
+        var version = RenderVersion;
         var run = input.Continues ? _wheelRun : null;
         _wheelWasKept &= input.Continues;
         _wheelRun = null;
@@ -127,13 +134,38 @@ public sealed partial class DomBridge
 
         // What is gone by now, or is not shown any more, scrolls no more, and nothing does in its place until the run ends
         // (measured).
-        if (run.Scroller.IsConnected && HasBoxToScroll(run.Scroller))
-        {
-            var (left, top) = WithLayoutGeometryCache(() => (OffsetAfterTurn(run, vertical: false, x), OffsetAfterTurn(run, vertical: true, y)));
-            isHeard |= ScrollByUserTo(run.Scroller, left, top);
-        }
+        return run.Scroller.IsConnected && HasBoxToScroll(run.Scroller)
+            ? new WheelInputResult(true, false) { Scrolled = ScrollFor(run, pointer, x, y, version, ref isHeard) }
+            : new WheelInputResult(true, false);
+    }
 
-        return new WheelInputResult(true, false);
+    /// <summary>
+    /// Scrolls the box or the frame of <paramref name="run"/> by a turn. Answers what part of the page that has moved, when
+    /// nothing else has changed since <paramref name="version"/>.
+    /// </summary>
+    private ScrolledPart? ScrollFor(WheelRun run, PointerInput pointer, double x, double y, long version, ref bool isHeard)
+    {
+        var scroller = run.Scroller;
+        var isAllThatChanges = RenderVersion == version;
+        if (isAllThatChanges && !(run.Part is { } known && known.Version == version && known.ScrollX == pointer.ScrollX && known.ScrollY == pointer.ScrollY))
+            run.Part = (WithLayoutGeometryCache(() => FindPartMovedBy(scroller, pointer)), version, pointer.ScrollX, pointer.ScrollY);
+
+        var (left, top, byX, byY) = WithLayoutGeometryCache(() =>
+        {
+            var (fromLeft, fromTop) = (GetElementScrollOffset(scroller, vertical: false), GetElementScrollOffset(scroller, vertical: true));
+            var (toLeft, toTop) = (OffsetAfterTurn(run, vertical: false, x), OffsetAfterTurn(run, vertical: true, y));
+            var zoom = ScrollZoomOf(scroller);
+            return (toLeft, toTop, (fromLeft - toLeft) * zoom, (fromTop - toTop) * zoom);
+        });
+
+        isHeard |= ScrollByUserTo(scroller, left, top);
+        if (!isAllThatChanges || run.Part is not { } part)
+            return null;
+
+        run.Part = part with { Version = RenderVersion };
+        return part.Place is { } place && (byX != 0 || byY != 0)
+            ? new ScrolledPart(place.Left, place.Top, place.Width, place.Height, byX, byY, IsDocumentElement(scroller))
+            : null;
     }
 
     /// <summary>What is under <paramref name="pointer"/>, with the documents of the frames that it is over loaded.</summary>

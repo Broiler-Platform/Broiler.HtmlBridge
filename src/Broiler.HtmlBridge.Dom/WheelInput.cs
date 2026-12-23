@@ -74,4 +74,24 @@ public readonly record struct WheelInputResult(bool Delivered, bool DefaultPreve
 
     /// <summary>As <see cref="PageDeltaX"/>, down the page, or up when it is less than 0.</summary>
     public double PageDeltaY { get; init; }
+
+    /// <summary>
+    /// What part of the page the turn has moved, when that is all that it changed and all of it moved alike. A host can move
+    /// that on the screen, and need not lay the page out again until something else changes. Null when nothing scrolled, and
+    /// when it is not that simple: something in the box sticks to its edge or is a frame, something else is placed by an
+    /// anchor in it, a transform is around it, or a script has changed the page.
+    /// </summary>
+    public ScrolledPart? Scrolled { get; init; }
 }
+
+/// <summary>
+/// A part of the page whose content has moved: what a box shows inside of its border, or a frame inside of its own.
+/// </summary>
+/// <param name="X">Where the part starts across the page's layout, in CSS pixels, as the host draws it (<see cref="WheelInput.X"/>).</param>
+/// <param name="Y">As <paramref name="X"/>, down the page's layout.</param>
+/// <param name="Width">How wide it is.</param>
+/// <param name="Height">How high it is.</param>
+/// <param name="ByX">How far what is in it has moved to the right, or to the left when it is less than 0, as when it was scrolled to the right.</param>
+/// <param name="ByY">As <paramref name="ByX"/>, down, or up when it is less than 0.</param>
+/// <param name="IsFrame">Whether it is the document of a frame that has moved.</param>
+public readonly record struct ScrolledPart(double X, double Y, double Width, double Height, double ByX, double ByY, bool IsFrame);

@@ -193,7 +193,7 @@ public class WheelScrollTests
             "<!DOCTYPE html><html id=\"root\" style=\"overflow: hidden\"><body id=\"body\" style=\"overflow: auto\"><div id=\"c\"></div><div id=\"out\"></div></body></html>", "https://example.test/")!;
         session.SettleLoadWindow();
 
-        Assert.Equal(new WheelInputResult(true, false), session.DispatchWheel(new WheelInput(60, 100, 0, 60)));
+        Assert.Equal(new WheelInputResult(true, false), session.DispatchWheel(new WheelInput(60, 100, 0, 60)) with { Scrolled = null });
         Assert.Equal("0/60", PageProbe.OutOf(session.SettleLoadWindow()));
     }
 
