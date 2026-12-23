@@ -233,7 +233,7 @@ public sealed partial class DomBridge
     private readonly record struct InputHit(
         DomElement Target, DomElement? Frame, Affine IntoDocument, double TargetLeft, double TargetTop)
     {
-        /// <summary>What the frame's viewport is scrolled to; (0, 0) for the page, whose host says so (<see cref="PointerInput.ScrollX"/>).</summary>
+        /// <summary>What the frame's viewport is scrolled to; (0, 0) for a pointer on the page, whose host says so (<see cref="PointerInput.ScrollX"/>).</summary>
         public (double X, double Y) FrameScroll { get; init; }
 
         /// <summary>The window the element's document is shown in; resolved after the hit test.</summary>
@@ -298,12 +298,16 @@ public sealed partial class DomBridge
     /// </summary>
     private InputHit HitAt(DomElement target, DomElement measured, DomElement? frame, Affine intoDocument, Shifts shifts)
     {
-        var scroll = frame is not null && GetContentDocument(frame) is { } content && GetDocumentElement(content) is { } root
-            ? (GetElementScrollOffset(root, vertical: false), GetElementScrollOffset(root, vertical: true))
-            : (0d, 0d);
+        var scroll = frame is not null ? DocumentScrollOf(target) : (0d, 0d);
         var (left, top) = OffsetOriginOf(measured, scroll, shifts);
         return new InputHit(target, frame, intoDocument, left, top) { FrameScroll = scroll };
     }
+
+    /// <summary>What the document of <paramref name="element"/> is scrolled to.</summary>
+    private (double X, double Y) DocumentScrollOf(DomElement element) =>
+        GetDocumentElement(GetOwningDocument(element)) is { } root
+            ? (GetElementScrollOffset(root, vertical: false), GetElementScrollOffset(root, vertical: true))
+            : (0, 0);
 
     /// <summary>
     /// Where the <c>offsetX</c> and <c>offsetY</c> of an event at <paramref name="target"/> are measured from: the
