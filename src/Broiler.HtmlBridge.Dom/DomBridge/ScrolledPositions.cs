@@ -211,12 +211,12 @@ public sealed partial class DomBridge
 
             if (unknown is null)
             {
-                // Chromium has it in the root element when that is transformed or contains its paint, and it goes with the page
-                // then (measured). A host draws it in the window all the same.
-                if (!Drawn && !_bridge.IsInTopLayer(element) && _bridge.GetOwningDocumentElement(element) is var root &&
-                    ContainsFixedBoxes(_bridge.GetComputedProps(root)))
+                // It is fixed in the root element when that is transformed or contains its paint, and goes with the page then
+                // (measured). In a frame a host draws it in the window of that all the same.
+                if (!_bridge.IsInTopLayer(element) && _bridge.GetOwningDocumentElement(element) is var root &&
+                    (!Drawn || _bridge.IsRootOfPage(root)) && _bridge.GetComputedProps(root) is var props && ContainsFixedBoxes(props))
                 {
-                    return new Content(OfRoot(root), Scroller: root, RunsBackwards: RunsBackwards(root));
+                    return ContentOf(root, props);
                 }
 
                 var inWindow = _scrolledByUser is { } scrolled && _bridge.GetFrameForContentDocument(GetOwningDocument(element)) is null ? scrolled : default;

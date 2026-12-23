@@ -251,9 +251,9 @@ and where the fix would go.
   what a box shows when something is put in above that, as Chromium's scroll anchoring does.
 - **What sticks to the window is drawn where it is laid out**, as the host scrolls the page as a whole, and what
   is fixed there and placed by an anchor on the page is drawn as far down the window as it is laid out down the
-  page. What is fixed in a root element that is transformed or contains its paint is drawn in the window, where it
-  goes with the page in Chromium. A press goes to what is drawn, so there it can reach something else than
-  `elementFromPoint()` names.
+  page. What is fixed in a frame whose root element is transformed or contains its paint is drawn in the window of
+  that, where it goes with the document in Chromium. A press goes to what is drawn, so there it can reach something
+  else than `elementFromPoint()` names.
 - **What is somewhere else in a scrolled box**, to a script and a press too, because the layout has it there. A
   `thead`, `tbody`, `tfoot` or `tr` that sticks is off its place, scrolled or not: they have no boxes, so that
   their `offsetHeight` is 0 as well, and neither have the options of a list box, which do not move. The margin
