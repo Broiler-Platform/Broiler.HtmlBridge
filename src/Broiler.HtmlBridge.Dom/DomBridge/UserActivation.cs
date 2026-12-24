@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Broiler.Dom;
 using Broiler.JSeal;
 using static Broiler.HtmlBridge.DomBridgeUtils;
@@ -31,8 +32,8 @@ public sealed partial class DomBridge
     private const long TransientActivationMilliseconds = 5000;
 
     // HTML's "last activation timestamp" of each document the user has activated: negative infinity for one whose
-    // activation was consumed, which has been active and is not.
-    private readonly Dictionary<DomDocument, double> _lastActivations = new(ReferenceEqualityComparer.Instance);
+    // activation was consumed, which has been active and is not. An entry goes with its document.
+    private readonly ConditionalWeakTable<DomDocument, StrongBox<double>> _lastActivations = [];
 
     /// <summary>Records that the user has just activated <paramref name="document"/>, and so every document around it.</summary>
     private void NotifyUserActivation(DomDocument document)
@@ -40,7 +41,7 @@ public sealed partial class DomBridge
         var now = Environment.TickCount64;
         for (DomDocument? current = document; current is not null;)
         {
-            _lastActivations[current] = now;
+            _lastActivations.AddOrUpdate(current, new StrongBox<double>(now));
             var container = GetFrameForContentDocument(current);
             var outer = container is null ? null : GetOwningDocument(container);
             current = ReferenceEquals(outer, current) ? null : outer;
@@ -50,7 +51,7 @@ public sealed partial class DomBridge
     /// <summary>Whether the user activated <paramref name="document"/> within the last <see cref="TransientActivationMilliseconds"/>.</summary>
     private bool HasTransientActivation(DomDocument document) =>
         _lastActivations.TryGetValue(document, out var at) &&
-        Environment.TickCount64 - at <= TransientActivationMilliseconds;
+        Environment.TickCount64 - at.Value <= TransientActivationMilliseconds;
 
     /// <summary>
     /// Uses up the user's activation (HTML "consume user activation"): no document of the page, nor any frame's in
@@ -58,8 +59,8 @@ public sealed partial class DomBridge
     /// </summary>
     private void ConsumeUserActivation()
     {
-        foreach (var document in _lastActivations.Keys.ToList())
-            _lastActivations[document] = double.NegativeInfinity;
+        foreach (var (_, at) in _lastActivations)
+            at.Value = double.NegativeInfinity;
     }
 
     /// <summary>
@@ -74,8 +75,8 @@ public sealed partial class DomBridge
         realm.DefineValue(hooks, "navigator", navigator);
         realm.DefineMethod(hooks, "isActive", 0, (in _) =>
             JsValue.Boolean(HasTransientActivation(CurrentScriptDomDocument())));
-        realm.DefineMethod(hooks, "hasBeenActive", 0, (in _) =>
-            JsValue.Boolean(_lastActivations.ContainsKey(CurrentScriptDomDocument())));
+        realm.DefineMethod(hooks, "hasBeenActive", 0, (in call) =>
+            JsValue.Boolean(_lastActivations.TryGetValue(CurrentScriptDomDocument(), out _)));
         realm.SetProperty(realm.Global, "__broilerUserActivation", hooks);
         realm.EvaluateHostScript(PolyfillAssets.UserActivation, "polyfill:user-activation");
     }
