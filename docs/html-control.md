@@ -137,6 +137,16 @@ and where the fix would go.
   and the markup a host renders then marks none -- which is also what a select with nothing marked looks
   like, whose first option is selected. A host that draws its own drop-down shows the first option;
   Chromium draws the select blank. The markup needs a way to say "none".
+- **What some markup becomes.** Nothing of the markup that a script puts into an element or writes gets lost
+  (`DomBridgeUtils.TryParseFragment`), but the parser, which is Broiler.DOM's, makes something else of it than
+  Chromium in places, measured, and so it does of a page's own. A row or a cell that is in no table keeps its tag,
+  where Chromium keeps only what is in it. And what stands in a row and in no cell gets out of the row. In a page a
+  text or a hidden field there goes after the table, and so does a `<form>`, with the cells that are in it. In
+  Chromium the text goes before the table, the field stays, and so does the form, empty, with the cells after it.
+- **What `document.write()` writes in parts.** Each call is parsed on its own. So a link that is written in three
+  calls is empty and has its text after it, and a table has its rows after it. In Chromium a call goes on where the
+  last one has ended, and so does the page. And what is written stays in the element that its script is in, also a
+  block in a `<p>`, which that ends in Chromium.
 - **The `overflow` of controls and replaced elements.** In Chromium a text field, a drop-down, an `iframe`,
   an `embed` and an `object` compute to `overflow: clip` whatever the page says, an image, a video and a
   canvas do where it says nothing, and an `hr` and an `svg` to `hidden`. Here `getComputedStyle()` answers

@@ -1,6 +1,5 @@
 using System.Linq;
 using Broiler.Dom;
-using Broiler.Dom.Html;
 using Broiler.JSeal;
 using Broiler.HtmlBridge.Logging;
 
@@ -12,9 +11,9 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// at the parser insertion point — right after the currently executing <c>&lt;script&gt;</c>, or
 /// appended to <c>&lt;body&gt;</c> as a fallback — matching real browser behaviour. <c>writeln</c>
 /// is <c>write</c> with a trailing newline. The document root, element list and current-script index
-/// are reached through the narrow <see cref="IDocumentWriteHost"/> contract; the fragment is parsed by
-/// the shared <see cref="HtmlDocumentParser"/>, and the structural moves use the bridge's neutral
-/// <c>internal static</c> tree helpers.
+/// are reached through the narrow <see cref="IDocumentWriteHost"/> contract; the fragment is parsed as
+/// for <c>innerHTML</c> (<see cref="DomBridgeUtils.TryParseFragment"/>), and the structural moves use the
+/// bridge's neutral <c>internal static</c> tree helpers.
 /// </summary>
 /// <remarks>
 /// The JavaScript vocabulary is JSEAL's (<see cref="IJsRealm"/>). <see cref="IDocumentWriteHost"/>
@@ -85,23 +84,8 @@ internal static class DocumentWriteBinding
 
             // The parser's fragment belongs to a private document, so its nodes are adopted, and a
             // defined custom element among them upgraded, only as they are inserted below.
-            // Parse in the context of the script's parent element (e.g. td, th, head, div) so elements
-            // valid only in specific contexts survive, falling back to body.
-            var contextTag = scriptParent != null && !string.IsNullOrWhiteSpace(scriptParent.TagName)
-                ? scriptParent.TagName.ToLowerInvariant()
-                : "body";
-
-            DomDocumentFragment fragmentRoot;
-            try
-            {
-                fragmentRoot = HtmlDocumentParser.ParseFragment(fragment, contextTag).Fragment;
-            }
-            catch
-            {
-                fragmentRoot = HtmlDocumentParser.ParseFragment(fragment, "body").Fragment;
-            }
-
-            if (fragmentRoot.ChildNodes.Count == 0)
+            // It is parsed for the script's parent element, or for body, so a <tr> written into a table is one.
+            if (!DomBridgeUtils.TryParseFragment(targetParent, fragment, out var fragmentRoot) || fragmentRoot.ChildNodes.Count == 0)
                 return JsValue.Undefined;
 
             var writtenChildren = fragmentRoot.ChildNodes.ToArray();

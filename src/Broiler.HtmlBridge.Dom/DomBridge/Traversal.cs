@@ -3,7 +3,6 @@ using System.Runtime.CompilerServices;
 using Broiler.CSS;
 using Broiler.CSS.Dom;
 using Broiler.Dom;
-using Broiler.Dom.Html;
 using Broiler.HtmlBridge.Dom.Runtime;
 using Broiler.JSeal;
 using Broiler.HtmlBridge.Logging;
@@ -310,7 +309,7 @@ public sealed partial class DomBridge
         if (string.IsNullOrEmpty(html))
             return nodes;
 
-        if (!TryBuildInnerHtmlFragmentContainer(contextElement, html, out var fragmentContainer))
+        if (!TryParseFragment(contextElement, html, out var fragmentContainer))
             return nodes;
 
         // Move ALL children (raw ChildNodes) so text/comment
@@ -339,7 +338,7 @@ public sealed partial class DomBridge
 
         DomDocumentFragment? content = null;
         if (!string.IsNullOrEmpty(html))
-            TryBuildInnerHtmlFragmentContainer(element, html, out content);
+            TryParseFragment(element, html, out content);
         ReplaceContent(target, content);
 
         ResetComputedStyleEngines();
@@ -353,7 +352,7 @@ public sealed partial class DomBridge
         var contextElement = shadowRoot.Host;
         DomDocumentFragment? content = null;
         if (!string.IsNullOrEmpty(html))
-            TryBuildInnerHtmlFragmentContainer(contextElement, html, out content);
+            TryParseFragment(contextElement, html, out content);
         ReplaceContent(shadowRoot, content);
 
         ResetComputedStyleEngines();
@@ -395,7 +394,7 @@ public sealed partial class DomBridge
             var parsingContext = parent.TagName.StartsWith('#')
                 ? CreateBridgeElement("body")
                 : parent;
-            if (TryBuildInnerHtmlFragmentContainer(parsingContext, html, out var fragmentContainer))
+            if (TryParseFragment(parsingContext, html, out var fragmentContainer))
                 parsedContainer = fragmentContainer;
         }
 
@@ -518,10 +517,6 @@ public sealed partial class DomBridge
             nextText.ParentNode?.RemoveChild(nextText);
         }
     }
-
-    private static bool TryBuildInnerHtmlFragmentContainer(DomElement contextElement, string html, out DomDocumentFragment container) =>
-        HtmlFragmentParsing.TryBuildFragment(contextElement, html, out container!);
-
 }
 
 /// <summary>

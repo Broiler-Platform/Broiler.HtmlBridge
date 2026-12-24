@@ -250,6 +250,42 @@ public class DocumentWriteBindingTests
         Assert.Equal("HEAD", PageProbe.OutOf(rendered));
     }
 
+    /// <summary>
+    /// What is written is all there, and in its order, also where it ends the element that the script is in. Chromium shows the
+    /// same text; there such an element does end.
+    /// </summary>
+    [Theory]
+    [InlineData("<p>1{0}2</p>3", "<div>a</div>b", "1ab23")]
+    [InlineData("<p>1{0}2</p>3", "<p>a</p>b", "1ab23")]
+    [InlineData("<p>1{0}2</p>", "a</p><p>b", "1ab2")]
+    [InlineData("<p>1{0}2", "<ul><li>a</ul>", "1a2")]
+    [InlineData("<ul><li>1{0}2</li></ul>", "<li>a", "1a2")]
+    [InlineData("<dl><dt>1{0}2</dl>", "<dd>a", "1a2")]
+    [InlineData("<select><option>1{0}</select>", "<option>a", "1a")]
+    [InlineData("<table><tr><td>1{0}2</td></tr></table>", "<td>a", "1a2")]
+    [InlineData("<table>{0}<tr><td>b</td></tr></table>", "a", "ab")]
+    [InlineData("<table>{0}</table>", "<tr><td>a", "a")]
+    public void DocumentWrite_OfWhatEndsTheElement_KeepsItAll(string body, string written, string expected)
+    {
+        var script = $"<script>document.write('{written.Replace("/", "\\/")}');</script>";
+        var rendered = ExecutePage($$"""
+            <!doctype html>
+            <html>
+            <body>
+            <div id="written">{{body.Replace("{0}", script)}}</div>
+            <div id="out"></div>
+            <script>
+              var written = document.getElementById('written');
+              written.querySelectorAll('script').forEach(function (script) { script.remove(); });
+              document.getElementById('out').textContent = written.textContent;
+            </script>
+            </body>
+            </html>
+            """);
+
+        Assert.Equal(expected, PageProbe.OutOf(rendered));
+    }
+
     [Fact]
     public void DocumentWrite_FromPostLoadCallback_FallsBackToBody()
     {
