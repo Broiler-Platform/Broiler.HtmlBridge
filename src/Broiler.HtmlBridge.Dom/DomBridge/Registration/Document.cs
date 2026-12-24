@@ -152,13 +152,14 @@ public sealed partial class DomBridge
         realm.DefineAccessor(document, "lastChild",
             (in _) => _document.ChildNodes.Count > 0 ? WrapNode(ChildAt(_document, ^1)) : JsValue.Null, null);
 
-        // document-node mutation — childNodes/removeChild/appendChild/insertBefore, co-located in the
-        // NodeMutationBinding feature module. The module raises its DOM exceptions through
+        // document-node mutation — childNodes/removeChild/appendChild/insertBefore/replaceChild, co-located in
+        // the NodeMutationBinding feature module. The module raises its DOM exceptions through
         // the call's own realm now, so it takes no script context.
         realm.DefineAccessor(document, "childNodes", (in c) => Dom.Features.NodeMutationBinding.GetChildNodes(this, in c), null);
         realm.DefineMethod(document, "removeChild", 1, (in c) => Dom.Features.NodeMutationBinding.RemoveChild(this, in c));
         realm.DefineMethod(document, "appendChild", 1, (in c) => Dom.Features.NodeMutationBinding.AppendChild(this, in c));
         realm.DefineMethod(document, "insertBefore", 2, (in c) => Dom.Features.NodeMutationBinding.InsertBefore(this, in c));
+        realm.DefineMethod(document, "replaceChild", 2, (in c) => Dom.Features.NodeMutationBinding.ReplaceChild(this, in c));
 
         // Document includes the ParentNode mixin (DOM §4.2.6), so append/prepend/replaceChildren
         // exist on the document node just as they do on an element. Only the Node-level methods

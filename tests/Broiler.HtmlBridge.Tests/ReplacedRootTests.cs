@@ -51,6 +51,7 @@ public class ReplacedRootTests
     /// <summary>It is the root whichever way it got there.</summary>
     [Theory]
     [InlineData("old.replaceWith(x)")]
+    [InlineData("document.replaceChild(x, old)")]
     [InlineData("old.remove(); document.appendChild(x)")]
     [InlineData("document.removeChild(old); document.append(x)")]
     [InlineData("old.remove(); document.insertBefore(x, null)")]

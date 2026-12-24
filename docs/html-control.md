@@ -239,10 +239,10 @@ and where the fix would go.
   No node has a `baseURI`, a frame's document has no `URL` or `documentURI`, and `form.action` and `iframe.src`
   read as they are written, in the page too.
 - **What a frame's document does not have.** `importNode`, `createDocumentFragment`, `createAttribute`,
-  `createAttributeNS`, `replaceChildren`, `writeln`, `getAnimations` and `exitFullscreen` are on the page's
-  document only (`SubDocumentBinding.Build`), so a frame's script that calls one throws; and a frame's
-  `createElement` answers a plain element for a custom element's name, upgraded once it is inserted. There is
-  no `DOMParser`, for the page either.
+  `createAttributeNS`, `insertBefore`, `replaceChild`, `replaceChildren`, `writeln`, `getAnimations` and
+  `exitFullscreen` are on the page's document only (`SubDocumentBinding.Build`), so a frame's script that calls
+  one throws; and a frame's `createElement` answers a plain element for a custom element's name, upgraded once
+  it is inserted. There is no `DOMParser`, for the page either.
 - **What another root element leaves behind.** When a script gives the page another root, all that is read of the
   page goes by that, and the window stays as far down as it was. A frame is at the top then, where Chromium
   leaves it as it was, too (`DomBridge/ScrolledBoxes.cs`). A root that is not an `<html>` does not scroll.
