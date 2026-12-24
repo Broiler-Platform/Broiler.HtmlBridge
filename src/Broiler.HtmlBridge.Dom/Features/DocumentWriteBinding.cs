@@ -10,7 +10,7 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// <c>write</c> parses its argument as an HTML fragment and inserts the resulting nodes
 /// at the parser insertion point — right after the currently executing <c>&lt;script&gt;</c>, or
 /// appended to <c>&lt;body&gt;</c> as a fallback — matching real browser behaviour. <c>writeln</c>
-/// is <c>write</c> with a trailing newline. The document root, element list and current-script index
+/// is <c>write</c> with a trailing newline. The document root and the current script
 /// are reached through the narrow <see cref="IDocumentWriteHost"/> contract; the fragment is parsed as
 /// for <c>innerHTML</c> (<see cref="DomBridgeUtils.TryParseFragment"/>), and the structural moves use the
 /// bridge's neutral <c>internal static</c> tree helpers.
@@ -24,7 +24,6 @@ internal static class DocumentWriteBinding
 {
     private sealed class HostWriteState
     {
-        public int ScriptIndex { get; set; } = -1;
         public DomElement? CurrentScript { get; set; }
         public DomNode? LastInsertedNode { get; set; }
     }
@@ -54,23 +53,17 @@ internal static class DocumentWriteBinding
                 fragment = sb.ToString();
             }
 
-            var state = HostStates.GetOrCreateValue(host);
-            if (state.ScriptIndex != host.CurrentScriptIndex)
-            {
-                state.ScriptIndex = host.CurrentScriptIndex;
-                var documentElements = host.Elements;
-                state.CurrentScript = (host.CurrentScriptIndex >= 0 && host.CurrentScriptIndex < documentElements.Count)
-                    ? documentElements[host.CurrentScriptIndex]
-                    : null;
-                state.LastInsertedNode = null;
-            }
-
             // Find the currently executing <script> element so we can insert the new nodes
             // right after it (matching real browser behaviour where document.write() inserts
-            // at the parser insertion point).
-            var currentScript = (host.CurrentScriptIndex >= 0 && state.CurrentScript != null)
-                ? state.CurrentScript
-                : null;
+            // at the parser insertion point). That is also where it writes once it has put another
+            // root in the place of the one it is in: into the old tree, where nobody sees it (measured).
+            var currentScript = host.CurrentScript;
+            var state = HostStates.GetOrCreateValue(host);
+            if (!ReferenceEquals(state.CurrentScript, currentScript))
+            {
+                state.CurrentScript = currentScript;
+                state.LastInsertedNode = null;
+            }
 
             var scriptParent = currentScript != null ? DomBridgeUtils.ParentEl(currentScript) : null;
 

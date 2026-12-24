@@ -28,16 +28,15 @@ namespace Broiler.HtmlBridge.Dom.Features;
 internal interface IDocumentCollectionHost : IElementsHost, INodeWrapperHost, IRealmHost
 {
     /// <summary>
-    /// Index into <see cref="Elements"/> of the <c>&lt;script&gt;</c> element whose program the host
-    /// is evaluating right now, or a negative value when no script is running. The same insertion
-    /// point <see cref="IDocumentWriteHost"/> exposes, needed here for
-    /// <c>document.currentScript</c>.
+    /// The <c>&lt;script&gt;</c> element whose program the host is evaluating right now, or null when
+    /// no script is running. The same insertion point <see cref="IDocumentWriteHost"/> exposes, needed
+    /// here for <c>document.currentScript</c>.
     /// </summary>
-    int CurrentScriptIndex { get; }
+    DomElement? CurrentScript { get; }
 
     /// <summary>
     /// The script-inserted <c>&lt;script&gt;</c> running now, which <c>document.currentScript</c>
-    /// names ahead of <see cref="CurrentScriptIndex"/>, or null.
+    /// names ahead of <see cref="CurrentScript"/>, or null.
     /// </summary>
     DomElement? RunningInsertedScript { get; }
 

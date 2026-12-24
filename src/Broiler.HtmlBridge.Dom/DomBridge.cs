@@ -193,7 +193,28 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
     /// content at the correct DOM position.  Set to &lt;0 when no script is
     /// running.
     /// </summary>
-    internal int CurrentScriptIndex { get; set; } = -1;
+    internal int CurrentScriptIndex
+    {
+        get => _currentScriptIndex;
+        set
+        {
+            _currentScriptIndex = value;
+            CurrentScript = value < 0 ? null : _document.InclusiveDescendants().OfType<DomElement>().ElementAtOrDefault(value);
+        }
+    }
+
+    private int _currentScriptIndex = -1;
+
+    /// <summary>
+    /// The <c>&lt;script&gt;</c> that <see cref="CurrentScriptIndex"/> named when it was set, or null when no script is
+    /// running.
+    /// </summary>
+    /// <remarks>
+    /// It is that one whatever the script does to the tree since (measured). It was looked up by its index each time, which
+    /// is that of another element once the script has taken out something before it, or given the page another root. Then
+    /// <c>document.currentScript</c> was null, and <c>document.write()</c> wrote next to whatever that element was.
+    /// </remarks>
+    internal DomElement? CurrentScript { get; private set; }
 
     int IDomBridgeRuntime.CurrentScriptIndex
     {
@@ -204,7 +225,7 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
     /// <summary>
     /// The script-inserted <c>&lt;script&gt;</c> whose program is running now, or null. While it is
     /// set, <c>document.currentScript</c> is this element rather than the parser's script
-    /// (<see cref="CurrentScriptIndex"/>), which only the document's own scripts set.
+    /// (<see cref="CurrentScript"/>), which only the document's own scripts set.
     /// </summary>
     /// <remarks>
     /// HTML §4.12.1.1, "execute the script element": a classic script is its document's

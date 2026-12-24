@@ -21,7 +21,7 @@ namespace Broiler.HtmlBridge;
 // collection is built over the cached sheet objects themselves and sheet identity is untouched.
 public sealed partial class DomBridge : Dom.Features.IDocumentCollectionHost
 {
-    int Dom.Features.IDocumentCollectionHost.CurrentScriptIndex => CurrentScriptIndex;
+    DomElement? Dom.Features.IDocumentCollectionHost.CurrentScript => CurrentScript;
 
     DomElement? Dom.Features.IDocumentCollectionHost.RunningInsertedScript => RunningInsertedScript;
 
@@ -189,7 +189,7 @@ public sealed partial class DomBridge : Dom.Features.IDocumentStructureHost
 // private field and the public surface is unchanged.
 public sealed partial class DomBridge : Dom.Features.IDocumentWriteHost
 {
-    int Dom.Features.IDocumentWriteHost.CurrentScriptIndex => CurrentScriptIndex;
+    DomElement? Dom.Features.IDocumentWriteHost.CurrentScript => CurrentScript;
 }
 
 /// <summary>
