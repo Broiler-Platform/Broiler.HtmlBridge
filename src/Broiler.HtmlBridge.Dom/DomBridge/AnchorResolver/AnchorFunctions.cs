@@ -38,6 +38,12 @@ public sealed partial class DomBridge
                 hasAnchorSizeRef = true;
         }
 
+        if (hasAnchorRef || hasAnchorSizeRef)
+        {
+            SubstituteBoxVariables(element, cssProps);
+            DropFlowRelativeInsets(cssProps);
+        }
+
         // A box that uses both anchor-size() and anchor() insets is handed off as a unit — the
         // engine sizes then places it in one post-pass. Neither pure gate admits it (each excludes
         // the other function), so this single flag drives both the inset-skip below and the
@@ -173,6 +179,58 @@ public sealed partial class DomBridge
         // or overflows the ToList() copy. SnapshotChildren tolerates both.
         foreach (var child in SnapshotChildren(element))
             ResolveAnchorFunctions(child, anchorRegistry, positionTryRules);
+    }
+
+    private static readonly string[] FlowRelativeInsets =
+        ["inset-inline", "inset-inline-start", "inset-inline-end", "inset-block", "inset-block-start", "inset-block-end"];
+
+    /// <summary>
+    /// Takes the flow-relative insets out of <paramref name="declared"/>. The style engine has each of them by its
+    /// physical name as well, an <c>inset-inline-end</c> mostly by <c>right</c>, and the passes go by that. By the
+    /// other name, an <c>anchor()</c> was taken for the distance from the left or the top on every side; and as
+    /// the two are one property, that was written over the distance from the right.
+    /// </summary>
+    private static void DropFlowRelativeInsets(Dictionary<string, string> declared)
+    {
+        foreach (var name in FlowRelativeInsets)
+            declared.Remove(name);
+    }
+
+    // The box properties the anchor passes read, as lengths or to tell which sides are free.
+    private static readonly string[] AnchoredBoxProperties =
+    [
+        "width", "height",
+        "inset", "top", "right", "bottom", "left",
+        "margin-top", "margin-right", "margin-bottom", "margin-left",
+        "padding-top", "padding-right", "padding-bottom", "padding-left",
+        "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
+    ];
+
+    /// <summary>
+    /// Replaces the <c>var()</c>s in the box properties of <paramref name="declared"/>, the values that rules
+    /// declare for <paramref name="element"/>, by what they come to. A declared value is as the page has written
+    /// it: there, <c>width: var(--w)</c> is no length, and <c>inset: var(--gap)</c> is there without the four
+    /// sides it sets, as what each gets shows only after the substitution. A box that is stretched between its
+    /// anchor and <c>bottom</c> then seemed to have that side free, and was left to the layout engine, which does
+    /// not stretch a box with content.
+    /// </summary>
+    /// <remarks>
+    /// Nothing else changes: a value without a <c>var()</c> is left as it is written, and so is a property that
+    /// the inline style decides, as the passes read that themselves.
+    /// </remarks>
+    private void SubstituteBoxVariables(DomElement element, Dictionary<string, string> declared)
+    {
+        var engine = GetSyncedScopedEngine(element);
+        var fromRules = engine.GetCascadedStyle(element);
+        var withInlineStyle = engine.GetCascadedStyle(element, includeInlineStyle: true);
+        foreach (var property in AnchoredBoxProperties)
+        {
+            if (declared.TryGetValue(property, out var text) && !text.Contains("var(", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (fromRules.TryGetValue(property, out var value) && withInlineStyle.GetValueOrDefault(property) == value)
+                declared[property] = value;
+        }
     }
 
     /// <summary>
@@ -318,7 +376,8 @@ public sealed partial class DomBridge
     /// placement post-pass reproduces, so the bridge can hand them off instead of
     /// pre-baking (see <see cref="Broiler.Layout.Engine.CssBox.TryApplyAnchorInsetPlacement"/>).
     /// Requires: every <c>anchor()</c> reference is in a physical inset (<c>left</c>/<c>right</c>/
-    /// <c>top</c>/<c>bottom</c>) and names a registered, accessible anchor; no <c>anchor-size()</c>;
+    /// <c>top</c>/<c>bottom</c>), alone and in no <c>calc()</c>, and names a registered, accessible anchor; no
+    /// <c>anchor-size()</c>;
     /// opposing insets on an axis only over a childless <c>auto</c> or an intrinsic-keyword length;
     /// not a non-modal <c>fixed</c> box; no intervening scroll offset (the engine uses none); and
     /// <c>position-try</c> only as <see cref="NativePositionTryHandoffSupported"/> admits.
@@ -404,7 +463,7 @@ public sealed partial class DomBridge
             if (!merged.TryGetValue(key, out var value) ||
                 !value.Contains("anchor(", StringComparison.OrdinalIgnoreCase))
                 continue;
-            if (!AnchorFunction.TryGetFirst(value, out var reference))
+            if (!AnchorFunction.TryGetFirst(value, out var reference) || !IsAnchorFunctionAlone(value))
                 return false;
             var name = string.IsNullOrEmpty(reference.Name)
                 ? (implicitAnchor ?? string.Empty)
@@ -478,7 +537,7 @@ public sealed partial class DomBridge
     /// sizing pass reproduces, so the bridge can hand it off instead of pre-baking
     /// (see <see cref="Broiler.Layout.Engine.CssBox.TryApplyNativeAnchorSizing"/>). Requires: an absolutely
     /// positioned, <b>childless</b> box (the engine only sizes childless boxes without a
-    /// re-flow); <c>anchor-size()</c> only in <c>width</c>/<c>height</c>, each naming a
+    /// re-flow); <c>anchor-size()</c> only in <c>width</c>/<c>height</c>, each alone in its value and naming a
     /// registered accessible anchor; no <c>anchor()</c> inset (the combined case stays baked);
     /// no <c>position-area</c>; no right/bottom inset (the engine grows the box from its
     /// laid-out origin); no CSS <c>zoom</c>; not a modal dialog; and no <c>position-try</c>.
@@ -540,7 +599,7 @@ public sealed partial class DomBridge
             if (!merged.TryGetValue(key, out var value) ||
                 !value.Contains("anchor-size(", StringComparison.OrdinalIgnoreCase))
                 continue;
-            bool ok = true;
+            bool ok = IsAnchorFunctionAlone(value);
             AnchorFunction.RewriteSize(value, r =>
             {
                 var name = string.IsNullOrEmpty(r.Name)
@@ -570,7 +629,7 @@ public sealed partial class DomBridge
     /// that hands both halves off together. Requires the intersection of both pure MVP subsets:
     /// an absolutely-positioned, <b>childless</b>, non-modal, non-zoomed box with no
     /// <c>position-area</c>/<c>position-try</c>; <c>anchor-size()</c> only in <c>width</c>/
-    /// <c>height</c> and <c>anchor()</c> only in <c>left</c>/<c>right</c>/<c>top</c>/<c>bottom</c>;
+    /// <c>height</c> and <c>anchor()</c> only in <c>left</c>/<c>right</c>/<c>top</c>/<c>bottom</c>, each alone;
     /// at most one inset per axis (an opposing pair plus a definite <c>anchor-size()</c> is
     /// over-constrained and stays baked); and every referenced anchor registered, accessible and
     /// moved by no intervening scroll (the engine resolves with a zero scroll adjustment).
@@ -645,7 +704,7 @@ public sealed partial class DomBridge
                 value.Contains("anchor-size(", StringComparison.OrdinalIgnoreCase) ||
                 !value.Contains("anchor(", StringComparison.OrdinalIgnoreCase))
                 continue;
-            if (!AnchorFunction.TryGetFirst(value, out var reference) ||
+            if (!AnchorFunction.TryGetFirst(value, out var reference) || !IsAnchorFunctionAlone(value) ||
                 !IsCombinedAnchorRefNative(element, reference.Name, implicitAnchor, anchorRegistry))
                 return false;
         }
@@ -656,7 +715,7 @@ public sealed partial class DomBridge
             if (!merged.TryGetValue(key, out var value) ||
                 !value.Contains("anchor-size(", StringComparison.OrdinalIgnoreCase))
                 continue;
-            bool ok = true;
+            bool ok = IsAnchorFunctionAlone(value);
             AnchorFunction.RewriteSize(value, r =>
             {
                 if (!IsCombinedAnchorRefNative(element, r.Name, implicitAnchor, anchorRegistry))
