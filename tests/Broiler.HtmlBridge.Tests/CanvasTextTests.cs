@@ -79,6 +79,39 @@ public class CanvasTextTests
     }
 
     [Fact]
+    public void AFontWithAPriorityIsIgnored()
+    {
+        // This changed. A priority is part of a declaration and not of a value, so HTML ignores a font with one,
+        // as Chromium does. The setter took it for a part of the family, and drew at 30px in a family called
+        // 'serif !important'. In a string it is a part of the name, and such a font is accepted.
+        Assert.Equal(
+            "20px serif|20px serif|20px serif|20px serif|true",
+            Run("""
+                function after(v) { ctx.font = '20px serif'; ctx.font = v; return ctx.font; }
+                return ['30px serif !important', 'bold 30px/2 serif!important', '30px serif ! IMPORTANT',
+                        'inherit !important'].map(after)
+                  .concat(after('30px "serif !important"') !== '20px serif').join('|');
+                """));
+    }
+
+    [Fact]
+    public void ACssWideKeywordIsIgnored()
+    {
+        // This changed. Only 'inherit' was looked for: the others were taken for a size and a family of that
+        // name, and drew at 10px. The last value was ignored before, too. Its number is read as the weight, and
+        // the keyword is then expanded by itself.
+        Assert.Equal(
+            "20px serif|20px serif|20px serif|20px serif|20px serif|20px serif|20px serif",
+            Run("""
+                return ['inherit', 'initial', 'unset', 'revert', 'revert-layer', ' Initial ', '450 unset'].map(function (v) {
+                  ctx.font = '20px serif';
+                  ctx.font = v;
+                  return ctx.font;
+                }).join('|');
+                """));
+    }
+
+    [Fact]
     public void ValidFontsAreAccepted()
     {
         // Guards the parser against rejecting what CSS accepts: a slash with a unitless line-height, a
