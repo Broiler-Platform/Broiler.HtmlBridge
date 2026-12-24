@@ -76,23 +76,6 @@ public sealed partial class DomBridge
         && !HtmlDocumentQueries.IsQuirksDoctype(doctype.Name, doctype.PublicId, doctype.SystemId);
 
     /// <summary>
-    /// The document's current element child — what the canvas actually renders — or
-    /// <c>null</c> once the document has none.
-    /// <para>
-    /// <see cref="DocumentElement"/> is captured when the bridge is constructed and never
-    /// tracks tree mutation, so after <c>document.documentElement.remove()</c> it still
-    /// points at the now-detached <c>&lt;html&gt;</c>. Serializing that subtree kept
-    /// rendering the removed document's background and text, where the spec leaves a
-    /// document with no element child and therefore nothing to paint (WPT
-    /// <c>html/rendering/…/Document-documentElement-remove-clears-content</c>: a red
-    /// <c>&lt;html&gt;</c> that removes itself on load must end up blank). Reading the live
-    /// tree here also picks up a <em>replaced</em> document element, which the captured
-    /// field would likewise have missed.
-    /// </para>
-    /// </summary>
-    private DomElement? RenderedDocumentElement => GetDocumentElement(_document);
-
-    /// <summary>
     /// Returns an isolated document prepared for direct renderer consumption.
     /// Bridge-owned style and form-control state is reflected into the projection;
     /// the script-visible canonical <see cref="Document"/> is not changed.

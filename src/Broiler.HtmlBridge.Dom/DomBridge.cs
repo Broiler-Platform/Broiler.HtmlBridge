@@ -66,6 +66,8 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
     // (see DomBridge/Hosts.Nodes.cs).
     private readonly Dom.Features.TraversalBinding _traversal;
     private readonly DomDocument _document;
+    // The <html> that ParseHtml fills with a page. A script can have given the page another root since (DocumentElement).
+    private readonly DomElement _parsedRoot;
     // Per-element inline-style runtime state; reached via InlineStyleStateFor.
     private readonly ConditionalWeakTable<DomNode, InlineStyleRuntimeState> _inlineStyleStates = [];
     private JSContext? _jsContext;
@@ -122,7 +124,7 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
     // frame action only commits if it is still the active scroll for that element. Touched by
     // scroll/frame-action callbacks that can run on ThreadPool threads, so keep it concurrent.
     private int _smoothScrollTokenCounter;
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<DomElement, int> _smoothScrollTokens = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<DomNode, int> _smoothScrollTokens = new();
     // The event-listener stores (per-node addEventListener listeners, window listeners, generic
     // JS-target listeners, target→owner-window map, and visual-viewport scroll listeners) live in
     // EventTargetRegistry, the single listener owner.
@@ -420,12 +422,12 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
         _document.Mutated += OnSlotMutation;
         // A focused element about to leave the document is blurred first (DomBridge/Focus.cs).
         _document.Removing += OnRemoving;
-        DocumentElement = CreateBridgeElement("html");
+        _parsedRoot = CreateBridgeElement("html");
         // The canonical DomDocument is the document root — the JS `document` object maps to it and
         // <html>/doctype are its direct children (no #document wrapper element).
         // DomDocument enforces DOM child validity (one documentElement, doctype
         // first); the constructor's single <html> child satisfies it.
-        _document.AppendChild(DocumentElement);
+        _document.AppendChild(_parsedRoot);
     }
 
     /// <summary>

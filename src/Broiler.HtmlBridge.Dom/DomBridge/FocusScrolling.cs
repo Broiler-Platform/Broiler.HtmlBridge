@@ -139,7 +139,7 @@ public sealed partial class DomBridge
         // Looked for first: when nothing scrolls it -- it is fixed -- the page is not laid out for it, unless the
         // visual viewport can be somewhere else in the window.
         var scrollers = ScrollersOf(element);
-        var inWindow = HasActiveVisualViewport() && element.IsConnected && !scrollers.Contains(DocumentElement);
+        var inWindow = HasActiveVisualViewport() && element.IsConnected && !scrollers.Exists(IsRootOfPage);
         if (scrollers.Count == 0 && !inWindow || !HasBox(element))
             return;
 
@@ -420,7 +420,7 @@ public sealed partial class DomBridge
     }
 
     /// <summary>Whether <paramref name="scroller"/> is the root of a page the user has zoomed in on, whose window shows no more of it than the visual viewport does.</summary>
-    private bool IsZoomedIn(DomElement scroller) => HasActiveVisualViewport() && ReferenceEquals(scroller, DocumentElement);
+    private bool IsZoomedIn(DomElement scroller) => HasActiveVisualViewport() && IsRootOfPage(scroller);
 
     /// <summary>Where <paramref name="scroller"/> is scrolled to: for a page, where the visual viewport is on it.</summary>
     private double OffsetShownBy(DomElement scroller, bool vertical) =>
@@ -433,7 +433,7 @@ public sealed partial class DomBridge
     /// <param name="visual">Whether the page's viewport is what the user sees of it, and not all of the window when they have zoomed in.</param>
     private ScrollView? ViewOf(DomElement scroller, bool visual = false)
     {
-        if (ReferenceEquals(scroller, DocumentElement))
+        if (IsRootOfPage(scroller))
         {
             var zoom = ScrollZoomOf(scroller);
             var (across, down) = visual ? (GetVisualViewportWidth(), GetVisualViewportHeight()) : (_viewportWidth, _viewportHeight);

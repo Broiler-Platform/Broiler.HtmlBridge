@@ -243,6 +243,11 @@ and where the fix would go.
   document only (`SubDocumentBinding.Build`), so a frame's script that calls one throws; and a frame's
   `createElement` answers a plain element for a custom element's name, upgraded once it is inserted. There is
   no `DOMParser`, for the page either.
+- **What another root element leaves behind.** When a script gives the page another root, all that is read of the
+  page goes by that, and the window stays as far down as it was. A frame is at the top then, where Chromium
+  leaves it as it was, too (`DomBridge/ScrolledBoxes.cs`). A root that is not an `<html>` does not scroll.
+  `document.replaceChildren(next)` gives the page another root at once, where Chromium refuses a second one as
+  long as the first is there.
 - **Long tasks are this engine's.** A task runs as long here as this engine takes, which for script is
   far longer than a browser takes, so a page sees long tasks a browser would not have. Every document
   shares one thread, and a task that touches two documents is shared out between them by the time spent

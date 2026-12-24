@@ -26,7 +26,7 @@ public sealed partial class DomBridge
     {
         // Rebuilt by every run, so it always describes the walk that last decided which blocks stay.
         _importsBeforePolicyMeta = null;
-        if (csp == null || DocumentElement == null)
+        if (csp == null || DocumentElement is not { } root)
             return;
 
         // CSP §"Processing a `meta` element": a policy delivered by
@@ -40,9 +40,9 @@ public sealed partial class DomBridge
         // A pre-order walk visits an element's start tag in parse order, and visits ancestors before
         // descendants, so "not yet reached the meta" is exactly "this start tag was parsed first".
         // A policy with no meta in the document came from a header and applies document-wide.
-        var policyMeta = FindCspMetaElement(DocumentElement);
+        var policyMeta = FindCspMetaElement(root);
         ApplyStyleCsp(
-            DocumentElement, csp,
+            root, csp,
             blockStyleAttribute: !csp.AllowsInlineStyleAttribute(),
             policyMeta,
             enforcing: policyMeta == null);

@@ -613,7 +613,7 @@ public sealed partial class DomBridge
         // taken for an unknown document's, whose viewport is 0x0.
         docRoot = ResolveRenderSource(docRoot);
 
-        if (ReferenceEquals(docRoot, DocumentElement) ||
+        if (IsRootOfPage(docRoot) ||
             string.Equals(docRoot.TagName, "#document", StringComparison.OrdinalIgnoreCase))
             return (_viewportWidth, _viewportHeight);
 

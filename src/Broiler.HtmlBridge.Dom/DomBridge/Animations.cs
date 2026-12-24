@@ -26,14 +26,16 @@ public sealed partial class DomBridge
     /// </summary>
     public void ResolveAnimationSnapshots()
     {
+        if (DocumentElement is not { } root) return;
+
         // 1. Collect @keyframes definitions from <style> elements.
         var keyframesMap = new Dictionary<string, List<KeyframeEntry>>(StringComparer.Ordinal);
-        CollectKeyframes(DocumentElement, keyframesMap);
+        CollectKeyframes(root, keyframesMap);
 
         if (keyframesMap.Count == 0) return;
 
         // 2. Walk all elements and resolve animations.
-        ResolveAnimationsOnTree(DocumentElement, keyframesMap);
+        ResolveAnimationsOnTree(root, keyframesMap);
     }
 
     // -----------------------------------------------------------------

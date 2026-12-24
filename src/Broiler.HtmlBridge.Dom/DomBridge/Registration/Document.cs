@@ -27,12 +27,14 @@ public sealed partial class DomBridge
         // Deferring the mint to the first read is what makes the fallback unreachable for it rather
         // than compensated for afterwards. It also stops a re-parse handing back the previous
         // document's wrapper: the registry is cleared, and the value property was not.
-        realm.DefineAccessor(document, "documentElement", (in _) => WrapNode(DocumentElement), null);
+        realm.DefineAccessor(
+            document, "documentElement", (in _) => DocumentElement is { } root ? WrapNode(root) : JsValue.Null, null);
 
         // document.scrollingElement (getter — returns document.documentElement
         // in standards mode, or document.body in quirks mode; we always use
-        // standards mode so it's always the <html> element).
-        realm.DefineAccessor(document, "scrollingElement", (in _) => WrapNode(DocumentElement), null);
+        // standards mode so it's always the root element).
+        realm.DefineAccessor(
+            document, "scrollingElement", (in _) => DocumentElement is { } root ? WrapNode(root) : JsValue.Null, null);
 
         // Fullscreen §document API. `fullscreenElement` is a getter over the per-element fullscreen
         // flag rather than a stored reference, so it stays correct when the element is exited or
@@ -85,8 +87,8 @@ public sealed partial class DomBridge
         // document.elementFromPoint / elementsFromPoint (hit-testing), co-located in the HitTestBinding
         // feature module. The two keep the name, arity and constructable shape they had, and
         // the module coerces its two coordinates through the realm.
-        realm.DefineMethod(document, "elementFromPoint", 2, (in c) => Dom.Features.HitTestBinding.ElementFromPoint(this, DocumentElement, in c));
-        realm.DefineMethod(document, "elementsFromPoint", 2, (in c) => Dom.Features.HitTestBinding.ElementsFromPoint(this, DocumentElement, in c));
+        realm.DefineMethod(document, "elementFromPoint", 2, (in c) => Dom.Features.HitTestBinding.ElementFromPoint(this, _document, in c));
+        realm.DefineMethod(document, "elementsFromPoint", 2, (in c) => Dom.Features.HitTestBinding.ElementsFromPoint(this, _document, in c));
 
         // document.getAnimations() — minimal Web Animations API support used by WPT.
         realm.DefineMethod(document, "getAnimations", 0, (in _) => BuildAnimationList(null));
@@ -442,7 +444,9 @@ public sealed partial class DomBridge
             (in _) => JsValue.String(DocumentDirection()),
             (in c) =>
             {
-                SetAttr(DocumentElement, "dir", c.Length > 0 ? c.Realm.ToJsString(c[0]) : string.Empty);
+                var direction = c.Length > 0 ? c.Realm.ToJsString(c[0]) : string.Empty;
+                if (DocumentElement is { } root && IsDocumentElement(root))
+                    SetAttr(root, "dir", direction);
                 return JsValue.Undefined;
             });
 
@@ -478,10 +482,13 @@ public sealed partial class DomBridge
         return null;
     }
 
-    /// <summary>The document element's <c>dir</c>, limited to the three keywords HTML defines.</summary>
+    /// <summary>
+    /// The document element's <c>dir</c>, limited to the three keywords HTML defines; none of a root that is not an
+    /// <c>&lt;html&gt;</c> (measured).
+    /// </summary>
     private string DocumentDirection()
     {
-        if (!TryGetAttribute(DocumentElement, "dir", out var value))
+        if (DocumentElement is not { } root || !IsDocumentElement(root) || !TryGetAttribute(root, "dir", out var value))
             return string.Empty;
 
         var keyword = value.ToLowerInvariant();

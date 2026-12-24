@@ -74,9 +74,11 @@ internal static class DocumentWriteBinding
 
             var scriptParent = currentScript != null ? DomBridgeUtils.ParentEl(currentScript) : null;
 
-            // Find the <body> element in the main tree as fallback when no script or parent is available.
-            var mainBody = DomBridgeUtils.ChildElements(host.DocumentElement)
-                .FirstOrDefault(c => string.Equals(c.TagName, "body", StringComparison.OrdinalIgnoreCase));
+            // Find the <body> element that the page has now as fallback when no script or parent is available.
+            var mainBody = host.DocumentElement is { } root
+                ? DomBridgeUtils.ChildElements(root)
+                    .FirstOrDefault(c => string.Equals(c.TagName, "body", StringComparison.OrdinalIgnoreCase))
+                : null;
 
             var targetParent = scriptParent ?? mainBody;
             if (targetParent == null)

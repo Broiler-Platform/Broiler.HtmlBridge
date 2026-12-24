@@ -28,8 +28,12 @@ public sealed partial class DomBridge
     // bridge instance, so this needed no static-helper cascade (unlike the remaining concerns).
     private readonly ConditionalWeakTable<DomElement, ScrollRuntimeState> _scrollRuntimeStates = [];
 
+    // Where the window is on the page. It is not the root element's: a script that gives the page another root leaves the
+    // window where it is, and the old root is at the top (measured).
+    private readonly ScrollRuntimeState _pageScroll = new();
+
     private ScrollRuntimeState ScrollStateFor(DomElement element) =>
-        _scrollRuntimeStates.GetValue(element, static _ => new ScrollRuntimeState());
+        IsRootOfPage(element) ? _pageScroll : _scrollRuntimeStates.GetValue(element, static _ => new ScrollRuntimeState());
 
     /// <summary>
     /// A script's <c>scrollIntoView()</c>: puts <paramref name="element"/> where <paramref name="block"/> and
@@ -153,13 +157,14 @@ public sealed partial class DomBridge
         if (!HasBoxToScroll(element))
             return;
 
-        var trackVisualViewport = ReferenceEquals(element, DocumentElement);
+        var trackVisualViewport = IsRootOfPage(element);
         var previousVisualPageLeft = trackVisualViewport ? GetVisualViewportPageOffset(vertical: false) : 0;
         var previousVisualPageTop = trackVisualViewport ? GetVisualViewportPageOffset(vertical: true) : 0;
         var previousLeft = GetElementScrollOffset(element, vertical: false);
         var previousTop = GetElementScrollOffset(element, vertical: true);
         var (targetLeft, targetTop) = ResolveElementScrollOffsets(element, left, top, relative, clamp);
-        var hadActiveSmoothScroll = _smoothScrollTokens.ContainsKey(element);
+        var target = ScrollTargetOf(element);
+        var hadActiveSmoothScroll = _smoothScrollTokens.ContainsKey(target);
         var effectiveBehavior = ResolveScrollBehavior(element, behavior);
         if (hadActiveSmoothScroll && NormalizeScrollBehavior(behavior) != "smooth")
             effectiveBehavior = "instant";
@@ -168,20 +173,25 @@ public sealed partial class DomBridge
         if (string.Equals(effectiveBehavior, "smooth", StringComparison.OrdinalIgnoreCase))
         {
             var token = Interlocked.Increment(ref _smoothScrollTokenCounter);
-            _smoothScrollTokens[element] = token;
+            _smoothScrollTokens[target] = token;
             QueueFrameAction(() =>
             {
-                if (_smoothScrollTokens.TryGetValue(element, out var activeToken) && activeToken == token)
+                if (_smoothScrollTokens.TryGetValue(target, out var activeToken) && activeToken == token)
                 {
-                    var queuedPreviousLeft = GetElementScrollOffset(element, vertical: false);
-                    var queuedPreviousTop = GetElementScrollOffset(element, vertical: true);
-                    var queuedPreviousVisualPageLeft = trackVisualViewport ? GetVisualViewportPageOffset(vertical: false) : 0;
-                    var queuedPreviousVisualPageTop = trackVisualViewport ? GetVisualViewportPageOffset(vertical: true) : 0;
-                    StoreScrollOffset(element, targetLeft, targetTop);
-                    NotifyVisualViewportScrollIfNeeded(queuedPreviousVisualPageLeft, queuedPreviousVisualPageTop, trackVisualViewport);
-                    PendScrollEventIfMoved(element, queuedPreviousLeft, queuedPreviousTop);
-                    PendScrollEndEventIfMoved(element, queuedPreviousLeft, queuedPreviousTop);
-                    _smoothScrollTokens.TryRemove(element, out _);
+                    // The window goes on to where it was sent when its document has got another root element since (measured).
+                    if ((target is DomDocument document ? document.DocumentElement : element) is { } scroller)
+                    {
+                        var queuedPreviousLeft = GetElementScrollOffset(scroller, vertical: false);
+                        var queuedPreviousTop = GetElementScrollOffset(scroller, vertical: true);
+                        var queuedPreviousVisualPageLeft = trackVisualViewport ? GetVisualViewportPageOffset(vertical: false) : 0;
+                        var queuedPreviousVisualPageTop = trackVisualViewport ? GetVisualViewportPageOffset(vertical: true) : 0;
+                        StoreScrollOffset(scroller, targetLeft, targetTop);
+                        NotifyVisualViewportScrollIfNeeded(queuedPreviousVisualPageLeft, queuedPreviousVisualPageTop, trackVisualViewport);
+                        PendScrollEventIfMoved(scroller, queuedPreviousLeft, queuedPreviousTop);
+                        PendScrollEndEventIfMoved(scroller, queuedPreviousLeft, queuedPreviousTop);
+                    }
+
+                    _smoothScrollTokens.TryRemove(target, out _);
                 }
             });
 
@@ -206,8 +216,10 @@ public sealed partial class DomBridge
     /// host follows when the page scrolls itself -- <c>scrollTo</c>, <c>scrollIntoView</c>, a fragment
     /// navigation, a change of focus.
     /// </summary>
-    internal (double X, double Y) ViewportScroll =>
-        DocumentElement is { } root ? (GetElementScrollOffset(root, vertical: false), GetElementScrollOffset(root, vertical: true)) : (0, 0);
+    internal (double X, double Y) ViewportScroll => (PageScrollOffset(vertical: false), PageScrollOffset(vertical: true));
+
+    /// <summary>Where the page is scrolled to on an axis: at its start when it has no root element.</summary>
+    private double PageScrollOffset(bool vertical) => DocumentElement is { } root ? GetElementScrollOffset(root, vertical) : 0;
 
     /// <summary>
     /// The user scrolled the host's view of the page to (<paramref name="x"/>, <paramref name="y"/>): the
@@ -257,24 +269,31 @@ public sealed partial class DomBridge
     /// the window. <c>&lt;body onscroll&gt;</c> is the window's handler. Answering yes for nothing costs a step, answering
     /// no for a listener loses its event.
     /// </summary>
-    private bool ScrollIsHeard(DomElement scroller)
+    private bool ScrollIsHeard(DomNode scroller)
     {
-        var target = scroller.ParentNode is DomDocument document ? (DomNode)document : scroller;
+        var target = ScrollTargetOf(scroller);
         return ScrollEventTypes.Any(type => _eventDispatch.IsHeard(target, type, bubbles: target is DomDocument, composed: false));
     }
 
-    // The elements whose scroll position changed, and those whose scrolling ended, since the last frame, each
-    // once and in the order it first did: HTML's "pending scroll event targets" and CSSOM View's scrollend
-    // targets. The next frame fires scroll at the one and then scrollend at the other ("run the scroll
+    /// <summary>
+    /// What a scroll of <paramref name="scroller"/> is fired at: the element, or, when it is its document's root and so the
+    /// viewport is what scrolled, its document. That is what scrolled also when the document has another root by the time.
+    /// </summary>
+    private static DomNode ScrollTargetOf(DomNode scroller) => scroller.ParentNode as DomDocument ?? scroller;
+
+    // What changed its scroll position, and what ended scrolling, since the last frame, by what its events are
+    // fired at, each once and in the order it first did: HTML's "pending scroll event targets" and CSSOM View's
+    // scrollend targets. The next frame fires scroll at the one and then scrollend at the other ("run the scroll
     // steps"), as Chromium does in its rendering update -- not in the call that scrolled.
-    private readonly List<DomElement> _pendingScrollTargets = [];
-    private readonly List<DomElement> _pendingScrollEndTargets = [];
+    private readonly List<DomNode> _pendingScrollTargets = [];
+    private readonly List<DomNode> _pendingScrollEndTargets = [];
     private bool _scrollStepsQueued;
 
-    private void PendScrollEvent(List<DomElement> targets, DomElement element)
+    private void PendScrollEvent(List<DomNode> targets, DomNode scroller)
     {
-        if (!targets.Contains(element))
-            targets.Add(element);
+        var target = ScrollTargetOf(scroller);
+        if (!targets.Contains(target))
+            targets.Add(target);
 
         if (_scrollStepsQueued)
             return;
@@ -292,6 +311,10 @@ public sealed partial class DomBridge
 
     private void RunScrollSteps()
     {
+        // The page is laid out before, and what that scrolls back is no scroll of its own.
+        if (_realm is not null)
+            GetPageScrollAfterLayout(vertical: true);
+
         _scrollStepsQueued = false;
         var scrolled = _pendingScrollTargets.ToArray();
         var ended = _pendingScrollEndTargets.ToArray();
@@ -300,14 +323,14 @@ public sealed partial class DomBridge
         if (_realm is null)
             return;
 
-        foreach (var element in scrolled)
-            DispatchScrollEvent(element, "scroll");
+        foreach (var target in scrolled)
+            DispatchScrollEvent(target, "scroll");
 
-        foreach (var element in ended)
-            DispatchScrollEvent(element, "scrollend");
+        foreach (var target in ended)
+            DispatchScrollEvent(target, "scrollend");
     }
 
-    private void CancelSmoothScroll(DomElement element) => _smoothScrollTokens.TryRemove(element, out _);
+    private void CancelSmoothScroll(DomElement element) => _smoothScrollTokens.TryRemove(ScrollTargetOf(element), out _);
 
     private void PendScrollEventIfMoved(DomElement element, double previousLeft, double previousTop)
     {
@@ -328,8 +351,8 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Fires <paramref name="eventType"/> for a scroll of <paramref name="element"/>: at the element, without
-    /// bubbling, or, when it is its document's root and so the viewport is what scrolled, at its document,
+    /// Fires <paramref name="eventType"/> for a scroll at <paramref name="target"/> (<see cref="ScrollTargetOf"/>):
+    /// an element, without bubbling, or a document, whose viewport is what scrolled,
     /// bubbling to the window (CSSOM View, "run the scroll steps").
     /// </summary>
     /// <remarks>
@@ -351,12 +374,9 @@ public sealed partial class DomBridge
     /// its own document's.
     /// </para>
     /// </remarks>
-    private void DispatchScrollEvent(DomElement element, string eventType)
-    {
-        DomNode target = element.ParentNode is DomDocument document ? document : element;
+    private void DispatchScrollEvent(DomNode target, string eventType) =>
         DispatchAsScriptOfTarget(target, NewTrustedEvent(Realm, eventType, bubbles: target is DomDocument, cancelable: false,
             composed: false, InterfacePrototype(Realm, "Event")));
-    }
 
     private string ResolveScrollBehavior(DomElement element, string? requestedBehavior)
     {
@@ -380,7 +400,7 @@ public sealed partial class DomBridge
 
     private double GetVisualViewportPageOffset(bool vertical)
     {
-        var layoutOffset = GetElementScrollOffset(DocumentElement, vertical);
+        var layoutOffset = PageScrollOffset(vertical);
         return layoutOffset + GetVisualViewportExtraOffset(vertical);
     }
 
@@ -421,7 +441,10 @@ public sealed partial class DomBridge
     private void ScrollVisualViewportTo(double left, double top, string? behavior)
     {
         SetVisualViewportPageOffsets(left, top);
-        SetElementScrollOffsetsWithBehavior(DocumentElement,
+        if (DocumentElement is not { } root)
+            return;
+
+        SetElementScrollOffsetsWithBehavior(root,
             left - GetVisualViewportExtraOffset(vertical: false), top - GetVisualViewportExtraOffset(vertical: true), behavior: behavior);
     }
 
@@ -429,8 +452,8 @@ public sealed partial class DomBridge
     {
         var oldPageLeft = GetVisualViewportPageOffset(vertical: false);
         var oldPageTop = GetVisualViewportPageOffset(vertical: true);
-        var layoutLeft = GetElementScrollOffset(DocumentElement, vertical: false);
-        var layoutTop = GetElementScrollOffset(DocumentElement, vertical: true);
+        var layoutLeft = PageScrollOffset(vertical: false);
+        var layoutTop = PageScrollOffset(vertical: true);
 
         if (left.HasValue)
         {

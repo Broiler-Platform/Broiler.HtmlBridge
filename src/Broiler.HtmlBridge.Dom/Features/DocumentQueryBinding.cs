@@ -27,7 +27,7 @@ internal static class DocumentQueryBinding
     public static JsValue GetElementById(IDocumentQueryHost host, in JsCall call)
     {
         var id = call.Length > 0 ? call.Realm.ToJsString(call[0]) : string.Empty;
-        var found = DomBridgeUtils.FindInTree(host.DocumentElement, el => el.Id == id);
+        var found = host.DocumentElement is { } root ? DomBridgeUtils.FindInTree(root, el => el.Id == id) : null;
         return found != null ? host.ToJsObject(found) : JsValue.Null;
     }
 

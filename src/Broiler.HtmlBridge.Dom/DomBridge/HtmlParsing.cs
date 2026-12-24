@@ -11,7 +11,7 @@ namespace Broiler.HtmlBridge;
 /// facade under the 750-line guideline: initial HTML/doctype ingestion and inline-style parsing.
 /// <see cref="ParseHtml"/> rebuilds the canonical document from an HTML string (clearing prior
 /// runtime state, parsing the doctype, running the shared tree builder and reparenting into
-/// <c>DocumentElement</c>); <see cref="DomBridgeUtils.ParseStyle"/> / <see cref="DomBridgeUtils.IsAcceptableInlineValue"/> apply
+/// <c>_parsedRoot</c>); <see cref="DomBridgeUtils.ParseStyle"/> / <see cref="DomBridgeUtils.IsAcceptableInlineValue"/> apply
 /// the shared CSS declaration-validation error recovery to inline <c>style</c> values. Pure
 /// partial-class relocation — no signature, accessibility, or logic change.
 /// </summary>
@@ -58,7 +58,7 @@ public sealed partial class DomBridge
         // The shared WHATWG-aligned tokenizer and tree builder parse into a document of their own. Its
         // <!DOCTYPE> node (name plus PUBLIC/SYSTEM identifiers) is moved across from there, and its <html>
         // element stays behind: that element's children and attributes are carried into the persistent
-        // DocumentElement below. The doctype goes first, before DocumentElement is appended, because a
+        // _parsedRoot below. The doctype goes first, before _parsedRoot is appended, because a
         // canonical DomDocument requires doctype-before-element.
         var parsed = HtmlDocumentParser.ParseDocument(html, document: null, NavigationParseOptions);
         var docElement = parsed.Document.DocumentElement ??
@@ -76,40 +76,40 @@ public sealed partial class DomBridge
 
         if (parsed.Document.DocumentType is { } doctype)
             _document.AppendChild(doctype);
-        ClearChildren(DocumentElement);
+        ClearChildren(_parsedRoot);
         // Reparent ALL children (raw ChildNodes) so any
         // text/comment nodes directly under the parsed <html> survive — no-op on the old
         // homogeneous tree where every child was an element.
         foreach (var child in docElement.ChildNodes.ToArray())
         {
-            DocumentElement.AppendChild(child);
+            _parsedRoot.AppendChild(child);
         }
 
-        // Copy attributes from the parsed <html> element to DocumentElement
+        // Copy attributes from the parsed <html> element to _parsedRoot
         // so that attributes like lang="en", dir="rtl", etc. are preserved
         // during serialization.
         if (!string.IsNullOrEmpty(docElement.Id))
-            DocumentElement.Id = docElement.Id;
+            _parsedRoot.Id = docElement.Id;
         if (!string.IsNullOrEmpty(docElement.ClassName))
-            DocumentElement.ClassName = docElement.ClassName;
+            _parsedRoot.ClassName = docElement.ClassName;
         foreach (var attribute in docElement.Attributes.Values)
-            SetAttr(DocumentElement, attribute.QualifiedName, attribute.Value);
+            SetAttr(_parsedRoot, attribute.QualifiedName, attribute.Value);
         foreach (var kv in InlineStyle(docElement))
-            InlineStyle(DocumentElement)[kv.Key] = kv.Value;
+            InlineStyle(_parsedRoot)[kv.Key] = kv.Value;
 
 
-        // Connect DocumentElement to the canonical document (after the doctype) so that
+        // Connect _parsedRoot to the canonical document (after the doctype) so that
         // document.firstChild works and structural pseudo-classes correctly detect the document
         // root boundary.
-        if (!_document.ChildNodes.Contains(DocumentElement))
-            _document.AppendChild(DocumentElement);
+        if (!_document.ChildNodes.Contains(_parsedRoot))
+            _document.AppendChild(_parsedRoot);
 
         // The shadow roots the tree builder attached are real ones on real hosts, and the pass that
         // confines a shadow tree's own style rules to that tree is skipped outright for a document
         // that has never attached one — a flag only attachShadow() used to set, and which the
         // post-parse pass this replaces set as it attached. Asking the finished tree once is
         // strictly less work than that walk-plus-attach was.
-        foreach (var tree in GetDescendantShadowRoots(DocumentElement))
+        foreach (var tree in GetDescendantShadowRoots(_parsedRoot))
         {
             _hasShadowRoots = true;
             // What its slots got came with the page, and is no change (DomBridge/Slots.cs).

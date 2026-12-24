@@ -261,13 +261,16 @@ public sealed partial class DomBridge
     /// <remarks>
     /// The same walk <c>elementFromPoint</c> makes, without its viewport bounds: a point further down
     /// than the viewport is tall is on the page once the page is scrolled. A point on no element is on
-    /// the document's root element.
+    /// the document's root element. There is none, and so nothing here, once a listener has taken that out.
     /// </remarks>
     private List<InputHit> HitTestLevels(PointerInput input)
     {
-        var shifts = Shifts.AsDrawn(this, input.ScrollX, input.ScrollY);
         var levels = new List<InputHit>();
-        var target = TopmostElementAt(DocumentElement, input.X, input.Y, shifts);
+        if (DocumentElement is not { } root)
+            return levels;
+
+        var shifts = Shifts.AsDrawn(this, input.ScrollX, input.ScrollY);
+        var target = TopmostElementAt(root, input.X, input.Y, shifts);
         DomElement? frame = null;
         var intoDocument = Affine.Identity;
 
