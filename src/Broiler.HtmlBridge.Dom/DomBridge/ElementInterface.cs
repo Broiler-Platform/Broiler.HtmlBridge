@@ -461,27 +461,17 @@ public sealed partial class DomBridge
         // The realm's, in this position, since that module reads a JsCall now.
         _formControl.InstallHtmlElementMembers(target, element);
 
-        // style — ElementCSSInlineStyle. Assigning a string sets cssText rather than replacing the
-        // object, which is why the setter is here and not a plain data property.
+        // style — ElementCSSInlineStyle. Assigning to it sets cssText rather than replacing the
+        // object, which is why the setter is here and not a plain data property. So null, which is no
+        // declaration, clears it.
         Realm.DefineAccessor(target, "style",
             (in call) => InlineStyleFor(element(in call, "style")),
             (in call) =>
             {
-                // The receiver is resolved before the value is looked at, as it was when the engine
-                // frame carried the string test inside the callee: assigning a non-string to the
-                // setter with a receiver that is not an element still raises the TypeError.
+                // The receiver is resolved before the value is looked at: a receiver that is not an
+                // element raises the TypeError whatever is assigned.
                 var styled = element(in call, "style");
-
-                // Only a string right-hand side acts — a quirk preserved verbatim from the bridge's
-                // original element.style setter, and the reason StyleDeclarationBinding keeps its
-                // string-typed overload beside the cssText one that stringifies anything.
-                if (call.Length > 0 && call[0].IsString)
-                {
-                    Dom.Features.StyleDeclarationBinding.SetInlineStyleCssText(
-                        this, styled, InlineStyleMutation(styled), call[0].AsString!);
-                }
-
-                return JsValue.Undefined;
+                return Dom.Features.StyleDeclarationBinding.InlineSetCssText(this, styled, InlineStyleMutation(styled), in call);
             });
 
         // dataset — HTMLOrSVGElement's live DOMStringMap over the data-* attributes.

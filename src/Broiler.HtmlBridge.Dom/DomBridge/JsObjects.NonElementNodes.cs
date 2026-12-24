@@ -556,8 +556,7 @@ public sealed partial class DomBridge
                 (in _) => JsValue.String(SerializeChildrenToHtml(shadowRoot)),
                 (in call) =>
                 {
-                    var html = call.Length > 0 ? call.Realm.ToJsString(call[0]) : string.Empty;
-                    SetShadowRootInnerHtml(shadowRoot, html);
+                    SetShadowRootInnerHtml(shadowRoot, StringNullAsEmpty(in call));
                     return JsValue.Undefined;
                 });
         }

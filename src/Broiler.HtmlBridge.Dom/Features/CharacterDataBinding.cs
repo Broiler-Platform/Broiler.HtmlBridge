@@ -60,7 +60,7 @@ internal static class CharacterDataBinding
     public static JsValue SetData(ICharacterDataHost host, DomNode node, in JsCall call)
     {
         if (DomBridgeUtils.IsText(node) || DomBridgeUtils.IsComment(node))
-            host.SetCharacterData(node, call.Length > 0 ? call.Realm.ToJsString(call[0]) : string.Empty);
+            host.SetCharacterData(node, DomBridgeUtils.StringNullAsEmpty(in call));
         return JsValue.Undefined;
     }
 

@@ -155,8 +155,9 @@ internal static class NodeAccessorsBinding
     {
         // ToJsString, not the handle's rendering: assigning an object here must run that object's own
         // toString, which is the coercion a page observes and the engine's own `ToString()` performed.
+        // It is a nullable DOMString, so null empties the node, and so does undefined.
         if (DomBridgeUtils.IsText(node) || DomBridgeUtils.IsComment(node))
-            host.SetCharacterData(node, call.Length > 0 ? call.Realm.ToJsString(call[0]) : string.Empty);
+            host.SetCharacterData(node, call.Length > 0 && !call[0].IsNullish ? call.Realm.ToJsString(call[0]) : string.Empty);
         return JsValue.Undefined;
     }
 
@@ -167,8 +168,8 @@ internal static class NodeAccessorsBinding
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b><c>textContent</c> is a nullable <c>DOMString</c>, which is why this is not
-    /// <see cref="SetNodeValue"/>'s coercion.</b> WebIDL turns JavaScript <c>null</c> and <c>undefined</c>
+    /// <b><c>textContent</c> is a nullable <c>DOMString</c>, as <see cref="SetNodeValue"/>'s member is.</b>
+    /// WebIDL turns JavaScript <c>null</c> and <c>undefined</c>
     /// into IDL null before anything is converted, and the setter treats null as the empty string: a
     /// text node's data becomes <c>""</c> and an element is left with no children. Coercing first, as
     /// every <c>textContent</c> setter here used to, wrote the string <c>"null"</c> instead.

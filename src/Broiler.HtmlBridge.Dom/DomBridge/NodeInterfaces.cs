@@ -169,6 +169,7 @@ public sealed partial class DomBridge
             Realm.DefineAccessor(handle, "src",
                 (in _) => Dom.Features.ElementReflectionBinding.GetSrc(this, element),
                 (in call) => Dom.Features.ElementReflectionBinding.SetSrc(element, in call));
+            DefineCrossOrigin(handle, element);
 
             foreach (var (idlName, attrName) in ScriptReflectedAttributes)
             {
@@ -217,7 +218,7 @@ public sealed partial class DomBridge
                 // over the handle the wrapper arrived as, and `obj` is not involved.
                 Realm.DefineAccessor(handle, dimName,
                     (in call) => ImageDimension(element, dimName),
-                    (in call) => Dom.Features.ElementReflectionBinding.SetReflectedDimension(dimName, element, in call));
+                    (in call) => SetImageDimension(element, dimName, in call));
             }
 
             // .src — a reflected URL, resolved against the page URL exactly as on <script>/<a>/<link>.

@@ -155,7 +155,7 @@ public sealed partial class DomBridge
     private void InstallPopoverMembers(JsValue target, Dom.Features.JsElementSource element)
     {
         // popover reflects its attribute's state: absent null, empty or "auto" -> "auto", "hint", anything else
-        // -> "manual" (measured); null removes it.
+        // -> "manual" (measured); null and undefined remove it.
         Realm.DefineAccessor(target, "popover",
             (in call) => PopoverStateOf(element(in call, "popover")) switch
             {
@@ -167,7 +167,7 @@ public sealed partial class DomBridge
             (in call) =>
             {
                 var popover = element(in call, "popover");
-                if (call.Length == 0 || call[0].IsNull)
+                if (call.Length == 0 || call[0].IsNullish)
                     RemoveAttr(popover, "popover");
                 else
                     SetAttr(popover, "popover", call.Realm.ToJsString(call[0]));

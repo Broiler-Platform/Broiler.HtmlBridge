@@ -75,11 +75,13 @@ public class FileInputTests
 
     /// <summary>
     /// A <c>FormData</c> of the form holds the input's own <c>File</c> objects, whose bytes a script reads;
-    /// an input with nothing chosen gives the empty file. <c>value = ""</c> clears the choice and anything
-    /// else throws Chromium's <c>InvalidStateError</c>.
+    /// an input with nothing chosen gives the empty file. <c>value = ""</c> clears the choice, as <c>null</c> does,
+    /// and anything else throws Chromium's <c>InvalidStateError</c>.
     /// </summary>
-    [Fact]
-    public void TheChosenFilesAreTheFormsAndScriptsFiles()
+    [Theory]
+    [InlineData("''")]
+    [InlineData("null")]
+    public void TheChosenFilesAreTheFormsAndScriptsFiles(string nothing)
     {
         using var session = Start(string.Empty);
         session.SettleLoadWindow();
@@ -91,7 +93,7 @@ public class FileInputTests
             "note(fd.get('one') === one.files[0]);" +
             "one.files[0].text().then(function (t) { note('text ' + t);" +
             "  try { one.value = 'x'; } catch (e) { note(e.name + ': ' + e.message); }" +
-            "  one.value = ''; note('cleared ' + one.files.length + ' ' + JSON.stringify(one.value)); });" +
+            "  one.value = " + nothing + "; note('cleared ' + one.files.length + ' ' + JSON.stringify(one.value)); });" +
             "})()");
 
         Assert.Equal(

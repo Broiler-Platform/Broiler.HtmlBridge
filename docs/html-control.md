@@ -137,6 +137,14 @@ and where the fix would go.
   and the markup a host renders then marks none -- which is also what a select with nothing marked looks
   like, whose first option is selected. A host that draws its own drop-down shows the first option;
   Chromium draws the select blank. The markup needs a way to say "none".
+- **What `element.style` still takes and says otherwise**, measured. A value that is not valid is ignored where
+  Broiler.CSS.Dom knows what the property takes (`CssDeclarationValidator`), and declared elsewhere, as with
+  `color = 'nocolor'`. A shorthand and its longhands are kept side by side, so `marginTop = null` takes nothing away
+  from `margin = '1px'`. A value is said as it was written, `RED`, and not in Chromium's form. And what is no
+  property, such as `style.foo` or `style['--x']`, gets into the `style` attribute.
+- **The numbers of `progress`, `meter` and `li`.** Their `value` is the text of the attribute, so it is `"50"` and not
+  `50`, and `null` is written as the word. `max`, `min`, `low`, `high`, `optimum` and `position` are missing, so
+  `progress.max = 100` is lost.
 - **What some markup becomes.** Nothing of the markup that a script puts into an element or writes gets lost
   (`DomBridgeUtils.TryParseFragment`), but the parser, which is Broiler.DOM's, makes something else of it than
   Chromium in places, measured, and so it does of a page's own. A row or a cell that is in no table keeps its tag,
