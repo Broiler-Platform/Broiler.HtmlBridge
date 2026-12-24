@@ -14,7 +14,8 @@ namespace Broiler.HtmlBridge;
 /// <c>autofocus</c> attribute that comes into the page (DomBridge/Autofocus.cs); and options added to or taken
 /// out of a select, or their <c>selected</c> attribute, or the select's <c>multiple</c>, which change which of
 /// them are selected (DomBridge/SelectState.cs); and an attribute of a style sheet's element, which can turn the
-/// sheet on or off, or have it replaced by another one (DomBridge/StyleSheetSets.cs).
+/// sheet on or off, or have it replaced by another one (DomBridge/StyleSheetSets.cs); and a link to a style sheet that comes
+/// into a document, which loads that (DomBridge/LinkLoads.cs).
 /// </summary>
 public sealed partial class DomBridge
 {
@@ -42,6 +43,7 @@ public sealed partial class DomBridge
                     OnDetailsAdded(added);
                     AddAutofocusCandidates(added);
                     QueueFrameLoadsIn(added);
+                    QueueLinkLoadsIn(added);
                 }
 
                 OnSelectChildListMutation(record);

@@ -72,11 +72,15 @@ public class ReplacedStyleSheetTests
         { Style, "sheetOf(s).deleteRule(0); on(); s.remove(); head.append(s);", "a", "#a" },
         { Style, "s.disabled = true; s.remove(); if (s.disabled) head.append(s);", "", "" },
         { "", "var d = box('<p><style>#b{display:flex}</style></p>'); edit(d.querySelector('style')); document.body.prepend(d);", "b", "#b" },
+        { Style, "edit(s); document.body.moveBefore(s, null);", "a", "#a" },
+        { "", "var h = document.getElementById('a'), r = h.attachShadow({ mode: 'open' }); r.innerHTML = '<style>:host{display:flex}</style>'; r.firstChild.disabled = true; on(); document.body.append(h);", "a", "" },
 
         // It stays if nothing gives the element another sheet.
         { Link, "edit(l); l.href = '/a.css'; l.rel = 'stylesheet';", "ac", "#c #a" },
         { Link, "edit(l); l.media = 'all'; l.title = 'x'; l.setAttribute('data-x', '');", "ac", "#c #a" },
         { Link, "edit(l); var b = document.createElement('base'); b.href = '/other/'; head.prepend(b); l.setAttribute('href', '/a.css');", "ac", "#c #a" },
+        { Link, "edit(l); document.body.moveBefore(l, null);", "ac", "#c #a" },
+        { $"<x-m id=\"m\">{Link}</x-m>", "edit(l); var x = box(''); document.body.append(x); customElements.define('x-m', class extends HTMLElement { disconnectedCallback() { document.body.moveBefore(x, null); } }); head.moveBefore(document.getElementById('m'), null);", "ac", "#c #a" },
         { Style, "edit(s); s.media = 'all'; s.id = 'x';", "ac", "#c #a" },
         { Style, "edit(s); head.prepend(document.createElement('style')); head.append('text');", "ac", "|#c #a" },
         { "<style id=\"s\"></style>", "edit(s); s.textContent = ''; s.innerHTML = '';", "c", "#c" },

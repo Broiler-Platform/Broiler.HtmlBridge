@@ -165,6 +165,11 @@ and where the fix would go.
 - **What the scripts of a frame in a frame have drawn.** The renderer is handed what the page's own frames have
   become (`ProjectScriptedFrameDocuments`, `DomBridge/Serialization.Rendering.cs`), and what `srcdoc` frames in them
   have. A frame in a frame that has a `src` it reads anew, as it was served.
+- **What else says that it is loaded**, measured. Of what a `<link>` loads, style sheets alone say so, also those that
+  it only preloads (`DomBridge/LinkLoads.cs`): in Chromium a preloaded script, a `modulepreload`, a `prefetch` and a
+  `<style>` get a `load` as well. A link in the markup is told once the document has had its `DOMContentLoaded`, and
+  there as soon as its sheet has come. What waits for one by a promise in a frame that is loading goes on after the
+  `load` of the frame, and there before it. And here a sheet is loaded and applied whatever `type` its link has.
 - **How deep frames go.** Chromium loads each frame in tasks of its own, and stops at a thousand of them in a page.
   Here the frames of a document load one inside the other before its `load`, so they also stop at 32 documents, and a
   document whose frames go on adding others or navigating without an end gets its `load` after twenty rounds of them
@@ -249,10 +254,10 @@ and where the fix would go.
   tree of a `<template shadowrootmode>` with the document it was parsed in, so the bridge is not told of a
   change in it: a field in one that is removed loses the focus with no `blur`, one that is disabled keeps
   it, a `<details>` in one opens without a `toggle` and without closing the others with its `name`, the
-  styles in one stay as they are when the text of its `<style>` changes or that is taken out, there is no
-  `slotchange` when a slot in one comes, goes or gets another `name`, and a component that comes into one or
-  leaves it does not hear of that. In a component made by a script all of this is right. Broiler.DOM has the
-  fix, unreleased.
+  styles in one stay as they are when the text of its `<style>` changes, its `<link>` gets another address or
+  either is taken out, there is no `slotchange` when a slot in one comes, goes or gets another `name`, and a
+  component that comes into one or leaves it does not hear of that. In a component made by a script all of this
+  is right. Broiler.DOM has the fix, unreleased.
 - **When a component is made and told.** One in the content of a `<template>`, or in a document without a
   window, is made there, and one that has been moved about outside the document is made at once; in Chromium
   they wait until they come into the page. A component is told in the middle of a call such as `append()` that

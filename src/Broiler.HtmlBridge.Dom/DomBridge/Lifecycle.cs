@@ -316,7 +316,7 @@ public sealed partial class DomBridge
         {
             // Stylesheet links first: HTML blocks the document's load event on its render-blocking
             // sheets, so by the time anything below runs their `load` events have already fired.
-            FireDescendantStylesheetLinkLoads(htmlEl);
+            LoadLinksOf(_document);
             LoadFramesOf(_document);
             FireInlineSvgRootLoads(htmlEl);
         }
