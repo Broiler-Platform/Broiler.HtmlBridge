@@ -455,27 +455,132 @@ public class StuckAndAnchoredPressTests
     }
 
     /// <summary>
-    /// A menu that gets its width from both sides of its button, or another one from a place to fall back to, is still placed
-    /// by the bridge when there is something in it, as the engine does not lay that out twice. The markup has it where it is
-    /// on a page that is not scrolled, and says on which axes it goes with its anchor from there.
+    /// Where a menu is and how large the markup leaves to the renderer, which knows the button once it has laid the page out:
+    /// also one with something in it, that is as wide as the button or has another size in another place. Only an
+    /// <c>@position-try</c> rule with a limit for the size is still tried by the bridge. The markup has the menu where it is
+    /// on a page that is not scrolled then, and says on which axes it goes with its anchor from there.
     /// </summary>
     [Theory]
-    [InlineData("top: anchor(bottom); left: anchor(left); right: anchor(right)", true, "x y", "left: calc(70px + 30px) top: calc(240px + 400px)")]
-    [InlineData("top: 30px; left: anchor(left); right: anchor(right)", true, "x", "left: calc(70px + 30px) top: 30px")]
-    [InlineData("top: anchor(bottom); left: anchor(left); width: 200px; position-try-fallbacks: --narrow", true, "x y", "left: calc(70px + 30px) top: calc(240px + 400px)")]
-    [InlineData("position: absolute; top: anchor(bottom); left: anchor(left); right: anchor(right)", true, "x y", "left: 100px top: 640px")]
-    [InlineData("top: anchor(bottom); left: anchor(left); right: anchor(right)", false, null, "")]
-    [InlineData("top: anchor(bottom); left: anchor(left); width: 200px; position-try-fallbacks: flip-block", true, null, "")]
-    [InlineData("position-area: bottom", true, null, "")]
-    public void AMenuThatTheBridgeStillPlaces(string style, bool hasContent, string? axes, string place)
+    [InlineData("top: anchor(bottom); left: anchor(left); right: anchor(right)", true)]
+    [InlineData("top: anchor(bottom); left: anchor(left); right: anchor(right)", false)]
+    [InlineData("top: 30px; left: anchor(left); right: anchor(right)", true)]
+    [InlineData("position: absolute; top: anchor(bottom); left: anchor(left); right: anchor(right)", true)]
+    [InlineData("position-area: bottom", true)]
+    [InlineData("position-area: bottom; width: anchor-size(width)", true)]
+    [InlineData("position-area: bottom; min-width: anchor-size(width); max-height: calc(3 * anchor-size(height))", true)]
+    [InlineData("top: anchor(bottom); left: anchor(left); inline-size: anchor-size(inline)", true)]
+    [InlineData("top: 30px; left: 30px; width: anchor-size(width)", true)]
+    [InlineData("top: anchor(bottom); left: anchor(left); width: 200px; position-try-fallbacks: flip-block", true)]
+    [InlineData("top: anchor(bottom); left: anchor(left); width: 200px; position-try-fallbacks: --narrow", true)]
+    [InlineData("top: anchor(bottom); left: anchor(left); width: 200px; position-try-fallbacks: --limited", true, "x y", "left: calc(70px + 30px) top: calc(240px + 400px)")]
+    [InlineData("top: 30px; left: anchor(left); width: 200px; position-try-fallbacks: --limited", true, "x", "left: calc(70px + 30px) top: 30px")]
+    [InlineData("position: absolute; top: anchor(bottom); left: anchor(left); width: 200px; position-try-fallbacks: --limited", true, "x y", "left: 100px top: 640px")]
+    [InlineData("top: anchor(bottom); left: anchor(left); margin-left: anchor-size(width)", true, null, "margin-left: 120px")]
+    [InlineData("position-area: bottom; width: anchor-size(width)", false, null, "width: 120px")]
+    public void TheRendererPlacesAMenu(string style, bool hasContent, string? axes = null, string written = "")
     {
         using var page = new ComponentPage(
-            $"<button id=\"b\" style=\"anchor-name: --b\">x</button><div id=\"m\">{(hasContent ? "<b>x</b>" : "")}</div>", "b 100,600,120,40", Listening,
-            $"<style>@position-try --narrow {{ width: 100px }} #m {{ {Auto}position-anchor: --b; {style} }}</style>", size: "5000,5000");
+            $"<button id=\"b\">x</button><div id=\"m\">{(hasContent ? "<b>x</b>" : "")}</div>", "b 100,600,120,40", Listening,
+            $"<style>@position-try --narrow {{ width: 100px }} @position-try --limited {{ max-width: 100px }} #b {{ anchor-name: --a, --b }} #m {{ {Auto}position-anchor: --b; {style} }}</style>",
+            size: "5000,5000");
         page.Do("scrollTo(30, 400)");
 
         Assert.Equal(axes, InMarkup(page, "data-broiler-anchored"));
-        Assert.Equal(place, string.Join(' ', (InMarkup(page, "style") ?? "").Split("; ").Where(static part => part.StartsWith("left:") || part.StartsWith("top:")).Order()));
+        var declarations = (InMarkup(page, "style") ?? "").Split("; ").Select(static declaration => declaration.TrimEnd(';'));
+        Assert.Equal(written, string.Join(' ', declarations.Where(static declaration =>
+            declaration.Split(':')[0] is "left" or "top" or "margin-left" or "width" or "min-width" or "max-height" or "inline-size" && (declaration.Contains("px") || declaration.Contains("anchor")) && declaration != "width: 200px").Order()));
+    }
+
+    /// <summary>
+    /// A button can have several names, by a style sheet or by its <c>style</c>, and is found by each of them: where the bridge
+    /// places a menu itself, and where it has a box that scrolls contain what is placed at a button in it.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AButtonHasSeveralNames(bool inSheet)
+    {
+        const string Names = "anchor-name: --a, --b";
+        using var page = new ComponentPage(
+            $"<div id=\"s\" style=\"position: static; overflow: auto\"><button id=\"b\"{(inSheet ? "" : $" style=\"{Names}\"")}>x</button><div id=\"n\"></div></div><div id=\"m\"><b>x</b></div>",
+            "s 0,0,500,700 b 100,600,120,40", Listening,
+            $"<style>@position-try --limited {{ max-width: 100px }} #b {{ {(inSheet ? Names : "")} }} #n {{ position: absolute; position-anchor: --b; position-area: bottom }}"
+            + $" #m {{ {Auto}position-anchor: --b; top: anchor(bottom); left: anchor(left); position-try-fallbacks: --limited }}</style>", size: "5000,5000");
+
+        Assert.Equal("x y", InMarkup(page, "data-broiler-anchored"));
+        Assert.Matches("<div(?=[^>]* id=\"s\")[^>]* style=\"[^\"]*position: relative", page.Rendered);
+    }
+
+    /// <summary>
+    /// An <c>svg</c> has its size in pixels, as Broiler.HTML has its width go by its height before anything is laid out. So has
+    /// a menu with another length by its button, as a margin.
+    /// </summary>
+    [Fact]
+    public void ADrawingHasItsSizeInTheMarkup()
+    {
+        using var withMargin = new ComponentPage(
+            $"<button id=\"b\" style=\"anchor-name: --b\">x</button><div id=\"m\" style=\"{Auto}position-anchor: --b; position-area: right; width: anchor-size(width); margin-left: anchor-size(height)\"><b>x</b></div>",
+            "b 100,600,120,40", Listening, size: "5000,5000");
+        var style = InMarkup(withMargin, "style");
+        Assert.True(style?.Contains("width: 120px", StringComparison.Ordinal) == true && style.Contains("margin-left: 40px", StringComparison.Ordinal), style);
+
+        using var page = new ComponentPage(
+            "<button id=\"b\" style=\"anchor-name: --b\">x</button><svg id=\"m\" viewBox=\"0 0 40 20\"><rect width=\"40\" height=\"20\"></rect></svg>", "b 100,600,120,40", Listening,
+            $"<style>#m {{ {Auto}position-anchor: --b; position-area: right; height: anchor-size(height) }}</style>", size: "5000,5000");
+
+        Assert.Matches("<svg(?=[^>]* id=\"m\")[^>]* style=\"[^\"]*height: 40px", page.Rendered);
+    }
+
+    /// <summary>
+    /// How large a menu is between its button and an edge of the window goes by where the page is scrolled to, so the markup
+    /// says that. It keeps that size when the user scrolls on, and the pointer has to find it with that: the page is laid out
+    /// for it as it was drawn, until it is drawn anew.
+    /// </summary>
+    /// <param name="goesAlong">Whether the layout says that the menu goes with its button. Without any that does, one layout is as good as another.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheMarkupSaysWhereThePageIsScrolledTo(bool goesAlong)
+    {
+        const string Attribute = "data-broiler-page-scroll";
+        var laidOut = new List<string?>();
+        using var page = new ComponentPage(
+            "<button id=\"b\" style=\"anchor-name: --b\">x</button><div id=\"m\"><b>x</b></div>", "b 100,600,120,40 m 100,640,200,60",
+            Listening + "var changes = false; document.addEventListener('mousemove', function () { if (changes) $('m').className += 'x'; });",
+            $"<style>#m {{ {Auto}position-anchor: --b; top: anchor(bottom); left: anchor(left); bottom: 20px }}</style>",
+            size: "5000,5000", laidOut: document => laidOut.Add(document.DocumentElement?.GetAttribute(Attribute)),
+            says: (id, box) => id == "m" && goesAlong ? box with { Anchored = AnchoredPosition.InAreas(box.BorderBox, Rect("100,600,120,40"), Window, Areas["bottom span-right"]) } : box);
+        string? Drawn() => System.Text.RegularExpressions.Regex.Match(page.Rendered, $"<html[^>]* {Attribute}=\"([^\"]*)\"") is { Success: true } said ? said.Groups[1].Value : null;
+
+        Assert.Null(Drawn());
+        page.ScrollByUser(30, 400);
+        Assert.Equal("30 400", Drawn());
+
+        // Nothing has changed since, so nothing is laid out for the pointer. If it has to be, it is as it was drawn.
+        var layouts = page.Layouts;
+        page.ScrollByUser(0, 500).Move(105, 645);
+        Assert.Equal(layouts, page.Layouts);
+        using (new ComponentPage("<p>Another page has a layout thrown away.</p>"))
+            page.Move(106, 645);
+        Assert.Equal((layouts + 1, "30 400"), (page.Layouts, laidOut[^1]));
+
+        Assert.Equal("0 500", Drawn());
+        page.Move(105, 645);
+        Assert.Equal(goesAlong ? "0 500" : "30 400", laidOut[^1]);
+
+        // Once the page has changed, it will be drawn where it is then.
+        page.Do("changes = true").ScrollByUser(0, 550).Move(106, 645).Move(105, 645);
+        Assert.Equal("0 550", laidOut[^1]);
+    }
+
+    /// <summary>A page without anchors says nothing of that.</summary>
+    [Fact]
+    public void APageWithoutAnchorsDoesNotSayWhereItIsScrolledTo()
+    {
+        using var page = new ComponentPage("<dialog id=\"m\">x</dialog>", "m 100,640,200,60", Listening, size: "5000,5000");
+        page.Do("$('m').showModal(); scrollTo(30, 400)");
+
+        Assert.DoesNotContain("data-broiler-page-scroll", page.Rendered, StringComparison.Ordinal);
     }
 
     /// <summary>An attribute of the menu m in the markup that a host draws, or null.</summary>

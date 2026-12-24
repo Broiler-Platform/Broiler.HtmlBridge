@@ -490,8 +490,8 @@ public sealed partial class DomBridge
     /// <para>
     /// <b>A box that the engine places goes with its anchor</b> when a host scrolls the page, and falls back to another
     /// place where it does not fit any more. One that is fixed in the window was placed here instead, for where the page was
-    /// scrolled to, and stayed there. What is left to do here is a box with content that its insets, or a fallback, give
-    /// another size: the engine does not lay out content twice. The markup says that it goes along
+    /// scrolled to, and stayed there. What is left to do here is a box with content that a fallback gives other limits for its
+    /// size, which the engine does not take from an <c>@position-try</c> rule. The markup says that it goes along
     /// (<see cref="LetGoWithAnchor"/>).
     /// </para>
     /// <para>
@@ -523,7 +523,10 @@ public sealed partial class DomBridge
             ApplyDialogUAPositioning(elements);
             ApplyPopoverUAPositioning(elements);
             if (usesAnchors)
+            {
+                StampPageScroll(projectedRoot, drawn);
                 NameImplicitAnchors(projectedRoot);
+            }
 
             if (!drawn)
                 return;
@@ -573,6 +576,36 @@ public sealed partial class DomBridge
             if (drawn && snapshotBefore is null)
                 ClearSharedGeometrySnapshot();
         }
+    }
+
+    /// <summary>The markup's word for where the page is scrolled to (Broiler.Layout, <c>CssBox.Scroll.cs</c>).</summary>
+    private const string PageScrollAttr = "data-broiler-page-scroll";
+
+    // Where the page was scrolled to when the markup was made that a host draws, and which RenderVersion that is of.
+    private (long Version, (double X, double Y) At)? _drawnMarkup;
+
+    // The same for the layout that a geometry snapshot is taken of.
+    private (double X, double Y) _laidOutAt;
+
+    /// <summary>
+    /// Where the page was scrolled to when its markup was made for a host to draw, or null if the host has to draw it anew. A
+    /// box between its button and an edge of the window keeps the size that it was drawn with when the user scrolls, and a
+    /// press has to find it with that.
+    /// </summary>
+    private (double X, double Y)? DrawnAt => _drawnMarkup is { } drawn && drawn.Version == RenderVersion ? drawn.At : null;
+
+    /// <summary>
+    /// Has the markup say where the page is scrolled to. Nothing is moved by that, as the host scrolls the page. But the size
+    /// of a box between its anchor and an edge of the window goes by it, and so does the place that it fits in.
+    /// </summary>
+    private void StampPageScroll(DomElement projectedRoot, bool drawn)
+    {
+        if (drawn)
+            _drawnMarkup = (RenderVersion, ViewportScroll);
+
+        var (x, y) = drawn ? ViewportScroll : _laidOutAt;
+        if (x != 0 || y != 0)
+            SetAttr(projectedRoot, PageScrollAttr, FormattableString.Invariant($"{x} {y}"));
     }
 
     /// <summary>The markup's word for the axes on which a box goes with its <c>position-anchor</c> (Broiler.Layout, <c>CssBox.AnchoredPlaces.cs</c>).</summary>

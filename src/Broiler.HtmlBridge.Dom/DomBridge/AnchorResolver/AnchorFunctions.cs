@@ -160,9 +160,10 @@ public sealed partial class DomBridge
         // Skip baking for the MVP subset so the box's `width/height: anchor-size(...)` survives to
         // the engine's sizing pass (CssBox.TryApplyNativeAnchorSizing). The combined-box flag skips
         // the size bake too, so a box that also has anchor() insets keeps both halves un-baked for
-        // the engine.
+        // the engine. In the window the engine lays out a box with content at that size.
         if (hasAnchorSizeRef &&
-            !(combinedMvp || IsMvpNativeAnchorSizeBox(element, cssProps, anchorRegistry)))
+            !(combinedMvp || IsMvpNativeAnchorSizeBox(element, cssProps, anchorRegistry)
+                || _placedByBridge is not null && HasSizeByAnchorLeftToEngine(element, cssProps)))
         {
             ResolveAnchorSizeFunctions(element, cssProps, anchorRegistry);
         }
@@ -338,8 +339,8 @@ public sealed partial class DomBridge
 
         // Whether the box has no in-flow content — the engine's opposing-inset sizing and the
         // position-try fallback resize are childless-only (a childful box would need a re-flow).
-        bool childless = !ChildElements(element).Any()
-            && string.IsNullOrWhiteSpace(element.TextContent);
+        // In the window it does lay out a childful one again.
+        bool childless = IsChildless(element);
 
         // position-try is admitted only for the subset the engine's native fallback pass
         // reproduces: the @position-try rule bodies must be
@@ -347,11 +348,11 @@ public sealed partial class DomBridge
         // reproduce for its overflow test — a definite-size single-inset reposition, or a
         // childless opposing-inset auto base.
         // Otherwise the box (base + fallback) stays fully baked on the bridge path.
-        // In the window the engine tries all of them, but for one that gives a box with content another size.
+        // In the window the engine tries all of them, but for one that has limits for the size of the box.
         var forWindow = _placedByBridge is not null;
         if ((merged.ContainsKey("position-try-fallbacks") || merged.ContainsKey("position-try"))
             && !(forWindow
-                ? childless || !TriesAnotherSize(merged, positionTryRules)
+                ? childless || !TriesOtherLimits(merged, positionTryRules)
                 : NativePositionTryHandoffSupported(merged, positionTryRules, childless)))
             return false;
 
@@ -373,7 +374,7 @@ public sealed partial class DomBridge
 
         // Every anchor()/anchor-size() must be an anchor() in a physical inset; any
         // anchor-size(), or an anchor() outside left/right/top/bottom, stays baked. In the
-        // window a size by an anchor is written into the markup by itself.
+        // window a size by an anchor goes its own way (see ResolveAnchorFunctions).
         bool anyAnchorInset = false;
         foreach (var (key, value) in merged)
         {
@@ -393,11 +394,11 @@ public sealed partial class DomBridge
         // that axis; OR, for a `min-content` length, the engine sizes the box from its real
         // laid-out intrinsic width (so a childful box is fine — the size comes from layout, not
         // the inset-sizing path). An explicit length combined with opposing insets is
-        // over-constrained and stays baked; in the window the engine has such a box keep it.
+        // over-constrained and stays baked. In the window the engine knows what to do with all of them.
         bool OpposingAxisSizable(bool childless, string? length) =>
-            (childless && IsAutoLength(length))
-            || IsEngineSizedIntrinsic(length)
-            || (forWindow && !IsAutoLength(length));
+            forWindow
+            || (childless && IsAutoLength(length))
+            || IsEngineSizedIntrinsic(length);
         if (HasInset(merged, "left") && HasInset(merged, "right")
             && !OpposingAxisSizable(childless, merged.GetValueOrDefault("width")))
             return false;
@@ -442,15 +443,47 @@ public sealed partial class DomBridge
         return true;
     }
 
-    /// <summary>Whether one of the <c>@position-try</c> rules that a box falls back to gives it another size.</summary>
-    private static bool TriesAnotherSize(
+    /// <summary>
+    /// Whether one of the <c>@position-try</c> rules that a box falls back to gives it a size that the engine does not take
+    /// from there: it knows a <c>width</c> and a <c>height</c>, and neither their limits nor their other names.
+    /// </summary>
+    private static bool TriesOtherLimits(
         Dictionary<string, string> merged, Dictionary<string, IReadOnlyDictionary<string, string>>? positionTryRules) =>
         positionTryRules is not null &&
         PositionTryRule.ParseFallbackList(merged.GetValueOrDefault("position-try-fallbacks") ?? merged.GetValueOrDefault("position-try") ?? "")
             .SelectMany(static fallback => fallback.Split(' '))
             .Any(name => positionTryRules.TryGetValue(name, out var rule) && rule.Keys.Any(static property =>
-                property.EndsWith("width", StringComparison.OrdinalIgnoreCase) || property.EndsWith("height", StringComparison.OrdinalIgnoreCase) ||
-                property.EndsWith("-size", StringComparison.OrdinalIgnoreCase)));
+                IsSizeOrLimit(property) && property.Contains('-')));
+
+    /// <summary>
+    /// Whether <paramref name="element"/> has content, which the engine lays out again once it knows the anchor, and all that
+    /// it has from an <c>anchor-size()</c> is a size or a limit of one. It can be a margin as well, for example, which the
+    /// engine does not take from there. An <c>&lt;svg&gt;</c> gets its width from its height before that, when its box is
+    /// made (Broiler.HTML's <c>LayoutTreeBuilder</c>), and so has to have it in pixels.
+    /// </summary>
+    private bool HasSizeByAnchorLeftToEngine(DomElement element, Dictionary<string, string> cssProps)
+    {
+        if (IsChildless(element) || element.LocalName.Equals("svg", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        foreach (var (property, value) in BakedInlineStyle(element))
+        {
+            if (IsAnother(property, value))
+                return false;
+        }
+
+        return !cssProps.Any(static declaration => IsAnother(declaration.Key, declaration.Value));
+
+        static bool IsAnother(string property, string value) =>
+            !IsSizeOrLimit(property) && value.Contains("anchor-size(", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsSizeOrLimit(string property) =>
+        property.ToLowerInvariant() is "width" or "min-width" or "max-width" or "height" or "min-height" or "max-height"
+            or "inline-size" or "min-inline-size" or "max-inline-size" or "block-size" or "min-block-size" or "max-block-size";
+
+    private bool IsChildless(DomElement element) =>
+        !ChildElements(element).Any() && string.IsNullOrWhiteSpace(element.TextContent);
 
     /// <summary>
     /// Whether an anchor()-inset box's <c>position-try</c> is the subset the engine's native

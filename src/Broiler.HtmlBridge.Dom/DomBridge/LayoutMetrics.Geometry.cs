@@ -161,8 +161,10 @@ public sealed partial class DomBridge
     // that publishing it is a single reference write. Frame actions can run a geometry query on a
     // ThreadPool thread, and a snapshot paired with another build's key is precisely a stale read —
     // the failure this whole cache has to be incapable of. See AcquireSharedGeometrySnapshot.
+    /// <param name="LaidOutAt">Where the page was scrolled to, if any of its boxes goes with an anchor.</param>
     private sealed record RetainedGeometry(
         LayoutSnapshotKey Key,
+        (double X, double Y)? LaidOutAt,
         IReadOnlyDictionary<DomElement, BoxGeometry> Snapshot);
 
     private RetainedGeometry? _retainedGeometry;
@@ -205,14 +207,25 @@ public sealed partial class DomBridge
     /// with no key field moving — which is why scroll offsets, the one input deliberately excluded, are
     /// argued for at <see cref="RuntimeValue{T}"/> rather than assumed.
     /// </para>
+    /// <para>
+    /// One of them counts on a page with anchored boxes: where the page itself was scrolled to when a host drew it
+    /// (<see cref="DrawnAt"/>). Scrolling it lays nothing out; drawing it anew somewhere else does.
+    /// </para>
     /// </remarks>
     private IReadOnlyDictionary<DomElement, BoxGeometry> AcquireSharedGeometrySnapshot()
     {
-        if (_retainedGeometry is { } retained && retained.Key == CurrentLayoutSnapshotKey())
+        var drawnAt = DrawnAt;
+        if (_retainedGeometry is { } retained && retained.Key == CurrentLayoutSnapshotKey()
+            && (drawnAt is null || retained.LaidOutAt is not { } at || at == drawnAt))
+        {
             return retained.Snapshot;
+        }
 
+        _laidOutAt = drawnAt ?? ViewportScroll;
+        var laidOutAt = _laidOutAt;
         var snapshot = BuildSharedGeometrySnapshot();
-        _retainedGeometry = new RetainedGeometry(CurrentLayoutSnapshotKey(), snapshot);
+        var hasAnchored = snapshot.Values.Any(static box => box.Anchored is not null);
+        _retainedGeometry = new RetainedGeometry(CurrentLayoutSnapshotKey(), hasAnchored ? laidOutAt : null, snapshot);
         return snapshot;
     }
 

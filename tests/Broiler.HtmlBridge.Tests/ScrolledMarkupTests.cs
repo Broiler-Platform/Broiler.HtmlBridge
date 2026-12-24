@@ -216,13 +216,13 @@ public class ScrolledMarkupTests
 
     /// <summary>
     /// What the engine does not place by its anchor, the page that is drawn does, in pixels: beside where the anchor is
-    /// scrolled to, and on the other side of it when there is no room there. That is a box with something in it that is as
-    /// wide as its anchor.
+    /// scrolled to, and on the other side of it when there is no room there. That is a box with something in it that a place
+    /// to fall back to gives a limit for its size.
     /// </summary>
     [Theory]
-    [InlineData(300, "top: anchor(bottom); left: anchor(left); right: anchor(right); width: auto", "320px 50px", "120px 20px")]
-    [InlineData(300, "top: calc(anchor(bottom) + 5px); left: anchor(left); right: anchor(right); width: auto", "calc(320px + 5px) 50px", "calc(120px + 5px) 20px")]
-    [InlineData(940, "top: anchor(bottom); left: anchor(left); right: anchor(right); width: auto; position-try-fallbacks: --above", "960px 50px", "680px 20px")]
+    [InlineData(300, "top: anchor(bottom); left: anchor(left); position-try-fallbacks: --above-low", "320px 50px", "120px 20px")]
+    [InlineData(300, "top: calc(anchor(bottom) + 5px); left: anchor(left); position-try-fallbacks: --above-low", "calc(320px + 5px) 50px", "calc(120px + 5px) 20px")]
+    [InlineData(940, "top: anchor(bottom); left: anchor(left); position-try-fallbacks: --above-low", "960px 50px", "680px 20px")]
     public void WhatThePageHasPlacedByAnAnchorGoesWithIt(int anchorTop, string placed, string atRest, string scrolled)
     {
         using var page = AnchoredInAScrolledBox(anchorTop, placed, "<b>x</b>");
@@ -242,6 +242,8 @@ public class ScrolledMarkupTests
     [InlineData(940, "top: anchor(bottom); left: anchor(left); position-try-fallbacks: --above", "<b>x</b>")]
     [InlineData(300, "top: anchor(bottom); left: anchor(left); right: anchor(right)", "<b>x</b>")]
     [InlineData(300, "top: anchor(bottom); left: anchor(left); right: anchor(right); width: auto", "")]
+    [InlineData(300, "top: anchor(bottom); left: anchor(left); right: anchor(right); width: auto", "<b>x</b>")]
+    [InlineData(940, "top: anchor(bottom); left: anchor(left); right: anchor(right); width: auto; position-try-fallbacks: --above", "<b>x</b>")]
     public void WhatTheEnginePlacesByAnAnchorIsLeftToIt(int anchorTop, string placed, string content)
     {
         using var page = AnchoredInAScrolledBox(anchorTop, placed, content);
@@ -254,7 +256,7 @@ public class ScrolledMarkupTests
     private static ComponentPage AnchoredInAScrolledBox(int anchorTop, string placed, string content) => Page(
         $"<div id=\"b\" style=\"overflow: hidden; position: static\"><button id=\"a\" style=\"position: static; anchor-name: --a\">x</button><div id=\"fill\" style=\"position: static\"></div></div><div id=\"m\">{content}</div>",
         $"b 0,100,400,300 a 50,{anchorTop},100,20 fill 0,100,900,2000",
-        head: $"<style>#m {{ position: fixed; position-anchor: --a; width: 50px; height: 60px; {placed} }} @position-try --above {{ top: auto; bottom: anchor(top) }}</style>");
+        head: $"<style>#m {{ position: fixed; position-anchor: --a; width: 50px; height: 60px; {placed} }} @position-try --above {{ top: auto; bottom: anchor(top) }} @position-try --above-low {{ top: auto; bottom: anchor(top); max-height: 100px }}</style>");
 
     /// <summary>The copy that a view transition animates of something in a scrolled box starts over that, where the user sees it, and so does that of what is anchored to it.</summary>
     [Fact]
