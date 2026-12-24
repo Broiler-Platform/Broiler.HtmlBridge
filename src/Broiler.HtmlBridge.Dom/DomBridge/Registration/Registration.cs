@@ -125,6 +125,7 @@ public sealed partial class DomBridge
         var realm = _realm = AdoptRealm(
             context,
             RealmOptionsFor(Csp));
+        _proxyBuiltIns = new Dom.Features.ProxyBuiltIns(realm);
 
         // EventTarget.prototype's three methods, routed by receiver
         // (DomBridge/Events.cs). First, because every wrapper registration below asks

@@ -312,6 +312,9 @@ public sealed partial class DomBridge
         return candidates;
     }
 
+    // What a computed style is built with, taken from the realm before a script of the page can replace it.
+    private Dom.Features.ProxyBuiltIns? _proxyBuiltIns;
+
     // The getComputedStyle result object is built by the StyleDeclarationBinding
     // feature module; the bridge still produces the engine-cascaded computed map here. The name keeps
     // saying "object" because that is what it builds — the JSEAL handle is over the realm's own object,
@@ -334,7 +337,7 @@ public sealed partial class DomBridge
             ApplyUserAgentDefaultsToComputedStyle(element, map);
         }
 
-        return Dom.Features.StyleDeclarationBinding.BuildComputedDeclaration(Realm, map);
+        return Dom.Features.StyleDeclarationBinding.BuildComputedDeclaration(Realm, _proxyBuiltIns!, map);
     }
 
     private Dictionary<string, string> BuildComputedStyleMap(DomElement? element, string? pseudoElement = null)
