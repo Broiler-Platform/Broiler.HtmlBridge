@@ -50,12 +50,14 @@ internal static class CanvasFont
     /// <para>
     /// The expansion is a classifier, not a validator. It yields no <c>font-size</c> or no
     /// <c>font-family</c> when it finds no size, or nothing after the size; it yields <c>inherit</c> for that
-    /// CSS-wide keyword; and a negative size is invalid CSS it admits, so that fails here. It knows only the
-    /// nine hundreds as numeric weights, so any other weight before the size (<c>450 14px Inter</c>, valid
-    /// in CSS Fonts 4) comes back as a unitless size with the real size heading the family. A unitless
-    /// size is invalid outside quirks mode, so such a number is read as the weight and the rest expanded
-    /// again, and a bare number that is no weight either (<c>12 serif</c>) fails. A system-font keyword
-    /// (<c>caption</c>) is accepted and drawn in the default font, because no consumed API resolves one.
+    /// CSS-wide keyword; and a negative size is invalid CSS it admits, so that fails here. So does a value with
+    /// a priority (<c>20px serif !important</c>), which it admits because the value of a declaration can have
+    /// one. It knows only the nine hundreds as numeric weights, so any other weight before the size
+    /// (<c>450 14px Inter</c>, valid in CSS Fonts 4) comes back as a unitless size with the real size heading
+    /// the family. A unitless size is invalid outside quirks mode, so such a number is read as the weight and
+    /// the rest expanded again, and a bare number that is no weight either (<c>12 serif</c>) fails. A
+    /// system-font keyword (<c>caption</c>) is accepted and drawn in the default font, because no consumed API
+    /// resolves one.
     /// </para>
     /// <para>
     /// Known gaps. An absolute-size keyword keeps the 10px default; <c>em</c>, <c>%</c> and the other
@@ -71,6 +73,9 @@ internal static class CanvasFont
     public static bool TryResolve(string value, [NotNullWhen(true)] out BFontStyle? font)
     {
         font = null;
+        if (CssPriority.Parse(value).Length > 0)
+            return false;
+
         if (SystemFonts.Contains(value.Trim()))
         {
             font = Default;
