@@ -434,9 +434,41 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
     public DomDocument Document => _document;
 
     /// <summary>
-    /// The current document title, kept in sync with JavaScript reads/writes.
+    /// The title of the page, which <c>document.title</c> answers: the text of the first <c>&lt;title&gt;</c> in it, without
+    /// the white space around that and with one space for any in it. A page without one has an empty title.
     /// </summary>
-    public string Title { get; private set; } = string.Empty;
+    /// <remarks>
+    /// It is read from the tree each time (measured). It was a copy of what the page had been parsed with, or of what a script
+    /// had assigned to <c>document.title</c> since. So it stayed what it was when a script changed the element or gave the page
+    /// another root, and what a script assigned did not get into the page.
+    /// </remarks>
+    public string Title => TitleElement() is { } title
+        ? string.Join(' ', string.Concat(title.ChildNodes.OfType<DomText>().Select(static text => text.Data))
+            .Split([' ', '\t', '\n', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries))
+        : string.Empty;
+
+    /// <summary>
+    /// Writes <paramref name="title"/> into the page's <c>&lt;title&gt;</c>, or into a new one in its head. A page with
+    /// neither keeps none (measured).
+    /// </summary>
+    private void SetTitle(string title)
+    {
+        if (TitleElement() is not { } element)
+        {
+            if (_document.Head is not { } head)
+                return;
+
+            element = CreateBridgeElement("title");
+            head.AppendChild(element);
+        }
+
+        element.TextContent = title;
+    }
+
+    // The title of an SVG image is another element.
+    private DomElement? TitleElement() =>
+        _document.Descendants().OfType<DomElement>()
+            .FirstOrDefault(static element => element is { LocalName: "title", NamespaceUri: DomNamespaces.Html });
 
     /// <summary>
     /// All elements parsed from the HTML source.

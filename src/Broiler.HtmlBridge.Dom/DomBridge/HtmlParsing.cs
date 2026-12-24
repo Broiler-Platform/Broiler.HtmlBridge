@@ -76,7 +76,6 @@ public sealed partial class DomBridge
 
         if (parsed.Document.DocumentType is { } doctype)
             _document.AppendChild(doctype);
-        Title = parsed.Title;
         ClearChildren(DocumentElement);
         // Reparent ALL children (raw ChildNodes) so any
         // text/comment nodes directly under the parsed <html> survive — no-op on the old

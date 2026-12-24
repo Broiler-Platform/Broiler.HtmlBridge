@@ -179,7 +179,7 @@ public sealed partial class DomBridge : Dom.Features.IDocumentStructureHost
     string Dom.Features.IDocumentStructureHost.Title
     {
         get => Title;
-        set => Title = value;
+        set => SetTitle(value);
     }
 }
 
