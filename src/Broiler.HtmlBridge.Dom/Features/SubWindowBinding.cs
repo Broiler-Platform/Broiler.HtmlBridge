@@ -109,7 +109,7 @@ internal sealed class SubWindowBinding(
 
         // Web globals a frame's script reaches for as readily as the language ones.
         "console", "navigator", "fetch", "XMLHttpRequest", "URL", "URLSearchParams",
-        "TextEncoder", "TextDecoder", "Blob", "AbortController", "Headers",
+        "TextEncoder", "TextDecoder", "Blob", "AbortController", "Headers", "FormData",
         "setTimeout", "clearTimeout", "setInterval", "clearInterval",
         "requestAnimationFrame", "cancelAnimationFrame", "queueMicrotask",
         // The idle pair belongs with the animation-frame pair it sits beside on the main window; it

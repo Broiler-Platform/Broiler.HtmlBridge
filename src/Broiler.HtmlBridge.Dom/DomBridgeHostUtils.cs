@@ -436,11 +436,9 @@ internal static class DomBridgeHostUtils
                     var child = edges[e][0], parent = edges[e][1];
                     if (child && parent && child.prototype && parent.prototype)
                         Object.setPrototypeOf(child.prototype, parent.prototype);
-                }
-                if (typeof DocumentFragment === 'function' && DocumentFragment.prototype) {
-                    Object.defineProperty(DocumentFragment.prototype, Symbol.toStringTag, {
-                        value: 'DocumentFragment', configurable: true
-                    });
+                    // Its class string, which Object.prototype.toString answers with.
+                    if (child && child.prototype)
+                        Object.defineProperty(child.prototype, Symbol.toStringTag, { value: child.name, configurable: true });
                 }
             })();
         ", "interfaces:dom-constructors");
