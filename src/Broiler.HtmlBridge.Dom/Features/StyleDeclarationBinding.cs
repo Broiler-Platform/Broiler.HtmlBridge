@@ -173,23 +173,17 @@ internal static partial class StyleDeclarationBinding
     /// <paramref name="computed"/> map (the bridge still produces the map). Was the object-construction
     /// half of <c>DomBridge.BuildComputedStyleObject</c>.</summary>
     /// <remarks>
-    /// An ordinary object, not an exotic: a computed declaration is a snapshot, so every property it
-    /// answers is installed up front and nothing has to complete a lookup. That is what it always was.
+    /// The declaration is a snapshot, and <see cref="ComputedDeclaration"/> looks its properties up in the map,
+    /// so nothing may change that afterwards.
     /// </remarks>
-    internal static JsValue BuildComputedDeclaration(IJsRealm realm, Dictionary<string, string> computed)
+    internal static JsValue BuildComputedDeclaration(
+        IJsRealm realm, ProxyBuiltIns builtIns, Dictionary<string, string> computed) =>
+        new ComputedDeclaration(realm, builtIns, computed).Build();
+
+    /// <summary>Defines on <paramref name="obj"/> what a computed declaration has beside its properties.</summary>
+    private static void DefineComputedMembers(IJsRealm realm, JsValue obj, Dictionary<string, string> computed)
     {
         var propertyNames = computed.Keys.ToList();
-        var obj = realm.NewObject();
-
-        // Expose all computed properties as both camelCase and kebab-case
-        foreach (var kv in computed)
-        {
-            var camel = CssPropertyNames.ToDomPropertyName(kv.Key);
-            var normalized = CssPriority.Strip(kv.Value);
-            realm.DefineValue(obj, kv.Key, JsValue.String(normalized));
-            if (camel != kv.Key)
-                realm.DefineValue(obj, camel, JsValue.String(normalized));
-        }
 
         // getPropertyValue method (supports both kebab-case and camelCase lookups)
         realm.DefineMethod(obj, "getPropertyValue", 1, (in call) => ComputedGetPropertyValue(computed, in call));
@@ -199,8 +193,6 @@ internal static partial class StyleDeclarationBinding
         realm.DefineMethod(obj, "getPropertyPriority", 1, (in _) => JsValue.String(string.Empty));
 
         realm.DefineAccessor(obj, "parentRule", (in _) => JsValue.Null, null);
-
-        return obj;
     }
 
     // -------- declaration lookup handlers --------
