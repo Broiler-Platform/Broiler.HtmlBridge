@@ -140,38 +140,20 @@ public sealed partial class DomBridge
         // (WPT issue #1497 problem 24, dom/nodes/moveBefore/preserve-render-blocking-style).
         if (tag is "link" or "base")
         {
-            // Writing a live <link>'s href points it at a new sheet, which is a fresh fetch and so a
-            // fresh load event (HTML §4.2.4) — the shape UIEvent.load.stylesheet waits on.
-            var isLink = tag == "link";
             Realm.DefineAccessor(handle, "href",
                 (in _) => Dom.Features.ElementReflectionBinding.GetHref(this, element),
-                (in call) =>
-                {
-                    var result = Dom.Features.ElementReflectionBinding.SetHref(element, in call);
-                    if (isLink)
-                        FireStylesheetLinkLoad(element);
-                    return result;
-                });
+                (in call) => Dom.Features.ElementReflectionBinding.SetHref(element, in call));
         }
 
-        // The rest of HTMLLinkElement's plain reflected DOMStrings. `rel` also fires the load event:
-        // a link only becomes a stylesheet once rel says so, so `link.href = …; link.rel = …` has to
-        // work as well as the other order.
+        // The rest of HTMLLinkElement's plain reflected DOMStrings.
         if (tag == "link")
         {
             foreach (var (idlName, attrName) in LinkReflectedAttributes)
             {
                 var captured = attrName; // capture for closure
-                var firesLoad = captured == "rel";
                 Realm.DefineAccessor(handle, idlName,
                     (in _) => ReflectedAttribute(element, captured),
-                    (in call) =>
-                    {
-                        var result = Dom.Features.ElementReflectionBinding.SetReflectedAttribute(captured, element, in call);
-                        if (firesLoad)
-                            FireStylesheetLinkLoad(element);
-                        return result;
-                    });
+                    (in call) => Dom.Features.ElementReflectionBinding.SetReflectedAttribute(captured, element, in call));
             }
         }
 

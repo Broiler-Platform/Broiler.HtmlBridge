@@ -142,7 +142,7 @@ public sealed partial class DomBridge
 
         static bool HoldsStyleSheetOwner(IReadOnlyList<DomNode>? nodes) =>
             nodes is not null &&
-            nodes.OfType<DomElement>().Any(static node => node.InclusiveDescendants().OfType<DomElement>().Any(static element => IsStyleSheetOwner(element) || IsDefaultStyle(element)));
+            nodes.OfType<DomElement>().Any(static node => ShadowIncludingElementsOf(node).Any(static element => IsStyleSheetOwner(element) || IsDefaultStyle(element)));
     }
 
     // ------------------------------------------------------------------

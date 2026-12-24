@@ -226,13 +226,10 @@ internal sealed class StyleSheetRuntimeState
     public bool IsEnabledByScript { get; set; }
 
     /// <summary>
-    /// The <c>href</c> this <c>&lt;link rel="stylesheet"&gt;</c> last dispatched its
-    /// <c>load</c>/<c>error</c> event for, or <c>null</c> if it never has. HTML §4.2.4 fires the
-    /// event once per fetch, so pointing the link at a *different* sheet must fire again — keying on
-    /// the href rather than a bare bool is what makes a re-point observable while a repeated
-    /// insertion or a second write of the same value stays silent.
+    /// Whether this <c>&lt;link&gt;</c> has had the <c>load</c> or <c>error</c> of its sheet (DomBridge/LinkLoads.cs).
+    /// That of the next one is to come again.
     /// </summary>
-    public string? LoadEventFiredForHref { get; set; }
+    public bool IsLoadTold { get; set; }
 
     /// <summary>
     /// The state for the next sheet that the element has: all that is about the element, and nothing of this sheet.
@@ -241,7 +238,6 @@ internal sealed class StyleSheetRuntimeState
     {
         ParserHeadHref = ParserHeadHref,
         IsEnabledByScript = IsEnabledByScript,
-        LoadEventFiredForHref = LoadEventFiredForHref,
     };
 
     // The rule list is deep-copied (a fresh List) so the clone's insertRule/deleteRule do not
@@ -249,8 +245,7 @@ internal sealed class StyleSheetRuntimeState
     // script-set DisabledFlag is deliberately NOT copied: a clone re-derives its disabled
     // state from its own `disabled` content attribute. Nor is IsEnabledByScript
     // (HTMLLinkElement-disabled: the "explicitly enabled" state does not persist on clones).
-    // LoadEventFiredForHref is likewise not copied — a clone has not fetched anything and so has
-    // not fired.
+    // IsLoadTold is likewise not copied — a clone has not fetched anything and so has not been told.
     public void CopyTo(StyleSheetRuntimeState target)
     {
         FetchedCss.CopyTo(target.FetchedCss);

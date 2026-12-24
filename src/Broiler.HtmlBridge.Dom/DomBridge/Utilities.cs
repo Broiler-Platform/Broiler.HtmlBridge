@@ -417,7 +417,7 @@ public sealed partial class DomBridge
     /// <remarks>
     /// This runs on every element insertion, so its cost matters. It is a walk of the inserted
     /// subtree with a tag comparison per element, and it is the <em>third</em> such walk on this
-    /// line — <c>FireDescendantOnloads</c> and <c>FireDescendantStylesheetLinkLoads</c> already
+    /// line — <c>FireDescendantOnloads</c> and <c>QueueLinkLoadsIn</c> already
     /// traverse the same subtree with per-element predicates of the same order. So it is a constant
     /// factor on a path that is already O(subtree), not a new order of growth. A subtree carrying no
     /// checked radio does the walk and nothing else; there is no cheaper signal, because whether a
