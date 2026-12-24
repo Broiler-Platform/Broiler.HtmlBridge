@@ -32,8 +32,11 @@ public sealed partial class DomBridge
             if (box != null)
             {
                 var info = box with { SourceElement = el };
-                registry[anchorName] = info;
-                layoutAnchors.Register(anchorName, new AnchorRect(info.Left, info.Top, info.Width, info.Height), info);
+                foreach (var name in AnchorNamesIn(anchorName))
+                {
+                    registry[name] = info;
+                    layoutAnchors.Register(name, new AnchorRect(info.Left, info.Top, info.Width, info.Height), info);
+                }
             }
         }
         _layoutAnchors = layoutAnchors;

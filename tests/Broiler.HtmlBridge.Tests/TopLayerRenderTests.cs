@@ -188,6 +188,27 @@ public class TopLayerRenderTests
         Assert.DoesNotContain("position-anchor", Attribute(Tag(html, "own"), "style") ?? string.Empty, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Where a style sheet gives all buttons of a page the same name, each popover is anchored to its own button all the same:
+    /// that gets a name of its own besides. So does one in a component, whose name means nothing to a popover outside of that.
+    /// Every menu was at the last button.
+    /// </summary>
+    [Theory]
+    [InlineData("<button id=\"inv\" popovertarget=\"pi\">menu</button><button id=\"other\">menu</button><div id=\"pi\" popover>items</div>", "document.getElementById('inv').click()")]
+    [InlineData("<button id=\"other\">menu</button><div id=\"h\"></div><div id=\"pi\" popover>items</div>",
+        "var tree = document.getElementById('h').attachShadow({ mode: 'open' }); tree.innerHTML = '<style>button { anchor-name: --menu-button }</style><button id=\"inv\">menu</button>'; document.getElementById('pi').showPopover({ source: tree.getElementById('inv') })")]
+    public void EachPopoverIsAnchoredToItsOwnButton(string body, string show)
+    {
+        using var session = Start(
+            show + ";", $"<style>button {{ anchor-name: --menu-button }} #pi {{ position-area: bottom; margin: 0 }}</style>{body}",
+            new Dictionary<string, RectangleF> { ["inv"] = new(100, 100, 80, 30), ["other"] = new(100, 200, 80, 30) });
+
+        var html = session.CurrentHtml();
+
+        Assert.Contains("position-anchor: --broiler-implicit-anchor-1", Attribute(Tag(html, "pi"), "style") ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("anchor-name: --menu-button, --broiler-implicit-anchor-1", Attribute(Tag(html, "inv"), "style") ?? string.Empty, StringComparison.Ordinal);
+    }
+
     /// <summary>A modal dialog in a frame is a top-layer box of the frame's, over the scrim, in the markup the frame is rendered from.</summary>
     [Fact]
     public void AFramesModalDialogIsInTheFramesTopLayer()

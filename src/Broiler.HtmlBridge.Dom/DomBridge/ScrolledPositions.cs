@@ -803,21 +803,25 @@ public sealed partial class DomBridge
     // ── What goes with an anchor ─────────────────────────────────────────────
 
     /// <summary>
-    /// The anchor that takes <paramref name="element"/> along: the one that its <c>position-anchor</c> names, or the button
-    /// that showed it, when it is a popover. Another one that an <c>anchor()</c> names does not (measured).
+    /// The anchor that takes <paramref name="element"/> along: the one that its <c>position-anchor</c> names, in the same
+    /// shadow tree, or the button that showed it, when it is a popover that goes to that. Another one that an <c>anchor()</c>
+    /// names does not (measured).
     /// </summary>
     private DomElement? AnchorOf(DomElement element, Dictionary<string, string> props)
     {
         var name = props.GetValueOrDefault("position-anchor")?.Trim();
         if (name?.StartsWith("--", StringComparison.Ordinal) != true)
-            return _popoverShowings.TryGetValue(element, out var showing) ? showing.Invoker : null;
+        {
+            return TakesInvokerForAnchor(name, props.GetValueOrDefault("position-area")) && _popoverShowings.TryGetValue(element, out var showing)
+                ? showing.Invoker
+                : null;
+        }
 
-        return element.OwnerDocument.Descendants().OfType<DomElement>().LastOrDefault(candidate => HasAnchorName(candidate, name));
+        return GetTreeRoot(element).Descendants().OfType<DomElement>().LastOrDefault(candidate => HasAnchorName(candidate, name));
     }
 
     private bool HasAnchorName(DomElement element, string name) =>
-        GetComputedProps(element).GetValueOrDefault("anchor-name") is { } names &&
-        names.Split(',', StringSplitOptions.TrimEntries).Contains(name, StringComparer.Ordinal);
+        AnchorNamesIn(GetComputedProps(element).GetValueOrDefault("anchor-name")).Contains(name, StringComparer.Ordinal);
 
     /// <summary>
     /// On which axes <see cref="AnchorOf"/> places <paramref name="element"/>, by <c>position-area</c>, <c>anchor()</c> or

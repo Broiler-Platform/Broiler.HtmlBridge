@@ -312,8 +312,7 @@ public sealed partial class DomBridge
         {
             if (IsText(el)) continue;
             // Check inline styles first.
-            if (BakedInlineStyle(el).TryGetValue("anchor-name", out var n) &&
-                string.Equals(n.Trim(), anchorName, StringComparison.Ordinal))
+            if (AnchorNamesIn(BakedInlineStyle(el).GetValueOrDefault("anchor-name")).Contains(anchorName, StringComparer.Ordinal))
                 return el;
         }
 
@@ -321,9 +320,7 @@ public sealed partial class DomBridge
         foreach (var el in AnchorPassElements)
         {
             if (IsText(el)) continue;
-            var declarations = CollectMatchedRuleProperties(el);
-            if (declarations.TryGetValue("anchor-name", out var name) &&
-                string.Equals(name.Trim(), anchorName, StringComparison.Ordinal))
+            if (AnchorNamesIn(CollectMatchedRuleProperties(el).GetValueOrDefault("anchor-name")).Contains(anchorName, StringComparer.Ordinal))
                 return el;
         }
         return null;

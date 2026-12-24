@@ -19,11 +19,14 @@ public sealed partial class DomBridge
                 !string.IsNullOrWhiteSpace(anchorName))
             {
                 var box = ComputeElementBoxWithContainer(el);
-                if (box != null && !registry.ContainsKey(anchorName))
+                foreach (var name in AnchorNamesIn(anchorName))
                 {
+                    if (box == null || registry.ContainsKey(name))
+                        continue;
+
                     var info = box with { SourceElement = el };
-                    registry[anchorName] = info;
-                    _layoutAnchors?.Register(anchorName, new AnchorRect(info.Left, info.Top, info.Width, info.Height), info);
+                    registry[name] = info;
+                    _layoutAnchors?.Register(name, new AnchorRect(info.Left, info.Top, info.Width, info.Height), info);
                 }
             }
         }

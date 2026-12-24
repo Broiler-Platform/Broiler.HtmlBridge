@@ -614,10 +614,10 @@ public sealed partial class DomBridge
     /// <summary>
     /// CSS Anchor Positioning's implicit anchor element: a showing popover's invoker -- the
     /// <c>popovertarget</c> button that showed it, or <c>showPopover()</c>'s <c>source</c> -- anchors it
-    /// when its <c>position-anchor</c> is <c>auto</c>, the initial value. The engine knows nothing of
-    /// invokers, so the projection names the anchor: the popover's copy takes the invoker's first
-    /// <c>anchor-name</c> as its <c>position-anchor</c>, or one minted for it, which the invoker's copy
-    /// then carries.
+    /// when it takes that for its anchor (<see cref="TakesInvokerForAnchor"/>). The engine knows nothing of
+    /// invokers, so the projection names the anchor: the popover's copy takes an <c>anchor-name</c> that the
+    /// invoker alone has as its <c>position-anchor</c>, or one minted for it, which the invoker's copy then
+    /// carries besides its own.
     /// </summary>
     /// <remarks>Chromium (measured): a popover with <c>position-area: bottom</c>
     /// and no anchor of its own sits under the button that showed it, and at (0, 0) when a script showed it
@@ -628,37 +628,58 @@ public sealed partial class DomBridge
             return;
 
         var count = 0;
+        List<(DomElement Element, string Name)>? named = null;
         foreach (var element in projectedRoot.InclusiveDescendants().OfType<DomElement>())
         {
             if (!_popoverShowings.TryGetValue(ResolveRenderSource(element), out var showing) ||
                 showing.Invoker is not { } invoker ||
-                !projected.TryGetValue(invoker, out var projectedInvoker))
+                !projected.TryGetValue(invoker, out var projectedInvoker) ||
+                !TakesInvokerForAnchor(Declared(element, "position-anchor"), Declared(element, "position-area")))
             {
                 continue;
             }
 
-            var declared = BakedInlineStyle(element).GetValueOrDefault("position-anchor") ??
-                           CollectMatchedRuleProperties(element).GetValueOrDefault("position-anchor");
-            if (!string.IsNullOrWhiteSpace(declared) &&
-                !declared.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase))
+            // The button's own name does if nothing else of the page has it. A style sheet can give one to all
+            // buttons, and that of one in a component means nothing outside of it.
+            var own = AnchorNamesIn(Declared(projectedInvoker, "anchor-name")).ToList();
+            var lent = own.FirstOrDefault(name =>
             {
-                continue;
+                named ??= [.. from other in projectedRoot.InclusiveDescendants().OfType<DomElement>()
+                              from given in AnchorNamesIn(Declared(other, "anchor-name"))
+                              select (other, given)];
+                return named.FindAll(other => other.Name == name) is [var only] && ReferenceEquals(only.Element, projectedInvoker);
+            });
+            if (lent is null)
+            {
+                lent = $"--broiler-implicit-anchor-{++count}";
+                BakedInlineStyle(projectedInvoker)["anchor-name"] = string.Join(", ", [.. own, lent]);
             }
 
-            var invokerNames = BakedInlineStyle(projectedInvoker).GetValueOrDefault("anchor-name") ??
-                               CollectMatchedRuleProperties(projectedInvoker).GetValueOrDefault("anchor-name");
-            var name = invokerNames?.Split(',')[0].Trim() is { Length: > 2 } first && first.StartsWith("--", StringComparison.Ordinal)
-                ? first
-                : null;
-            if (name is null)
-            {
-                name = $"--broiler-implicit-anchor-{++count}";
-                BakedInlineStyle(projectedInvoker)["anchor-name"] = name;
-            }
-
-            BakedInlineStyle(element)["position-anchor"] = name;
+            BakedInlineStyle(element)["position-anchor"] = lent;
         }
+
+        string? Declared(DomElement element, string property) =>
+            BakedInlineStyle(element).GetValueOrDefault(property) ?? CollectMatchedRuleProperties(element).GetValueOrDefault(property);
     }
+
+    /// <summary>
+    /// Whether a popover with this <c>position-anchor</c> and <c>position-area</c> has the button that showed it
+    /// for its anchor. With <c>auto</c> it does, and with the initial value, <c>normal</c>, if it has an area. An
+    /// <c>anchor()</c> alone does not ask for it: one without a name comes to nothing then, and what is placed by
+    /// one with a name stays in the window when the page is scrolled (Chromium 159, measured).
+    /// </summary>
+    private static bool TakesInvokerForAnchor(string? positionAnchor, string? positionArea) =>
+        positionAnchor?.Trim().ToLowerInvariant() switch
+        {
+            "auto" => true,
+            null or "" or "normal" => positionArea?.Trim().ToLowerInvariant() is not (null or "" or "none"),
+            _ => false,
+        };
+
+    /// <summary>The names that an <c>anchor-name</c> gives, which can be several.</summary>
+    private static IEnumerable<string> AnchorNamesIn(string? anchorName) =>
+        anchorName?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Where(static name => name.StartsWith("--", StringComparison.Ordinal)) ?? [];
 
     /// <summary>Whether anything under <paramref name="root"/> is in the top layer: an open modal dialog, a showing popover, a fullscreen element.</summary>
     private bool HasTopLayerElement(DomElement root)

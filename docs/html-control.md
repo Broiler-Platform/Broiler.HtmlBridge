@@ -125,8 +125,7 @@ and where the fix would go.
   keeps its size while the page is scrolled, and falls back to another one no sooner than the page is drawn anew.
   Laying out such a box again in the engine would close this (`CssBox.AnchoredPlaces.cs` there).
 - **Where an anchored box still goes otherwise**, measured. An anchor that is transformed counts where it is laid
-  out, where Chromium goes by what is drawn. And a popover with an `anchor()` or an `anchor-center` that names no
-  anchor goes by the button that showed it, where Chromium 159 asks for a `position-anchor: auto` besides.
+  out, where Chromium goes by what is drawn.
 - **Anchors in frames.** A frame's top layer is stamped into the markup the frame is rendered from, but
   nothing in a frame's document resolves `anchor()`, `position-area` or a popover's implicit anchor.
 - **Indexed option entries.** `delete options[i]` and `delete select[i]` answer `true` and take nothing

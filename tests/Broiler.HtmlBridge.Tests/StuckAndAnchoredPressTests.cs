@@ -310,6 +310,46 @@ public class StuckAndAnchoredPressTests
     }
 
     /// <summary>
+    /// A menu takes the button that has shown it for its anchor with <c>position-anchor: auto</c>, and without a word on that
+    /// when it has a <c>position-area</c>. One that only an <c>anchor()</c> with a name puts next to a button stays in the
+    /// window.
+    /// </summary>
+    [Theory]
+    [InlineData("position-area: bottom span-right", "0,400>100,240")]
+    [InlineData("position-anchor: normal; position-area: bottom span-right", "0,400>100,240")]
+    [InlineData("position-anchor: auto; top: anchor(bottom); left: anchor(left)", "0,400>100,240")]
+    [InlineData("top: anchor(--b bottom); left: anchor(--b left)", "0,400>100,640")]
+    [InlineData("position-anchor: normal; top: anchor(--b bottom); left: anchor(--b left)", "0,400>100,640")]
+    [InlineData("position-anchor: none; top: anchor(--b bottom); left: anchor(--b left)", "0,400>100,640")]
+    public void AMenuGoesWithWhatHasShownIt(string style, string states)
+    {
+        using var page = Page(
+            $"<button id=\"b\" popovertarget=\"m\" style=\"anchor-name: --b\">x</button><div id=\"m\" popover=\"manual\" style=\"{Auto}{style}\"></div>",
+            "b 100,600,120,40 m 100,640,200,60", static (_, box) => box);
+        page.Do("$('b').click()");
+
+        Goes(page, "m", states);
+    }
+
+    /// <summary>
+    /// A name means something in its own component only. So of two with the same names in them, each menu goes with the button
+    /// next to it: one with the page, and the other stays in a header.
+    /// </summary>
+    [Fact]
+    public void AMenuGoesWithTheButtonOfItsComponent()
+    {
+        static string Component(int number, string button) => $"<div id=\"h{number}\">" + ComponentPage.Tree(
+            $"<button id=\"b{number}\" style=\"anchor-name: --t{button}\">x</button><div id=\"m{number}\" style=\"{Auto}position-anchor: --t; position-area: right\"></div>") + "</div>";
+        using var page = Page(
+            Component(1, "") + Component(2, "; position: fixed"), "b1 100,600,120,40 m1 220,590,200,60 b2 100,10,120,40 m2 220,0,200,60", static (_, box) => box);
+
+        page.ScrollByUser(0, 400);
+
+        Assert.Equal("220,190,200,60 220,0,200,60", page.Ask("rect('m1') + ' ' + rect('m2')"));
+        Assert.Equal(("h1 5,5", "h2 5,5"), (Pressed(page, 225, 195), Pressed(page, 225, 5)));
+    }
+
+    /// <summary>
     /// One that does not fit next to its button any more has the first of its other places that it fits in, and stays there
     /// for as long as it does. So it depends on where the page has been, and not only on where it is.
     /// </summary>
