@@ -31,7 +31,9 @@ public class ReplacedRootTests
         " x.innerHTML = '<head>' + (head || '<title>new title</title>') + '</head><body id=\"next-body\">' + (body || '') + '<div id=\"out\"></div></body>'; return x; }" +
         "function name(e) { return e ? e.id || e.nodeName : String(e); }" +
         "function replaced(answer, head, body) { var x = next(head, body); old.replaceWith(x); return answer(x); }" +
-        "function rootless(answer) { old.remove(); try { return answer(); } finally { document.appendChild(old); } }";
+        "function rootless(answer) { old.remove(); try { return answer(); } finally { document.appendChild(old); } }" +
+        "var made = false; function refused(what) { try { what(); return 'nothing thrown'; } catch (e) {" +
+        " return [e.name, e.code, made, name(document.documentElement) + ',' + name(document.getElementById('p'))].join(' '); } }";
 
     private static string Run(string expression) => PageProbe.RunGuarded(Page, PageUrl, Helpers, expression, decode: true);
 
@@ -77,6 +79,23 @@ public class ReplacedRootTests
         Assert.Equal("DIV DIV null [] in it", Run(
             "(function () { var x = document.createElement('div'); x.setAttribute('dir', 'rtl'); x.innerHTML = '<title>in it</title><div id=\"out\"></div>'; x.appendChild(document.createElement('body'));" +
             " old.replaceWith(x); return [name(document.documentElement), name(document.scrollingElement), name(document.body), '[' + document.dir + ']', document.title].join(' '); })()"));
+
+    /// <summary>Markup takes the place of no document's root, be that the page's or a frame's. The value is made a string before.</summary>
+    [Theory]
+    [InlineData("(old.outerHTML = '<html id=\"o\"></html>', 'nothing thrown')")]
+    [InlineData("(old.outerHTML = '', 'nothing thrown')")]
+    [InlineData("(document.body.appendChild(document.createElement('iframe')).contentDocument.documentElement.outerHTML = '<html></html>', 'nothing thrown')")]
+    [InlineData("(document.implementation.createHTMLDocument('t').documentElement.outerHTML = '<html></html>', 'nothing thrown')")]
+    public void MarkupDoesNotReplaceARoot(string expression) =>
+        Assert.Equal(
+            "threw NoModificationAllowedError: Failed to set the 'outerHTML' property on 'Element': This element's parent is a Document, which may not be modified.",
+            Run(expression));
+
+    /// <summary>What was refused leaves the root where it is, and so does a text.</summary>
+    [Theory]
+    [InlineData("refused(() => { old.outerHTML = { toString: () => (made = true, '<html id=\"o\"></html>') }; })", "NoModificationAllowedError 7 true old,p")]
+    [InlineData("refused(() => { old.outerText = 'text'; })", "HierarchyRequestError 3 false old,p")]
+    public void TheRootIsThereStill(string expression, string expected) => Assert.Equal(expected, Run(expression));
 
     /// <summary>The style sheets of the new tree go by the window that it is in.</summary>
     [Theory]

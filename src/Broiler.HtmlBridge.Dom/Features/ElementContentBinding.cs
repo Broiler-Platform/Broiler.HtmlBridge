@@ -101,7 +101,16 @@ internal static class ElementContentBinding
 
     private static JsValue SetOuterHtml(IElementContentHost host, DomElement element, in JsCall call)
     {
-        host.SetElementOuterHtml(element, DomBridgeUtils.StringNullAsEmpty(in call));
+        var html = DomBridgeUtils.StringNullAsEmpty(in call);
+
+        // Markup takes the place of no document's root element, the page's or a frame's (measured).
+        if (element.ParentNode is DomDocument)
+        {
+            throw call.Realm.DomError("NoModificationAllowedError",
+                "Failed to set the 'outerHTML' property on 'Element': This element's parent is a Document, which may not be modified.");
+        }
+
+        host.SetElementOuterHtml(element, html);
         return JsValue.Undefined;
     }
 
@@ -115,6 +124,13 @@ internal static class ElementContentBinding
     {
         if (element.ParentNode is null)
             throw call.Realm.DomError("NoModificationAllowedError", "Cannot set outerText on an element without a parent.");
+
+        // A text takes its place no more than markup does (measured). The root was taken out before the text was refused.
+        if (element.ParentNode is DomDocument)
+        {
+            throw call.Realm.DomError("HierarchyRequestError",
+                "Failed to set the 'outerText' property on 'HTMLElement': Nodes of type '#text' may not be inserted inside nodes of type '#document'.");
+        }
 
         host.SetElementOuterText(element, DomBridgeUtils.StringNullAsEmpty(in call));
         return JsValue.Undefined;
