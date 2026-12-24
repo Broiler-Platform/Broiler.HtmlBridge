@@ -501,8 +501,7 @@ public sealed partial class DomBridge
             if (call.Length == 0)
                 throw call.Realm.Error(JsErrorKind.TypeError, "Failed to execute 'getElementById' on 'DocumentFragment': 1 argument required, but only 0 present.");
 
-            var id = call.Realm.ToJsString(call[0]);
-            return id.Length > 0 && FindInSubTree(fragment, element => element.Id == id) is { } found ? WrapNode(found) : JsValue.Null;
+            return FindElementById(fragment, call.Realm.ToJsString(call[0])) is { } found ? WrapNode(found) : JsValue.Null;
         });
 
         // The descendant search answers a handle — a wrapper, a static NodeList, or null — and

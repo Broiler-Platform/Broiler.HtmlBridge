@@ -150,7 +150,7 @@ public sealed partial class DomBridge : Dom.Features.IDocumentLevelFactoryHost
 }
 
 // Explicit IDocumentQueryHost implementation for the DocumentQueryBinding feature module:
-// the bridge exposes the document root, the document-order element list, the JS-wrapper factory,
+// the bridge exposes the document node, the document-order element list, the JS-wrapper factory,
 // selector validation and the two collection factories via explicit interface members, so the module
 // never reaches an arbitrary bridge private field and the public surface is unchanged.
 //

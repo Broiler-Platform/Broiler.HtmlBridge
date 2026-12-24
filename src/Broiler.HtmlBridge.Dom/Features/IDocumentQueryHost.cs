@@ -5,7 +5,7 @@ namespace Broiler.HtmlBridge.Dom.Features;
 
 /// <summary>
 /// The narrow host surface <see cref="DocumentQueryBinding"/> needs from the bridge: the document
-/// root, the document-order element list, the JS-wrapper factory, selector validation, and the two
+/// node, the document-order element list, the JS-wrapper factory, selector validation, and the two
 /// DOM collection factories a query answers with. Sub-tree search is the bridge's neutral
 /// <c>internal static</c> helper, called directly, so it is not on this contract.
 /// </summary>
@@ -16,7 +16,7 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// type at all. The inherited <see cref="ISelectorMatchHost.MatchesSelector"/> is a host member
 /// rather than a static helper for a reason of its own: it reads the per-bridge <c>:checked</c> state.
 /// </remarks>
-internal interface IDocumentQueryHost : IDocumentElementHost, IElementsHost, IJsObjectHost, ISelectorMatchHost
+internal interface IDocumentQueryHost : IDocumentNodeHost, IElementsHost, IJsObjectHost, ISelectorMatchHost
 {
     /// <summary>
     /// A <c>NodeList</c> over what <paramref name="contents"/> answers. The function is re-asked on

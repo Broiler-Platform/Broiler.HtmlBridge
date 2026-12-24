@@ -160,11 +160,26 @@ public static partial class DomBridgeUtils
 
 public static partial class DomBridgeUtils
 {
-    // Two neutral sub-tree search helpers, shared by the
+    // Three neutral sub-tree search helpers, shared by the
     // Broiler.HtmlBridge.Dom.Features.SubDocumentBinding module (which owns the nested-browsing-
-    // context `document` surface) and non-frame bridge code — FindInSubTree by the main document's
-    // getElementById (Registration.cs) and the module's query callbacks; FindInTree by LayoutMetrics
-    // (fragment/id lookup) and document.write — so they stay bridge-owned internal statics.
+    // context `document` surface) and non-frame bridge code — FindElementById by every getElementById
+    // and the form owner of a control (DomBridge/Keyboard.cs); FindInSubTree by the module's other
+    // query callbacks; FindInTree by LayoutMetrics (fragment/id lookup) and document.write — so they
+    // stay bridge-owned internal statics.
+
+    /// <summary>
+    /// The element that <paramref name="id"/> names below <paramref name="root"/>: the first in tree order that has
+    /// it, to the letter, or null. An empty <c>id</c> attribute gives an element none (DOM §4.9), so an empty string
+    /// names nothing.
+    /// </summary>
+    /// <remarks>
+    /// To search a document, pass its node and not its root element, which can have the id too, is not below itself,
+    /// and can be replaced by a script. This is a walk because the index behind
+    /// <see cref="DomDocument.GetElementById"/> can be out of date: it keeps an element under the id it had in a
+    /// shadow tree when that id changes while the tree's host is out of the document.
+    /// </remarks>
+    internal static DomElement? FindElementById(DomNode root, string id) =>
+        id.Length == 0 ? null : FindInSubTree(root, element => element.Id == id);
 
     /// <summary>Finds the first element in a sub-tree matching a predicate (excludes the root; skips
     /// sentinel <c>#</c>-tag elements).</summary>
