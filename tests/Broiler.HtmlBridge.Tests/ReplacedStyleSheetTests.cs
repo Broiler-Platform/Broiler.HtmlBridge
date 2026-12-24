@@ -154,6 +154,89 @@ public class ReplacedStyleSheetTests
         Assert.Equal("a b c", PageProbe.OutOf(session.CurrentHtml()));
     }
 
+    /// <summary>How an element gives up a sheet with the rule <c>#a</c>, and the sheets that apply then.</summary>
+    public static TheoryData<string, string, string> Replacements => new()
+    {
+        { Link, "l.href = '/b.css';", "b" },
+        { Link, "l.disabled = true;", "" },
+        { Link, "l.disabled = true; l.disabled = false;", "a" },
+        { Link, "l.rel = 'other';", "" },
+        { Link, "l.remove();", "" },
+        { Link, "document.body.append(l);", "a" },
+        { Style, "s.textContent = '#b{display:flex}';", "b" },
+        { Style, "s.firstChild.data = '#b{display:flex}';", "b" },
+        { Style, "s.append('#b{display:flex}');", "ab" },
+        { Style, "s.remove();", "" },
+        { Style, "document.body.append(s);", "a" },
+        { $"<x-box>{Style}</x-box>", "document.body.append(document.querySelector('x-box'));", "a" },
+    };
+
+    /// <summary>
+    /// A script that still has the old sheet has one of its own then. It has no owner, keeps its rules and its address, and nothing
+    /// that is done to it is done to the page. It used to stand for the new one.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Replacements))]
+    public void WhatIsDoneToTheOldSheetIsNotDoneToThePage(string head, string replace, string on)
+    {
+        using var server = Server();
+        using var session = Start(server, head,
+            $"var old = document.styleSheets[0], href = old.href, list = old.cssRules, rule = list[0]; on(); {replace} setTimeout(function () {{" +
+            "var was = on() + rules(); old.insertRule('#c{display:flex}', 1); rule.style.display = 'grid'; old.disabled = true;" +
+            "tell([on(), was === on() + rules(), old.ownerNode, old.href === href, list === old.cssRules, selectors(old), list[0].style.display, old.disabled].join('|')); }, 0);");
+
+        Assert.Equal($"{on}|true||true|true|#a #c|grid|true", PageProbe.OutOf(session.CurrentHtml()));
+    }
+
+    /// <summary>What was done to it before stays with it, and is not done to the next one.</summary>
+    [Theory]
+    [MemberData(nameof(Replacements))]
+    public void TheOldSheetKeepsWhatWasDoneToIt(string head, string replace, string on)
+    {
+        using var server = Server();
+        using var session = Start(server, head,
+            $"var old = document.styleSheets[0]; old.insertRule('#c{{display:flex}}', 1); old.disabled = true; on(); {replace} setTimeout(function () {{" +
+            "tell([on(), selectors(old), old.disabled, [].map.call(document.styleSheets, function (sheet) { return sheet.disabled; })].join('|')); }, 0);");
+
+        Assert.Equal($"{on}|#a #c|true|{(on.Length == 0 ? "" : "false")}", PageProbe.OutOf(session.CurrentHtml()));
+    }
+
+    /// <summary>It has its rules also if nobody has asked for them before, and the new one is another object then, too.</summary>
+    [Theory]
+    [MemberData(nameof(Replacements))]
+    public void TheRulesOfTheOldSheetCanStillBeRead(string head, string replace, string on)
+    {
+        using var server = Server();
+        using var session = Start(server, head,
+            $"var old = document.styleSheets[0]; {replace} setTimeout(function () {{ tell([document.styleSheets[0] === old, selectors(old), on()].join('|')); }}, 0);");
+
+        Assert.Equal($"false|#a|{on}", PageProbe.OutOf(session.CurrentHtml()));
+    }
+
+    /// <summary>Nor does the next sheet of a link change whether the page may read the rules of the one before.</summary>
+    [Fact]
+    public void TheOldSheetStaysReadableOrNot()
+    {
+        using var server = Server();
+        using var other = Server();
+        using var session = Start(server, Link,
+            $"var sheets = [sheetOf(l)]; ['{other.Origin}/b.css', '/c.css'].forEach(function (href) {{ l.href = href; sheets.push(sheetOf(l)); }});" +
+            "tell(sheets.map(selectors).join(', '));");
+
+        Assert.Equal("#a, SecurityError, #c", PageProbe.OutOf(session.CurrentHtml()));
+    }
+
+    /// <summary>The <c>href</c> of a sheet is where it came from, whatever the address in the link would mean by now.</summary>
+    [Fact]
+    public void ASheetKeepsItsAddress()
+    {
+        using var server = Server();
+        using var session = Start(server, "<link id=\"l\" rel=\"stylesheet\" href=\"a.css\">",
+            "var sheet = sheetOf(l); history.pushState(null, '', '/x/y'); var b = document.createElement('base'); b.href = '/other/'; head.append(b); tell(sheet.href);");
+
+        Assert.Equal(server.Origin + "/a.css", PageProbe.OutOf(session.CurrentHtml()));
+    }
+
     private static LoopbackStyleServer Server() => new(new Dictionary<string, string>
     {
         ["/a.css"] = "#a{display:flex}",

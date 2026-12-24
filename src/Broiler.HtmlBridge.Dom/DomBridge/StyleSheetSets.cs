@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Broiler.Dom;
+using Broiler.HtmlBridge.Dom.Runtime;
 using static Broiler.HtmlBridge.DomBridgeUtils;
 
 namespace Broiler.HtmlBridge;
@@ -67,8 +68,9 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// <paramref name="owner"/> gives up its sheet. If it has another one afterwards, that is as it was written or loaded: what a
-    /// script has done to the one before is not done to it, and it may come from another address.
+    /// <paramref name="owner"/> gives up its sheet. If it has another one afterwards, that is as it was written or loaded, and it
+    /// may come from another address. What a script has done to the one before is not done to it, and neither is what a script that
+    /// still has that one does later (<see cref="BuildStyleSheet"/>).
     /// </summary>
     /// <remarks>
     /// The text of a linked sheet stays known by its address (<see cref="FetchExternalStylesheet"/>), so the same one again is not
@@ -79,8 +81,10 @@ public sealed partial class DomBridge
         if (!_styleSheetRuntimeStates.TryGetValue(owner, out var state))
             return;
 
-        state.ForgetSheet();
+        _styleSheetRuntimeStates.AddOrUpdate(owner, state.ForNextSheet());
         _styleSheetCache.Remove(owner);
+        // As the writes to what is in the state do: a render projection copies it.
+        BridgeRuntimeStateEpoch.Bump();
     }
 
     /// <summary>
@@ -138,7 +142,8 @@ public sealed partial class DomBridge
                 StyleSheetStateFor(element).IsEnabledByScript = true;
         }
 
-        if (IsStyleSheetOwner(element) || IsDefaultStyle(element))
+        // Any link, as one that has another rel now may have had a sheet.
+        if (IsLink(element) || IsStyleSheetOwner(element) || IsDefaultStyle(element))
         {
             NamePreferredSheetSet([element]);
             ClearComputedPropsCache();
