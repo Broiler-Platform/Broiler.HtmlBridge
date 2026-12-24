@@ -763,15 +763,14 @@ public sealed partial class DomBridge
     private static bool IsModifierKey(string key) =>
         key is "Shift" or "Control" or "Alt" or "AltGraph" or "Meta" or "CapsLock" or "NumLock" or "ScrollLock" or "Fn" or "OS";
 
-    /// <summary>The form a control belongs to: the one its <c>form</c> attribute names, or the one around it.</summary>
+    /// <summary>
+    /// The form a control belongs to: the one its <c>form</c> attribute names, or the one around it. The attribute
+    /// names the first element with that id, and when that is no form -- the root, say -- the control belongs to none.
+    /// </summary>
     private static DomElement? FormOwnerOf(DomElement control)
     {
         if (TryGetAttribute(control, "form", out var id) && id.Length > 0)
-        {
-            return control.GetRootNode().Descendants().OfType<DomElement>().FirstOrDefault(element =>
-                element.TagName.Equals("form", StringComparison.OrdinalIgnoreCase) &&
-                TryGetAttribute(element, "id", out var formId) && formId == id);
-        }
+            return FindElementById(control.GetRootNode(), id) is { } named && IsFormElement(named) ? named : null;
 
         return NearestAncestor(control, "form");
     }
