@@ -276,6 +276,8 @@ public static partial class DomBridgeUtils
                     Object.defineProperty(ctor.prototype, 'constructor', {
                         value: ctor, writable: true, enumerable: false, configurable: true
                     });
+                    // What Object.prototype.toString says of the element. axios sends a form by it.
+                    Object.defineProperty(ctor.prototype, Symbol.toStringTag, { value: name, configurable: true });
                 }
 
             """);

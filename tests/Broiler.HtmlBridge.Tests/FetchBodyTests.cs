@@ -130,6 +130,34 @@ public class FetchBodyTests
     }
 
     /// <summary>
+    /// A form goes out as its fields by <c>new URLSearchParams(new FormData(form))</c>, as a body or as a text, through
+    /// <c>fetch</c>, <c>XMLHttpRequest</c> and <c>sendBeacon</c>, and behind an address.
+    /// </summary>
+    [Fact]
+    public void AFormIsSentAsItsFields()
+    {
+        using var server = NewServer();
+
+        var result = Run(server,
+            "document.body.insertAdjacentHTML('beforeend', '<form id=\"f\"><input name=\"q\" value=\"a b&amp;c\"><input name=\"q\" value=\"&uuml;\"><input type=\"checkbox\" name=\"c\" checked></form>');" +
+            "function fields() { return new URLSearchParams(new FormData(document.getElementById('f'))); }" +
+            "function xhr(body) { return new Promise(function (done) { var x = new XMLHttpRequest(); x.open('POST', '/sink'); x.onloadend = done; x.send(body); }); }" +
+            "fetch('/sink', { method: 'POST', body: fields() })" +
+            ".then(function () { return fetch('/sink', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: fields().toString() }); })" +
+            ".then(function () { return xhr(fields()); }).then(function () { return fetch('/sink?' + fields()); })" +
+            ".then(function () { navigator.sendBeacon('/sink', fields()); return fetch('/bin'); })" +
+            ".then(function () { done('sent'); }, function (e) { done('threw ' + e); });");
+
+        const string fields = "q=a+b%26c&q=%C3%BC&c=on";
+        var hex = Convert.ToHexStringLower(Encoding.ASCII.GetBytes(fields));
+        Assert.Equal("sent", result);
+        Assert.Equal(
+            [(hex, FormUrlEncoded), (hex, "application/x-www-form-urlencoded"), (hex, FormUrlEncoded), ("", null), (hex, FormUrlEncoded)],
+            Sunk(server));
+        Assert.Contains(server.RequestsFor("/sink"), static request => request.Path.EndsWith("?" + fields, StringComparison.Ordinal));
+    }
+
+    /// <summary>
     /// The type a body implies when the page names none: a string is UTF-8 <c>text/plain</c>, a
     /// <c>URLSearchParams</c> form data, a <c>Blob</c> its own type (none for an untyped one), and
     /// anything else its string conversion as text.
