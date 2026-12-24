@@ -66,6 +66,8 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
     // (see DomBridge/Hosts.Nodes.cs).
     private readonly Dom.Features.TraversalBinding _traversal;
     private readonly DomDocument _document;
+    // The <html> that ParseHtml fills with a page. A script can have given the page another root since (DocumentElement).
+    private readonly DomElement _parsedRoot;
     // Per-element inline-style runtime state; reached via InlineStyleStateFor.
     private readonly ConditionalWeakTable<DomNode, InlineStyleRuntimeState> _inlineStyleStates = [];
     private JSContext? _jsContext;
@@ -122,7 +124,7 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
     // frame action only commits if it is still the active scroll for that element. Touched by
     // scroll/frame-action callbacks that can run on ThreadPool threads, so keep it concurrent.
     private int _smoothScrollTokenCounter;
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<DomElement, int> _smoothScrollTokens = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<DomNode, int> _smoothScrollTokens = new();
     // The event-listener stores (per-node addEventListener listeners, window listeners, generic
     // JS-target listeners, target→owner-window map, and visual-viewport scroll listeners) live in
     // EventTargetRegistry, the single listener owner.
@@ -191,7 +193,28 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
     /// content at the correct DOM position.  Set to &lt;0 when no script is
     /// running.
     /// </summary>
-    internal int CurrentScriptIndex { get; set; } = -1;
+    internal int CurrentScriptIndex
+    {
+        get => _currentScriptIndex;
+        set
+        {
+            _currentScriptIndex = value;
+            CurrentScript = value < 0 ? null : _document.InclusiveDescendants().OfType<DomElement>().ElementAtOrDefault(value);
+        }
+    }
+
+    private int _currentScriptIndex = -1;
+
+    /// <summary>
+    /// The <c>&lt;script&gt;</c> that <see cref="CurrentScriptIndex"/> named when it was set, or null when no script is
+    /// running.
+    /// </summary>
+    /// <remarks>
+    /// It is that one whatever the script does to the tree since (measured). It was looked up by its index each time, which
+    /// is that of another element once the script has taken out something before it, or given the page another root. Then
+    /// <c>document.currentScript</c> was null, and <c>document.write()</c> wrote next to whatever that element was.
+    /// </remarks>
+    internal DomElement? CurrentScript { get; private set; }
 
     int IDomBridgeRuntime.CurrentScriptIndex
     {
@@ -202,7 +225,7 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
     /// <summary>
     /// The script-inserted <c>&lt;script&gt;</c> whose program is running now, or null. While it is
     /// set, <c>document.currentScript</c> is this element rather than the parser's script
-    /// (<see cref="CurrentScriptIndex"/>), which only the document's own scripts set.
+    /// (<see cref="CurrentScript"/>), which only the document's own scripts set.
     /// </summary>
     /// <remarks>
     /// HTML §4.12.1.1, "execute the script element": a classic script is its document's
@@ -420,12 +443,12 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
         _document.Mutated += OnSlotMutation;
         // A focused element about to leave the document is blurred first (DomBridge/Focus.cs).
         _document.Removing += OnRemoving;
-        DocumentElement = CreateBridgeElement("html");
+        _parsedRoot = CreateBridgeElement("html");
         // The canonical DomDocument is the document root — the JS `document` object maps to it and
         // <html>/doctype are its direct children (no #document wrapper element).
         // DomDocument enforces DOM child validity (one documentElement, doctype
         // first); the constructor's single <html> child satisfies it.
-        _document.AppendChild(DocumentElement);
+        _document.AppendChild(_parsedRoot);
     }
 
     /// <summary>
@@ -434,9 +457,41 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
     public DomDocument Document => _document;
 
     /// <summary>
-    /// The current document title, kept in sync with JavaScript reads/writes.
+    /// The title of the page, which <c>document.title</c> answers: the text of the first <c>&lt;title&gt;</c> in it, without
+    /// the white space around that and with one space for any in it. A page without one has an empty title.
     /// </summary>
-    public string Title { get; private set; } = string.Empty;
+    /// <remarks>
+    /// It is read from the tree each time (measured). It was a copy of what the page had been parsed with, or of what a script
+    /// had assigned to <c>document.title</c> since. So it stayed what it was when a script changed the element or gave the page
+    /// another root, and what a script assigned did not get into the page.
+    /// </remarks>
+    public string Title => TitleElement() is { } title
+        ? string.Join(' ', string.Concat(title.ChildNodes.OfType<DomText>().Select(static text => text.Data))
+            .Split([' ', '\t', '\n', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries))
+        : string.Empty;
+
+    /// <summary>
+    /// Writes <paramref name="title"/> into the page's <c>&lt;title&gt;</c>, or into a new one in its head. A page with
+    /// neither keeps none (measured).
+    /// </summary>
+    private void SetTitle(string title)
+    {
+        if (TitleElement() is not { } element)
+        {
+            if (_document.Head is not { } head)
+                return;
+
+            element = CreateBridgeElement("title");
+            head.AppendChild(element);
+        }
+
+        element.TextContent = title;
+    }
+
+    // The title of an SVG image is another element.
+    private DomElement? TitleElement() =>
+        _document.Descendants().OfType<DomElement>()
+            .FirstOrDefault(static element => element is { LocalName: "title", NamespaceUri: DomNamespaces.Html });
 
     /// <summary>
     /// All elements parsed from the HTML source.

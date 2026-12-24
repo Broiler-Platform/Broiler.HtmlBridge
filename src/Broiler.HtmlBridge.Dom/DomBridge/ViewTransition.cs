@@ -132,8 +132,11 @@ public sealed partial class DomBridge
         // render snapshot but ApplyViewTransitionRendering skips geometry passes).
         try
         {
-            ApplyActiveViewTransitionTypeRules(DocumentElement);
-            CaptureOldViewTransitionState(state);
+            if (DocumentElement is { } root)
+            {
+                ApplyActiveViewTransitionTypeRules(root);
+                CaptureOldViewTransitionState(root, state);
+            }
         }
         catch (System.Exception ex)
         {
@@ -250,10 +253,6 @@ public sealed partial class DomBridge
     {
         var realm = Realm;
 
-        bool ScreenshotPending() =>
-            (GetAttr(DocumentElement, "class") ?? string.Empty)
-                .Contains("reftest-wait", System.StringComparison.Ordinal);
-
         void Run(JsValue cb)
         {
             bool waitBefore = ScreenshotPending();
@@ -295,10 +294,6 @@ public sealed partial class DomBridge
         // cleanup and left reftest-wait pending (the screenshot comes later from a `ready` chain — WPT
         // css-view-transitions-2 nested tests via compute-test.js), keep the transition so the pseudo
         // tree still bakes.
-        bool ScreenshotPending() =>
-            (GetAttr(DocumentElement, "class") ?? string.Empty)
-                .Contains("reftest-wait", System.StringComparison.Ordinal);
-
         void RunAndMaybeFinish(JsValue cb)
         {
             bool waitBefore = ScreenshotPending();
@@ -347,6 +342,12 @@ public sealed partial class DomBridge
             (in call) => { RunAndMaybeFinish(ThenCallback(in call)); return thenable; });
         return thenable;
     }
+
+    /// <summary>Whether the page still has its screenshot to be taken: its root element, as it is now, has the reftests' <c>reftest-wait</c> class.</summary>
+    private bool ScreenshotPending() =>
+        DocumentElement is { } root &&
+        (GetAttr(root, "class") ?? string.Empty).Contains("reftest-wait", System.StringComparison.Ordinal);
+
     // ── Serialize-time rendering ────────────────────────────────────────────
 
     /// <summary>
@@ -369,8 +370,7 @@ public sealed partial class DomBridge
         // the running transition and the missing `reftest-wait` says nothing about `finished`.
         if (_activeViewTransition.FinishedObserved
             && !_activeViewTransition.ScreenshotReleasedByReady
-            && !(GetAttr(DocumentElement, "class") ?? string.Empty)
-                .Contains("reftest-wait", System.StringComparison.Ordinal))
+            && !ScreenshotPending())
         {
             _activeViewTransition = null;
             return;
@@ -383,25 +383,25 @@ public sealed partial class DomBridge
     /// <summary>Records the geometry and background of every element with a used
     /// <c>view-transition-name</c> (plus the implicit root) as it stands now — the "old" snapshot
     /// captured before the update callback runs.</summary>
-    private void CaptureOldViewTransitionState(ViewTransitionState state)
+    private void CaptureOldViewTransitionState(DomElement root, ViewTransitionState state)
     {
-        var rootStyle = UsedStyleForCapture(DocumentElement);
+        var rootStyle = UsedStyleForCapture(root);
         var rootName = ResolveRootViewTransitionName(rootStyle);
         if (rootName is not null)
         {
-            var (l, t, w, h) = ViewportRectOf(DocumentElement);
+            var (l, t, w, h) = ViewportRectOf(root);
             // Content-less unless the live page provably cannot stand in for this snapshot — see
             // RootSnapshotNeedsContent. The fallback fill stays exactly what it was:
             // AttachSnapshotPaint only uses it when there is no content box, i.e. on the ungated
             // path, which must keep behaving as before.
             state.OldCaptures[rootName] = new NamedSnapshot(l, t, w, h,
                 rootStyle.GetValueOrDefault("background-color") ?? "transparent",
-                RootSnapshotNeedsContent(DocumentElement, "old")
-                    ? BuildRootViewTransitionSnapshotContent(rootStyle)
+                RootSnapshotNeedsContent(root, "old")
+                    ? BuildRootViewTransitionSnapshotContent(root, rootStyle)
                     : null);
         }
 
-        foreach (var element in DocumentElement.Descendants().OfType<DomElement>())
+        foreach (var element in root.Descendants().OfType<DomElement>())
         {
             var style = UsedStyleForCapture(element);
             var name = ResolveUsedViewTransitionName(element, style.GetValueOrDefault("view-transition-name"));
@@ -418,7 +418,7 @@ public sealed partial class DomBridge
                 BuildViewTransitionSnapshotContent(element));
         }
 
-        CaptureFrameMarkup(state);
+        CaptureFrameMarkup(root, state);
     }
 
     /// <summary>
@@ -435,9 +435,9 @@ public sealed partial class DomBridge
     /// old snapshot while pinning the named frames to their <em>new</em> state, and say so in their
     /// comments ("the iframe is showing the live screenshot").</para>
     /// </summary>
-    private void CaptureFrameMarkup(ViewTransitionState state)
+    private void CaptureFrameMarkup(DomElement root, ViewTransitionState state)
     {
-        foreach (var element in DocumentElement.Descendants().OfType<DomElement>())
+        foreach (var element in root.Descendants().OfType<DomElement>())
         {
             if (!string.Equals(element.TagName, "iframe", System.StringComparison.OrdinalIgnoreCase)
                 || !HasAttr(element, "srcdoc"))

@@ -34,9 +34,23 @@ public sealed partial class DomBridge
 
 
     /// <summary>
-    /// The element backing <c>document.documentElement</c> (the &lt;html&gt; element).
+    /// The root element of the page, which <c>document.documentElement</c> answers: the <c>&lt;html&gt;</c> that the page was
+    /// parsed into, until a script puts another element in its place, and null once one has taken it out.
     /// </summary>
-    public Broiler.Dom.DomElement DocumentElement { get; }
+    /// <remarks>
+    /// <para>
+    /// <b>It is looked up in the tree each time.</b> It was the element that the bridge was made with. After a script's
+    /// <c>documentElement.replaceWith()</c> the page's queries and its events were those of the new tree, and all that is read
+    /// through the root was still the old one's: <c>document.body</c> and <c>document.title</c>, what is at a point, the
+    /// window that <c>scrollTo()</c> scrolls and that a media query goes by.
+    /// </para>
+    /// <para>
+    /// A page without a root is drawn as nothing at all (WPT
+    /// <c>html/rendering/…/Document-documentElement-remove-clears-content</c>: a red <c>&lt;html&gt;</c> that takes itself out
+    /// on load has to leave the page blank).
+    /// </para>
+    /// </remarks>
+    public Broiler.Dom.DomElement? DocumentElement => _document.DocumentElement;
 
     /// <summary>
     /// Publishes the document, window and DOM API surface onto <paramref name="context"/>, with the

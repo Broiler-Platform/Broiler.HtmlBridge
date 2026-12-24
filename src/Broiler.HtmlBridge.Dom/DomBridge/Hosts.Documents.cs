@@ -21,7 +21,7 @@ namespace Broiler.HtmlBridge;
 // collection is built over the cached sheet objects themselves and sheet identity is untouched.
 public sealed partial class DomBridge : Dom.Features.IDocumentCollectionHost
 {
-    int Dom.Features.IDocumentCollectionHost.CurrentScriptIndex => CurrentScriptIndex;
+    DomElement? Dom.Features.IDocumentCollectionHost.CurrentScript => CurrentScript;
 
     DomElement? Dom.Features.IDocumentCollectionHost.RunningInsertedScript => RunningInsertedScript;
 
@@ -179,7 +179,7 @@ public sealed partial class DomBridge : Dom.Features.IDocumentStructureHost
     string Dom.Features.IDocumentStructureHost.Title
     {
         get => Title;
-        set => Title = value;
+        set => SetTitle(value);
     }
 }
 
@@ -189,7 +189,7 @@ public sealed partial class DomBridge : Dom.Features.IDocumentStructureHost
 // private field and the public surface is unchanged.
 public sealed partial class DomBridge : Dom.Features.IDocumentWriteHost
 {
-    int Dom.Features.IDocumentWriteHost.CurrentScriptIndex => CurrentScriptIndex;
+    DomElement? Dom.Features.IDocumentWriteHost.CurrentScript => CurrentScript;
 }
 
 /// <summary>
@@ -439,7 +439,7 @@ public sealed partial class DomBridge : ISubWindowHost
     double ISubWindowHost.GetElementScrollOffset(DomElement element, bool vertical) =>
         GetScrollOffsetAfterLayout(element, vertical);
 
-    double ISubWindowHost.PageScrollOffset(bool vertical) => GetElementScrollOffset(DocumentElement, vertical);
+    double ISubWindowHost.PageScrollOffset(bool vertical) => GetPageScrollAfterLayout(vertical);
 
     void ISubWindowHost.SetElementScroll(DomElement element, double? left, double? top, bool relative, string? behavior) =>
         SetElementScrollOffsetsWithBehavior(element, left, top, relative: relative, clamp: false, behavior: behavior);

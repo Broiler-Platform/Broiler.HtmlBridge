@@ -51,12 +51,12 @@ internal sealed class SubDocumentCollectionHost(ISubDocumentHost host, DomNode d
         [.. docRoot.InclusiveDescendants().OfType<DomElement>()];
 
     /// <summary>
-    /// Always negative: a sub-document has no script insertion point of its own, so
+    /// Always null: a sub-document has no script insertion point of its own, so
     /// <c>document.currentScript</c> would answer <c>null</c> here. The property is not registered on
     /// the sub-document surface at all, so nothing reads this; it is the honest answer rather than an
-    /// index into another document's element list, which is what deferring to the bridge would give.
+    /// element of another document, which is what deferring to the bridge would give.
     /// </summary>
-    public int CurrentScriptIndex => -1;
+    public DomElement? CurrentScript => null;
 
     public DomElement? RunningInsertedScript => null;
 

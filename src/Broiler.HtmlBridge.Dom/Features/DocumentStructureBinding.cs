@@ -4,7 +4,7 @@ namespace Broiler.HtmlBridge.Dom.Features;
 
 /// <summary>
 /// The <c>document</c> structural accessors — <c>document.body</c>, <c>document.head</c> (getters
-/// returning the first matching child of the documentElement) and <c>document.title</c> (get/set) —
+/// returning the first matching child of the current documentElement) and <c>document.title</c> (get/set) —
 /// co-located as an HtmlBridge feature module. The document root, wrapper factory and title
 /// are reached through the narrow <see cref="IDocumentStructureHost"/> contract; child enumeration
 /// uses the bridge's neutral <c>internal static</c> <c>ChildElements</c> directly.
@@ -16,7 +16,9 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// </remarks>
 internal static class DocumentStructureBinding
 {
-    public static JsValue GetBody(IDocumentStructureHost host, in JsCall call) => FindChild(host, "body");
+    // A root that is not an <html> has a head when there is one in it, but no body (measured).
+    public static JsValue GetBody(IDocumentStructureHost host, in JsCall call) =>
+        host.DocumentElement is { } root && DomBridgeUtils.IsDocumentElement(root) ? FindChild(host, "body") : JsValue.Null;
 
     public static JsValue GetHead(IDocumentStructureHost host, in JsCall call) => FindChild(host, "head");
 
@@ -32,7 +34,10 @@ internal static class DocumentStructureBinding
 
     private static JsValue FindChild(IDocumentStructureHost host, string tagName)
     {
-        foreach (var child in DomBridgeUtils.ChildElements(host.DocumentElement))
+        if (host.DocumentElement is not { } root)
+            return JsValue.Null;
+
+        foreach (var child in DomBridgeUtils.ChildElements(root))
         {
             if (string.Equals(child.TagName, tagName, StringComparison.OrdinalIgnoreCase))
                 return host.ToJsObject(child);

@@ -97,6 +97,10 @@ public sealed partial class DomBridge
         // resolve them a second time (ResolveTopLayerAndAnchorsForRender).
         _anchorPassAppliedToLiveTree = true;
 
+        // The page is what its scripts have left of it, which can be nothing.
+        if (DocumentElement is not { } root)
+            return;
+
         // Serialize-time bakes mutate the live tree (SetAttr / element replacement / backdrop
         // insertion) as an implementation detail of render. Suppress script-observable mutation
         // delivery so these do not deliver spurious records to — or synchronously re-enter — a
@@ -109,19 +113,19 @@ public sealed partial class DomBridge
         //     so, per CSS Backgrounds 3 §body-background, the body background
         //     no longer propagates to the canvas.  Reproduce this by replacing
         //     the document body with a single <img> at the origin.
-        ReplaceRootWithReplacedContent();
+        ReplaceRootWithReplacedContent(root);
 
         // -1b. The same element replacement for non-root elements: the element renders the
         //      image and its children generate no boxes. Must precede the dialog/popover
         //      passes below so a modal <dialog> inside a replaced element is never hoisted
         //      into the top layer (WPT modal-dialog-in-replaced-renderer).
-        ReplaceElementsWithReplacedContent();
+        ReplaceElementsWithReplacedContent(root);
 
         // -1c. An <object> with an image resource is a replaced element showing that resource;
         //      its children are fallback and must not render. Also precedes the dialog passes so
         //      a modal <dialog> in the fallback is never hoisted into the top layer
         //      (WPT modal-dialog-in-object).
-        ReplaceImageObjectsWithResource();
+        ReplaceImageObjectsWithResource(root);
 
         // 0. Apply UA default position:fixed to modal dialogs before anchor
         //    resolution, since browsers treat top-layer elements as fixed.
@@ -142,7 +146,7 @@ public sealed partial class DomBridge
         //    parsed @position-try rules so the anchor()-inset MVP gate can hand off a
         //    position-try box only when the engine has its fallback rules (via the
         //    NativeAnchorPlacement.PositionTryRules channel).
-        ResolveAnchorFunctions(DocumentElement, anchorRegistry, positionTryRules);
+        ResolveAnchorFunctions(root, anchorRegistry, positionTryRules);
 
         // 3. Resolve position-area values on anchored elements.
         //    Collects scroll containers that need position:relative but defers stamping it
@@ -155,7 +159,7 @@ public sealed partial class DomBridge
         // left un-baked (their CSS survives for the engine post-pass) while every other
         // box is baked as usual — see ResolvePositionAreaValues.
         ResolvePositionAreaValues(
-            DocumentElement, anchorRegistry, scrollContainersNeedingRelative,
+            root, anchorRegistry, scrollContainersNeedingRelative,
             deferredDomMoves);
 
         // 3a2. align-self/justify-self: anchor-center on elements with position-anchor but no
@@ -165,7 +169,7 @@ public sealed partial class DomBridge
 
         // 3b. Resolve position-try-fallbacks for elements whose base
         //     style overflows the containing block.
-        ResolvePositionTryFallbacks(DocumentElement, anchorRegistry, positionTryRules);
+        ResolvePositionTryFallbacks(root, anchorRegistry, positionTryRules);
 
         // 3c. position-visibility (hide anchor-positioned elements whose anchor is not visible or
         //     does not exist) is resolved natively by the Broiler.Layout engine post-pass
@@ -186,7 +190,7 @@ public sealed partial class DomBridge
         //      inline CBs to the block-level ancestor.  This handles
         //      non-position-area elements (like anchor elements) that
         //      the Broiler renderer can't place inside inline boxes.
-        PromoteAbsPosFromInlineCBs(DocumentElement);
+        PromoteAbsPosFromInlineCBs(root);
 
         // 3e. Now apply deferred position:relative to scroll containers
         //     used as containing blocks by position-area.
@@ -211,7 +215,7 @@ public sealed partial class DomBridge
 
         // 4. Insert backdrop elements for modal dialogs.
         InsertDialogBackdrops(
-            DocumentElement, viewportWidth, viewportHeight,
+            root, viewportWidth, viewportHeight,
             anchorRegistry, positionTryRules);
 
         // 4b. The same top-layer passes for every nested browsing context: a frame's document is
@@ -238,11 +242,11 @@ public sealed partial class DomBridge
 
         // 7a. Persist active visual-viewport pinch-zoom state into the DOM so
         //     the static renderer can reproduce zoomed fixed-position pages.
-        ApplyVisualViewportSerializationState();
+        ApplyVisualViewportSerializationState(root);
 
         // 8. Apply scroll simulation: shift content in scroll containers
         //    where JavaScript set scrollTop/scrollLeft to match Chromium output.
-        ApplyScrollSimulation(DocumentElement);
+        ApplyScrollSimulation(root);
 
         // 8b. And for every nested browsing context, whose document is severed from the main tree
         //     and so is never reached by the walk above.
@@ -266,9 +270,9 @@ public sealed partial class DomBridge
     /// replace the body's contents with a single <c>&lt;img&gt;</c> of the
     /// replaced image, positioned at the initial containing block origin.
     /// </summary>
-    private void ReplaceRootWithReplacedContent()
+    private void ReplaceRootWithReplacedContent(DomElement root)
     {
-        var html = FindFirstElementByTagName(DocumentElement, "html");
+        var html = FindFirstElementByTagName(root, "html");
         if (html == null)
             return;
 
@@ -330,12 +334,8 @@ public sealed partial class DomBridge
     /// never stamped into the top layer and no <c>::backdrop</c> is synthesized for it.
     /// </para>
     /// </summary>
-    private void ReplaceElementsWithReplacedContent()
+    private void ReplaceElementsWithReplacedContent(DomElement root)
     {
-        var root = DocumentElement;
-        if (root == null)
-            return;
-
         List<(DomElement Element, string Url)>? pending = null;
         CollectContentReplacedElements(root, ref pending, isRoot: true);
         if (pending == null)
@@ -377,12 +377,8 @@ public sealed partial class DomBridge
     /// <c>image/*</c> type, so this pass cannot disturb them.
     /// </para>
     /// </summary>
-    private void ReplaceImageObjectsWithResource()
+    private void ReplaceImageObjectsWithResource(DomElement root)
     {
-        var root = DocumentElement;
-        if (root == null)
-            return;
-
         var objects = root.Descendants()
             .OfType<DomElement>()
             .Where(e => e.TagName.Equals("object", StringComparison.OrdinalIgnoreCase))
@@ -448,10 +444,10 @@ public sealed partial class DomBridge
     private bool _anchorPassAppliedToLiveTree;
 
     // The root the anchor and top-layer passes walk: the live document's, or the render projection's
-    // while ResolveTopLayerAndAnchorsForRender runs them on it.
+    // while ResolveTopLayerAndAnchorsForRender runs them on it. Neither runs on a page without one.
     private DomElement? _anchorPassRoot;
 
-    private DomElement AnchorPassRoot => _anchorPassRoot ?? DocumentElement;
+    private DomElement AnchorPassRoot => _anchorPassRoot ?? DocumentElement!;
 
     private IReadOnlyList<DomElement> AnchorPassElements =>
         _anchorPassRoot is { } root ? [.. root.InclusiveDescendants().OfType<DomElement>()] : Elements;
@@ -631,7 +627,7 @@ public sealed partial class DomBridge
     private bool UsesAnchorPositioning(DomElement projectedRoot)
     {
         var sheets = new List<DomElement>();
-        CollectStyleElementsInTree(DocumentElement, sheets);
+        CollectStyleElementsInTree(ResolveRenderSource(projectedRoot), sheets);
         foreach (var sheet in sheets)
         {
             if (MentionsAnchorPositioning(GetStyleElementCssText(sheet)))
@@ -656,7 +652,7 @@ public sealed partial class DomBridge
              text.Contains("position-try", StringComparison.OrdinalIgnoreCase));
     }
 
-    private void ApplyVisualViewportSerializationState()
+    private void ApplyVisualViewportSerializationState(DomElement root)
     {
         if (!HasActiveVisualViewport())
             return;
@@ -665,10 +661,10 @@ public sealed partial class DomBridge
         if (!double.IsFinite(scale) || scale <= 1.0001)
             return;
 
-        var combinedZoom = GetUsedZoomForElement(DocumentElement) * scale;
-        BakedInlineStyle(DocumentElement)["zoom"] = combinedZoom.ToString("0.###", CultureInfo.InvariantCulture);
-        ScrollStateFor(DocumentElement).Left.Set(GetVisualViewportPageOffset(vertical: false));
-        ScrollStateFor(DocumentElement).Top.Set(GetVisualViewportPageOffset(vertical: true));
+        var combinedZoom = GetUsedZoomForElement(root) * scale;
+        BakedInlineStyle(root)["zoom"] = combinedZoom.ToString("0.###", CultureInfo.InvariantCulture);
+        ScrollStateFor(root).Left.Set(GetVisualViewportPageOffset(vertical: false));
+        ScrollStateFor(root).Top.Set(GetVisualViewportPageOffset(vertical: true));
     }
 }
 
