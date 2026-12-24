@@ -65,19 +65,24 @@ internal sealed class ComponentPage : IDisposable
     /// <param name="size">How big the page is, when it is bigger than its window: <c>width,height</c>.</param>
     /// <param name="laidOut">Called with each document that is laid out.</param>
     /// <param name="doctype">Its doctype. Without one it is in quirks mode.</param>
+    /// <param name="byInsets">Whether what is out of the flow is laid out where the markup has its insets (<see cref="InsetLayoutView"/>).</param>
     internal ComponentPage(string body, string boxes = "", string script = "", string head = "", string? size = null,
-        Action<Broiler.Dom.DomDocument>? laidOut = null, string doctype = "<!DOCTYPE html>")
+        Action<Broiler.Dom.DomDocument>? laidOut = null, string doctype = "<!DOCTYPE html>", bool byInsets = false)
     {
         var declared = Boxes(size is null ? boxes : $"{boxes} root 0,0,{size}");
         var engine = new ScriptEngine(new DomBridgeFactory(new DomBridgeSessionOptions
         {
-            LayoutViewFactory = () => new DeclaredFrameLayoutView(declared)
+            LayoutViewFactory = () =>
             {
-                LaidOut = document =>
+                var asDeclared = new DeclaredFrameLayoutView(declared)
                 {
-                    Layouts++;
-                    laidOut?.Invoke(document);
-                },
+                    LaidOut = document =>
+                    {
+                        Layouts++;
+                        laidOut?.Invoke(document);
+                    },
+                };
+                return byInsets ? new InsetLayoutView(asDeclared) : asDeclared;
             },
         }));
 
@@ -134,6 +139,13 @@ internal sealed class ComponentPage : IDisposable
         Point(new PointerInput(PointerInputKind.Up, x, y) { Buttons = _buttons = 0, ClickCount = clicks });
 
     internal ComponentPage Click(double x, double y) => Press(x, y).Release(x, y);
+
+    /// <summary>The user scrolls the page. The host draws the markup that it has, scrolled.</summary>
+    internal ComponentPage ScrollByUser(double x, double y)
+    {
+        _session.ScrollViewportTo(x, y);
+        return this;
+    }
 
     /// <summary>Moves the pointer off the page.</summary>
     internal ComponentPage Leave() => Point(new PointerInput(PointerInputKind.Leave, 0, 0));

@@ -6,10 +6,34 @@ using Broiler.Layout;
 
 namespace Broiler.HtmlBridge;
 
-internal sealed record AnchorInfo(double Top, double Left, double Width, double Height, DomElement? SourceElement = null)
+/// <summary>
+/// An anchor and its border box. In the registry that counts from the padding box of the nearest positioned box around
+/// the anchor. A box that is laid out in something else has to see it from there (<c>DomBridge.AnchorSeenFrom</c>).
+/// </summary>
+/// <remarks>
+/// To say where the box is takes a layout of the page, so that is asked when something is placed by it: most pages have
+/// buttons with a menu, and no menu open, or one that the layout engine places.
+/// </remarks>
+internal sealed class AnchorInfo(DomElement source, Func<(double Top, double Left, double Width, double Height)> measure)
 {
+    private (double Top, double Left, double Width, double Height)? _box;
+
+    public DomElement SourceElement => source;
+
+    public (double Top, double Left, double Width, double Height) Box => _box ??= measure();
+
+    public double Left => Box.Left;
+    public double Top => Box.Top;
+    public double Width => Box.Width;
+    public double Height => Box.Height;
     public double Right => Left + Width;
     public double Bottom => Top + Height;
+
+    /// <summary>The same anchor for a box that sees it as much further on.</summary>
+    public AnchorInfo MovedBy(double x, double y) => new(source, () => Box with { Left = Left + x, Top = Top + y });
+
+    /// <summary>The same anchor in the pixels of a box of which one is <paramref name="size"/> of these.</summary>
+    public AnchorInfo InPixelsOf(double size) => size == 1 ? this : new(source, () => (Top / size, Left / size, Width / size, Height / size));
 }
 
 public static partial class DomBridgeUtils
@@ -85,6 +109,20 @@ public static partial class DomBridgeUtils
             : null;
 
     /// <summary>
+    /// What <see cref="TryParsePx"/> gives for <paramref name="value"/>, or the pixels that a <c>calc()</c> or
+    /// another math function comes to: null for one with a percentage in it.
+    /// </summary>
+    internal static double? TryCalculatePx(string? value)
+    {
+        var plain = TryParsePx(value);
+        if (plain is not null || value is null || !value.Contains('('))
+            return plain;
+
+        var calculated = ParseCssLengthToPixels(value);
+        return double.IsFinite(calculated) ? calculated : null;
+    }
+
+    /// <summary>
     /// Tries to parse a CSS percentage value (e.g. "50%") and returns
     /// the numeric value (e.g. 50.0).
     /// </summary>
@@ -100,16 +138,19 @@ public static partial class DomBridgeUtils
             : null;
 
     /// <summary>
-    /// Resolves a CSS value that may be a percentage or a pixel length.
+    /// Resolves a CSS value that may be a percentage or a length, an em and a rem being
+    /// of the default font size (<see cref="ParseCssLengthToPixels"/>).
     /// Percentages are resolved against <paramref name="reference"/>.
-    /// Returns 0 for values that cannot be parsed.
+    /// Returns 0 for values that cannot be parsed, and for none.
     /// </summary>
-    internal static double ResolvePctOrPx(string value, double reference)
+    internal static double ResolvePctOrPx(string? value, double reference)
     {
         var pct = TryParsePercent(value);
         if (pct.HasValue)
             return reference * pct.Value / 100.0;
-        return TryParsePx(value) ?? 0;
+
+        var length = value is null ? 0 : ParseCssLengthToPixels(value);
+        return double.IsFinite(length) ? length : 0;
     }
 
     /// <summary>
@@ -186,6 +227,13 @@ public static partial class DomBridgeUtils
     /// <c>auto</c>.</summary>
     internal static bool HasInset(Dictionary<string, string> props, string name) =>
         props.TryGetValue(name, out var v) && !string.IsNullOrWhiteSpace(v) && v.Trim() != "auto";
+
+    /// <summary>
+    /// Whether <paramref name="value"/> is an <c>anchor()</c> or an <c>anchor-size()</c> and nothing else. The
+    /// layout engine takes only that, and leaves a box with a <c>calc()</c> around one where it is.
+    /// </summary>
+    internal static bool IsAnchorFunctionAlone(string value) =>
+        TryParsePx(AnchorFunction.RewriteSize(AnchorFunction.Rewrite(value, static _ => "0px"), static _ => "0px")) is not null;
 
     /// <summary>Whether a <c>width</c>/<c>height</c> value is <c>auto</c> (or unset), so an
     /// opposing pair of insets determines the used size.</summary>
@@ -338,14 +386,14 @@ public static partial class DomBridgeUtils
 
 public static partial class DomBridgeUtils
 {
-    internal static string ResolveAnchorEdge(AnchorFunctionRef reference, Dictionary<string, AnchorInfo> registry,
+    internal static string ResolveAnchorEdge(AnchorFunctionRef reference, Func<string, AnchorInfo?> anchorNamed,
         string contextProp, double cbWidth, double cbHeight, string? implicitAnchor = null)
     {
         var anchorName = string.IsNullOrEmpty(reference.Name)
             ? (implicitAnchor ?? string.Empty)
             : reference.Name!;
 
-        if (!registry.TryGetValue(anchorName, out var anchor))
+        if (anchorNamed(anchorName) is not { } anchor)
             return "0px";
 
         // Edge coordinate math (no scroll adjustment on the fallback path) is the

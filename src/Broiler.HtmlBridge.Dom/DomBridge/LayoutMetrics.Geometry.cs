@@ -54,7 +54,10 @@ public sealed partial class DomBridge
     /// estimators they used to fall back to are gone. Active only when
     /// <see cref="DomBridgeUtils.UseSharedLayoutGeometry"/> is set; the live entry points gate on that.
     /// </summary>
-    private bool TryGetSharedLayoutGeometry(DomElement element, out BoxGeometry geometry)
+    private bool TryGetSharedLayoutGeometry(DomElement element, out BoxGeometry geometry) =>
+        GetSharedLayoutGeometry().TryGetValue(ResolveRenderSource(element), out geometry);
+
+    private IReadOnlyDictionary<DomElement, BoxGeometry> GetSharedLayoutGeometry()
     {
         // The lazy build must run marked as a geometry pass, exactly as WithLayoutGeometryCache
         // marks its own. Building the snapshot creates a render projection, and that projection
@@ -84,7 +87,7 @@ public sealed partial class DomBridge
             }
         }
 
-        return snapshot.TryGetValue(ResolveRenderSource(element), out geometry);
+        return snapshot;
     }
 
     /// <summary>
@@ -163,7 +166,8 @@ public sealed partial class DomBridge
     // the failure this whole cache has to be incapable of. See AcquireSharedGeometrySnapshot.
     private sealed record RetainedGeometry(
         LayoutSnapshotKey Key,
-        IReadOnlyDictionary<DomElement, BoxGeometry> Snapshot);
+        IReadOnlyDictionary<DomElement, BoxGeometry> Snapshot,
+        PlacedBoxes? Placed);
 
     private RetainedGeometry? _retainedGeometry;
 
@@ -210,12 +214,12 @@ public sealed partial class DomBridge
         if (_retainedGeometry is { } retained && retained.Key == CurrentLayoutSnapshotKey())
             return retained.Snapshot;
 
-        var snapshot = BuildSharedGeometrySnapshot();
-        _retainedGeometry = new RetainedGeometry(CurrentLayoutSnapshotKey(), snapshot);
+        var (snapshot, placed) = BuildSharedGeometrySnapshot();
+        _retainedGeometry = new RetainedGeometry(CurrentLayoutSnapshotKey(), snapshot, placed);
         return snapshot;
     }
 
-    private IReadOnlyDictionary<DomElement, BoxGeometry> BuildSharedGeometrySnapshot()
+    private (IReadOnlyDictionary<DomElement, BoxGeometry> Geometry, PlacedBoxes? Placed) BuildSharedGeometrySnapshot()
     {
         // Phase-5 LayoutSnapshot endgame — the CSSOM read model uses the engine's used-value `zoom`
         // (increments 1–5), not the serialization bake. Enabling NativeZoom for the snapshot layout makes
@@ -237,49 +241,7 @@ public sealed partial class DomBridge
         Layout.DocumentModeContext.CurrentQuirksMode = !SelectsStandardsMode();
         try
         {
-            var projection = CreateRenderProjection(drawn: false);
-            var viewport = new SizeF(_viewportWidth, _viewportHeight);
-
-            // Native visual-viewport: hand the document-root
-            // pinch-zoom scale to the geometry extraction (CollectLayoutGeometry scales the
-            // BoxGeometry rects by it — patch 0006) via the thread-static channel, so the snapshot
-            // carries the pinch scale natively instead of the DOM `zoom` bake. Thread-static
-            // save/restore keeps concurrent layouts unaffected. Off the native path (default) the
-            // channel is left at 0 (no scale) and the WPT-runner zoom bake path is untouched.
-            var previousVisualViewportScale = Broiler.Layout.Engine.NativeAnchorPlacement.VisualViewportScale;
-            Broiler.Layout.Engine.NativeAnchorPlacement.VisualViewportScale =
-                NativeVisualViewport && HasActiveVisualViewport() ? GetVisualViewportScale() : 0.0;
-            try
-            {
-                // A materialised iframe/object sub-document is no longer an in-tree
-                // #subdoc-root child — hand the layout view the resolver so it projects each
-                // referenced content document as a sub-viewport and composes its geometry.
-                var projectedGeometry = LayoutView.GetGeometry(
-                    projection.Document,
-                    viewport,
-                    _pageUrl,
-                    projectedContainer =>
-                    {
-                        var source = projection.SourceFor(projectedContainer) ?? projectedContainer;
-                        return ResolveContentDocumentForRender(source);
-                    });
-                var sourceGeometry = new Dictionary<DomElement, BoxGeometry>(ReferenceEqualityComparer.Instance);
-                foreach (var (projectedElement, geometry) in projectedGeometry)
-                {
-                    if (projection.SourceFor(projectedElement) is { } source)
-                        sourceGeometry[source] = geometry;
-                    else if (!ReferenceEquals(projectedElement.OwnerDocument, projection.Document))
-                        // Nested-document geometry is keyed by the resolver's canonical content
-                        // document, not by the outer projection. Preserve those live subdocument
-                        // identities until nested documents receive their own projection mapping.
-                        sourceGeometry[projectedElement] = geometry;
-                }
-                return sourceGeometry;
-            }
-            finally
-            {
-                Broiler.Layout.Engine.NativeAnchorPlacement.VisualViewportScale = previousVisualViewportScale;
-            }
+            return LayOutPage();
         }
         catch
         {
@@ -288,7 +250,7 @@ public sealed partial class DomBridge
             // never throw because the renderer choked on the document. This is the
             // bridge's safety net; the injected ILayoutView itself no longer swallows
             // the underlying cause.
-            return EmptySharedGeometry;
+            return (EmptySharedGeometry, null);
         }
         finally
         {
@@ -297,6 +259,52 @@ public sealed partial class DomBridge
             // Projection preparation can populate computed-style caches for detached elements.
             // Drop them after the pass so the projection is not retained by the bridge.
             ClearComputedPropsCache();
+        }
+    }
+
+    private IReadOnlyDictionary<DomElement, BoxGeometry> LayOut(RenderProjection projection)
+    {
+        var viewport = new SizeF(_viewportWidth, _viewportHeight);
+
+        // Native visual-viewport: hand the document-root
+        // pinch-zoom scale to the geometry extraction (CollectLayoutGeometry scales the
+        // BoxGeometry rects by it — patch 0006) via the thread-static channel, so the snapshot
+        // carries the pinch scale natively instead of the DOM `zoom` bake. Thread-static
+        // save/restore keeps concurrent layouts unaffected. Off the native path (default) the
+        // channel is left at 0 (no scale) and the WPT-runner zoom bake path is untouched.
+        var previousVisualViewportScale = Broiler.Layout.Engine.NativeAnchorPlacement.VisualViewportScale;
+        Broiler.Layout.Engine.NativeAnchorPlacement.VisualViewportScale =
+            NativeVisualViewport && HasActiveVisualViewport() ? GetVisualViewportScale() : 0.0;
+        try
+        {
+            // A materialised iframe/object sub-document is no longer an in-tree
+            // #subdoc-root child — hand the layout view the resolver so it projects each
+            // referenced content document as a sub-viewport and composes its geometry.
+            var projectedGeometry = LayoutView.GetGeometry(
+                projection.Document,
+                viewport,
+                _pageUrl,
+                projectedContainer =>
+                {
+                    var source = projection.SourceFor(projectedContainer) ?? projectedContainer;
+                    return ResolveContentDocumentForRender(source);
+                });
+            var sourceGeometry = new Dictionary<DomElement, BoxGeometry>(ReferenceEqualityComparer.Instance);
+            foreach (var (projectedElement, geometry) in projectedGeometry)
+            {
+                if (projection.SourceFor(projectedElement) is { } source)
+                    sourceGeometry[source] = geometry;
+                else if (!ReferenceEquals(projectedElement.OwnerDocument, projection.Document))
+                    // Nested-document geometry is keyed by the resolver's canonical content
+                    // document, not by the outer projection. Preserve those live subdocument
+                    // identities until nested documents receive their own projection mapping.
+                    sourceGeometry[projectedElement] = geometry;
+            }
+            return sourceGeometry;
+        }
+        finally
+        {
+            Broiler.Layout.Engine.NativeAnchorPlacement.VisualViewportScale = previousVisualViewportScale;
         }
     }
 
