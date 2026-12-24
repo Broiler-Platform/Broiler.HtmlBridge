@@ -95,6 +95,23 @@ public class CanvasTextTests
     }
 
     [Fact]
+    public void ACssWideKeywordIsIgnored()
+    {
+        // This changed. Only 'inherit' was looked for: the others were taken for a size and a family of that
+        // name, and drew at 10px. The last value was ignored before, too. Its number is read as the weight, and
+        // the keyword is then expanded by itself.
+        Assert.Equal(
+            "20px serif|20px serif|20px serif|20px serif|20px serif|20px serif|20px serif",
+            Run("""
+                return ['inherit', 'initial', 'unset', 'revert', 'revert-layer', ' Initial ', '450 unset'].map(function (v) {
+                  ctx.font = '20px serif';
+                  ctx.font = v;
+                  return ctx.font;
+                }).join('|');
+                """));
+    }
+
+    [Fact]
     public void ValidFontsAreAccepted()
     {
         // Guards the parser against rejecting what CSS accepts: a slash with a unitless line-height, a
