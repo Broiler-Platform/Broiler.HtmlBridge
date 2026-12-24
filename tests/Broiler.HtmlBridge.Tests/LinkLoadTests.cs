@@ -119,7 +119,7 @@ public class LinkLoadTests
         { "listen(l).href = '/a.css'; l.media = 'all'; l.title = 'x'; l.rel = 'stylesheet';", " [a]" },
 
         // moveBefore() moves it as it is, but not what a component moves when it hears of that.
-        { "listen(l); document.body.moveBefore(l, null);", " [a]" },
+        { "var sheet = listen(l).sheet; document.body.moveBefore(l, null); note(String(l.sheet === sheet));", "true [a]" },
         { New + "head.append(n); document.body.moveBefore(n, null);", "load [ab]" },
         { "listen(l); customElements.define('x-m', class extends HTMLElement { connectedCallback() { if (this.moves) document.body.append(l); } }); var m = document.createElement('x-m'); d.append(m); m.moves = true; document.body.moveBefore(m, null);", "load [a]" },
 

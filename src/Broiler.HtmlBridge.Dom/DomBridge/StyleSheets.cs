@@ -43,12 +43,29 @@ public sealed partial class DomBridge
     /// filtered here. That of a <c>&lt;link&gt;</c> used to be, and no script could find it to turn
     /// it on again.
     /// </para>
+    /// <para>
+    /// Nor does one with a blank address have a sheet, in Chromium as here. One whose sheet could not be loaded has
+    /// an empty sheet.
+    /// </para>
     /// </remarks>
     private bool HasAssociatedStyleSheet(DomElement element)
     {
         bool isStyle = string.Equals(element.TagName, "style", StringComparison.OrdinalIgnoreCase);
-        return isStyle || (IsExternalStylesheet(element) && !HasAttr(element, "disabled"));
+        return isStyle || (IsExternalStylesheet(element) && !HasAttr(element, "disabled") &&
+                           !string.IsNullOrWhiteSpace(GetAttr(element, "href")));
     }
+
+    /// <summary>
+    /// <c>style.sheet</c> and <c>link.sheet</c> (CSSOM §6.3.2, <c>LinkStyle</c>): the object that
+    /// <c>document.styleSheets</c> has for <paramref name="owner"/>, or <c>null</c> if it has no sheet or is in
+    /// no document. An element in a shadow tree has a sheet that no list has.
+    /// </summary>
+    /// <remarks>
+    /// A linked sheet is there as soon as the link is, as it is in the list. In Chromium both have to wait until it
+    /// has been loaded.
+    /// </remarks>
+    private JsValue SheetOf(DomElement owner) =>
+        owner.IsConnected && HasAssociatedStyleSheet(owner) ? BuildStyleSheet(owner) : JsValue.Null;
 
     /// <summary>
     /// The effective CSSOM <c>disabled</c> state of a <c>&lt;style&gt;</c>/<c>&lt;link&gt;</c>
@@ -84,20 +101,25 @@ public sealed partial class DomBridge
     /// resolved the same way the sheet itself is read (<see cref="LinkedStyleSheetUrl"/>), so
     /// the URL a script reads is the URL the rules came from — including under a
     /// <c>&lt;base href&gt;</c>. An inline <c>&lt;style&gt;</c>, and a <c>&lt;link&gt;</c> with a
-    /// blank href, have no location and answer <c>null</c>.
+    /// blank href, have no location, which is <see langword="null"/>.
     /// </summary>
-    private JsValue StyleSheetHrefValue(DomElement element) =>
+    private string? StyleSheetUrlOf(DomElement element) =>
         IsExternalStylesheet(element) &&
         TryGetAttribute(element, "href", out var href) &&
         !string.IsNullOrWhiteSpace(href)
-            ? JsValue.String(LinkedStyleSheetUrl(element, href))
-            : JsValue.Null;
+            ? LinkedStyleSheetUrl(element, href)
+            : null;
 
     /// <summary>
     /// Builds a CSSStyleSheet object for a style element.
     /// Cached per style element to ensure identity (the same object is returned
     /// each time, making cssRules a live collection per the CSSOM spec).
     /// </summary>
+    /// <remarks>
+    /// The object is that of the sheet, not of the element. When the element gives the sheet up
+    /// (<see cref="ForgetStyleSheet"/>), a script that still has it has a sheet of its own: it has no owner, keeps
+    /// its rules, and whatever is done to it is not done to the page.
+    /// </remarks>
     private JsValue BuildStyleSheet(DomElement styleElement)
     {
         if (_styleSheetCache.TryGetValue(styleElement, out var cached))
@@ -106,26 +128,33 @@ public sealed partial class DomBridge
         var realm = Realm;
         var sheet = realm.NewObject();
 
+        // The element has another state as soon as it has another sheet, or none.
+        var state = StyleSheetStateFor(styleElement);
+        bool IsInUse() => ReferenceEquals(StyleSheetStateFor(styleElement), state);
+
         // ownerNode — the element's wrapper from WrapNode, the handle JsObjectRegistry caches, so
         // sheet.ownerNode === el holds.
         realm.DefineAccessor(sheet, "ownerNode",
-            (in _) => WrapNode(styleElement), null);
+            (in _) => IsInUse() ? WrapNode(styleElement) : JsValue.Null, null);
 
         // href — CSSOM §2.1 StyleSheet.href: the location of the sheet, null for an inline
         // <style>. It was null for a linked sheet too, so a <link> presented itself in
-        // document.styleSheets as an inline sheet that happened to have no rules. A live getter
-        // rather than a captured value: the sheet object is cached per element for identity, and a
-        // script can re-point the link at another href afterwards.
-        realm.DefineAccessor(sheet, "href", (in _) => StyleSheetHrefValue(styleElement), null);
+        // document.styleSheets as an inline sheet that happened to have no rules. A fixed value: with
+        // another href the link has another sheet, and neither a <base> nor pushState() moves this one.
+        var url = StyleSheetUrlOf(styleElement);
+        realm.DefineAccessor(sheet, "href", (in _) => JsValue.String(url), null);
 
         // disabled — CSSOM StyleSheet.disabled. A true value prevents the sheet from
-        // applying (CSSOM §2.3). Getting reads the effective state (script flag, else the
-        // <link disabled> content attribute); setting stores the script flag and re-cascades.
+        // applying (CSSOM §2.3). Setting stores the script flag and re-cascades.
         realm.DefineAccessor(sheet, "disabled",
-            (in _) => JsValue.Boolean(IsStyleSheetDisabled(styleElement)),
+            (in _) => JsValue.Boolean(state.DisabledFlag),
             (in call) =>
             {
-                SetStyleSheetDisabledFlag(styleElement, call.Length > 0 && call[0].AsBoolean);
+                var value = call.Length > 0 && call[0].AsBoolean;
+                if (IsInUse())
+                    SetStyleSheetDisabledFlag(styleElement, value);
+                else
+                    state.DisabledFlag = value;
                 return JsValue.Undefined;
             });
 
@@ -136,13 +165,25 @@ public sealed partial class DomBridge
         // style rule's style (ruleModel), is observed by both. CurrentRules() reparses on
         // textContent change before returning it; MarkRulesMutated is every edit's one report,
         // and also invalidates computed style (OnStyleSheetRulesMutated says why it must).
-        List<CssRule> CurrentRules() => EnsureStyleSheetRulesCurrent(styleElement);
-        void MarkRulesMutated() => OnStyleSheetRulesMutated(styleElement);
+        List<CssRule> CurrentRules() => IsInUse()
+            ? EnsureStyleSheetRulesCurrent(styleElement)
+            : state.Rules ??= [.. Dom.Features.StyleSheetBinding.ParseSheet(LinkedStyleSheetText(styleElement, url!, state)).Rules];
+        void MarkRulesMutated()
+        {
+            if (IsInUse())
+                OnStyleSheetRulesMutated(styleElement);
+        }
+
         var ruleModel = new Dom.Features.StyleSheetRuleModel(CurrentRules, MarkRulesMutated);
+
+        // Read now, as a <style> may have another text already when it gives this sheet up. That of a link can still
+        // be loaded then, from its address.
+        if (!IsLink(styleElement))
+            CurrentRules();
 
         // Live cssRules object — single instance that always reflects current state
         var liveCssRules = realm.NewObject();
-        var lastSyncedRuleCount = 0;
+        var listedRules = new List<CssRule>();
         // length is a live getter that always reflects the current rule count
         realm.DefineAccessor(liveCssRules, "length",
             (in _) => Dom.Features.StyleSheetBinding.JsStyleSheetsGetLength002Core(CurrentRules), null);
@@ -151,22 +192,8 @@ public sealed partial class DomBridge
             (in call) => Dom.Features.StyleSheetBinding.JsStyleSheetsItem003Core(SyncLiveCssRulesIndices, liveCssRules, CurrentRules, in call));
 
         // Syncs indexed properties on the live cssRules object with the CSSOM view of the shared model
-        void SyncLiveCssRulesIndices()
-        {
-            var rules = Dom.Features.StyleSheetBinding.CssomRules(CurrentRules());
-            for (var i = 0; i < rules.Count; i++)
-            {
-                var ruleObj = Dom.Features.StyleSheetBinding.BuildCssRuleObject(realm, rules[i], sheet, default, ruleModel);
-                realm.DefineIndex(liveCssRules, (uint)i, ruleObj);
-            }
-
-            // Retiring an index is the one CSSOM operation JSEAL cannot express; see
-            // StyleSheetBinding.RetireIndex, which is where the reasoning lives.
-            for (var i = rules.Count; i < lastSyncedRuleCount; i++)
-                Dom.Features.StyleSheetBinding.RetireIndex(liveCssRules, (uint)i);
-
-            lastSyncedRuleCount = rules.Count;
-        }
+        void SyncLiveCssRulesIndices() =>
+            Dom.Features.StyleSheetBinding.SyncRuleList(realm, liveCssRules, listedRules, CurrentRules(), sheet, ruleModel);
 
         // A sheet another origin served without CORS is not origin-clean (CSSOM): its rules apply, but
         // reading or editing them throws. Checked after the rules are current, which is what fetches a
@@ -174,7 +201,7 @@ public sealed partial class DomBridge
         void ThrowUnlessOriginClean(IJsRealm callRealm)
         {
             CurrentRules();
-            if (StyleSheetStateFor(styleElement).FetchedCssIsCrossOrigin)
+            if (state.FetchedCssIsCrossOrigin)
                 throw callRealm.DomError("SecurityError", "Cannot access rules of a cross-origin stylesheet.");
         }
 

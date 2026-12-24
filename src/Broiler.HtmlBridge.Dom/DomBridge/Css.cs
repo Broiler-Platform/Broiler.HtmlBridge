@@ -390,51 +390,55 @@ public sealed partial class DomBridge
         if (string.Equals(styleEl.TagName, "link", StringComparison.OrdinalIgnoreCase) &&
             cssText.Length == 0 &&
             TryGetAttribute(styleEl, "href", out var href) &&
-            !string.IsNullOrEmpty(href) &&
-            IsExternalStyleAllowedByCsp(styleEl, href))
-        {
-            if (StyleSheetStateFor(styleEl).FetchedCss.TryGet(out var cachedCss) && cachedCss is string cachedStr)
-            {
-                cssText.Append(cachedStr);
-            }
-            else
-            {
-                try
-                {
-                    // Resolved against the document base URL first, then through the data:-aware
-                    // seam rather than the loader directly.
-                    //
-                    // The resolution is what makes a linked sheet reach the CSSOM at all. The
-                    // loader takes absolute URLs only (ResourceLoader.LoadTextDirect returns null
-                    // for anything else), so passing the raw content attribute meant every
-                    // *relative* href — the ordinary case — fetched nothing: the sheet's rules
-                    // reached neither cssRules nor getComputedStyle, on file: and http(s) alike,
-                    // while the renderer, which resolves the link itself, painted them. Paint and
-                    // CSSOM had two different stylesheet sets and only paint had the linked one.
-                    //
-                    // The data: seam matters separately: a <link rel="stylesheet"
-                    // href="data:text/css,…"> carries its own sheet and never goes on the wire.
-                    // The loader only dispatches file/http(s), so a data: href fetched as an
-                    // ordinary URL came back empty and the sheet — the whole sheet, for a link a
-                    // script builds at run time — silently did not apply.
-                    var sheetUrl = LinkedStyleSheetUrl(styleEl, href);
-                    var fetchedCss = FetchStyleSheetText(sheetUrl, LinkStyleSheetRequest(styleEl));
-                    if (!string.IsNullOrEmpty(fetchedCss))
-                    {
-                        var state = StyleSheetStateFor(styleEl);
-                        state.FetchedCssIsCrossOrigin = !IsLinkedStyleSheetOriginClean(styleEl, sheetUrl);
-                        state.FetchedCss.Set(fetchedCss);
-                        cssText.Append(fetchedCss);
-                    }
-                }
-                catch
-                {
-                    // Ignore stylesheet fetch failures in computed-style building.
-                }
-            }
-        }
+            !string.IsNullOrEmpty(href))
+            return LinkedStyleSheetText(styleEl, href, StyleSheetStateFor(styleEl));
 
         return cssText.ToString();
+    }
+
+    /// <summary>
+    /// The text of the sheet that <paramref name="link"/> has, or has had, from <paramref name="href"/>. It is loaded when it is
+    /// first asked for. <paramref name="state"/> is that of the sheet, and keeps the text and whether the page may read it.
+    /// </summary>
+    private string LinkedStyleSheetText(DomElement link, string href, StyleSheetRuntimeState state)
+    {
+        if (!IsExternalStyleAllowedByCsp(link, href))
+            return string.Empty;
+        if (state.FetchedCss.TryGet(out var cachedCss) && cachedCss is string cachedStr)
+            return cachedStr;
+
+        try
+        {
+            // Resolved against the document base URL first, then through the data:-aware
+            // seam rather than the loader directly.
+            //
+            // The resolution is what makes a linked sheet reach the CSSOM at all. The
+            // loader takes absolute URLs only (ResourceLoader.LoadTextDirect returns null
+            // for anything else), so passing the raw content attribute meant every
+            // *relative* href — the ordinary case — fetched nothing: the sheet's rules
+            // reached neither cssRules nor getComputedStyle, on file: and http(s) alike,
+            // while the renderer, which resolves the link itself, painted them. Paint and
+            // CSSOM had two different stylesheet sets and only paint had the linked one.
+            //
+            // The data: seam matters separately: a <link rel="stylesheet"
+            // href="data:text/css,…"> carries its own sheet and never goes on the wire.
+            // The loader only dispatches file/http(s), so a data: href fetched as an
+            // ordinary URL came back empty and the sheet — the whole sheet, for a link a
+            // script builds at run time — silently did not apply.
+            var sheetUrl = LinkedStyleSheetUrl(link, href);
+            var fetchedCss = FetchStyleSheetText(sheetUrl, LinkStyleSheetRequest(link));
+            if (string.IsNullOrEmpty(fetchedCss))
+                return string.Empty;
+
+            state.FetchedCssIsCrossOrigin = !IsLinkedStyleSheetOriginClean(link, sheetUrl);
+            state.FetchedCss.Set(fetchedCss);
+            return fetchedCss;
+        }
+        catch
+        {
+            // Ignore stylesheet fetch failures in computed-style building.
+            return string.Empty;
+        }
     }
 
     /// <summary>

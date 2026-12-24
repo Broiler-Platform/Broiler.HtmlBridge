@@ -252,12 +252,39 @@ internal static partial class StyleSheetBinding
     /// The alternatives are both observable: overwriting the retired index with <c>undefined</c> leaves
     /// it present for <c>in</c> and <c>Object.keys</c>, and rebuilding the list object changes the
     /// identity of a collection the spec says is live. So the operation stays as it was, concentrated
-    /// here — three callers share this one line rather than each keeping a cast of its own — and it goes
+    /// here — its callers share this one line rather than each keeping a cast of its own — and it goes
     /// away the moment JSEAL grows the member.
     /// </para>
     /// </remarks>
     internal static void RetireIndex(JsValue list, uint index) =>
         Runtime.JsInterop.ToEngineObject(list).GetElements().RemoveAt(index);
+
+    /// <summary>
+    /// Has the indices of <paramref name="list"/>, the <c>cssRules</c> of <paramref name="sheet"/>, show what a page sees
+    /// of <paramref name="rules"/> (<see cref="CssomRules"/>). <paramref name="listed"/> are the rules they have shown so far.
+    /// </summary>
+    /// <remarks>
+    /// Only the indices that have another rule now are written, as this runs whenever a page reads <c>cssRules</c> or
+    /// changes them. The page cannot write to them (Chromium), or what it wrote would stay.
+    /// </remarks>
+    internal static void SyncRuleList(
+        IJsRealm realm, JsValue list, List<CssRule> listed, IReadOnlyList<CssRule> rules, JsValue sheet, StyleSheetRuleModel model)
+    {
+        var shown = CssomRules(rules);
+        for (var i = 0; i < shown.Count; i++)
+        {
+            if (i >= listed.Count || !ReferenceEquals(listed[i], shown[i].Rule))
+                realm.DefineIndex(list, (uint)i, model.ObjectFor(shown[i], Build), JsPropertyFlags.Enumerable | JsPropertyFlags.Configurable);
+        }
+
+        for (var i = shown.Count; i < listed.Count; i++)
+            RetireIndex(list, (uint)i);
+
+        listed.Clear();
+        listed.AddRange(shown.Select(static rule => rule.Rule));
+
+        JsValue Build(CssomRule rule) => BuildCssRuleObject(realm, rule, sheet, default, model);
+    }
 
     /// <summary>
     /// Builds a <c>CSSRuleList</c> over <paramref name="rules"/> with the members Chromium's has, which are all
