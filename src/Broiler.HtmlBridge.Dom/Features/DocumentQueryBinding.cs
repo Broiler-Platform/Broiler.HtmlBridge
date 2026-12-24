@@ -6,9 +6,9 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// The <c>document</c> element-query methods — <c>getElementById</c>, <c>getElementsByTagName</c>,
 /// <c>getElementsByClassName</c>, <c>querySelector</c>, <c>querySelectorAll</c> — co-located as an
 /// HtmlBridge feature module. Each searches the document tree and returns the matching
-/// element's JS wrapper (or a live collection of wrappers). The document root, element list, wrapper
+/// element's JS wrapper (or a live collection of wrappers). The document node, element list, wrapper
 /// factory, selector validation and the collection factories are reached through the narrow
-/// <see cref="IDocumentQueryHost"/> contract; tree search (<c>FindInTree</c>) and attribute
+/// <see cref="IDocumentQueryHost"/> contract; the search by id (<c>FindElementById</c>) and attribute
 /// reads (<c>TryGetAttribute</c>) are the bridge's neutral <c>internal static</c> helpers, called
 /// directly. Hit-testing
 /// (<c>elementFromPoint</c>/<c>elementsFromPoint</c>), the structural accessors
@@ -24,10 +24,15 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// </remarks>
 internal static class DocumentQueryBinding
 {
+    /// <summary>
+    /// <c>document.getElementById(id)</c> (DOM §4.2.4). It searches the document as it is now, and not
+    /// from the root element the page was loaded with: a script can replace that, and the ids are then
+    /// those of the new tree.
+    /// </summary>
     public static JsValue GetElementById(IDocumentQueryHost host, in JsCall call)
     {
         var id = call.Length > 0 ? call.Realm.ToJsString(call[0]) : string.Empty;
-        var found = host.DocumentElement is { } root ? DomBridgeUtils.FindInTree(root, el => el.Id == id) : null;
+        var found = DomBridgeUtils.FindElementById(host.DocumentNode, id);
         return found != null ? host.ToJsObject(found) : JsValue.Null;
     }
 
