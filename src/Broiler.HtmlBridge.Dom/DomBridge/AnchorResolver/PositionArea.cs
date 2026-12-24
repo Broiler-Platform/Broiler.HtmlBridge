@@ -77,6 +77,8 @@ public sealed partial class DomBridge
 
                 if (rect != null)
                 {
+                    SubstituteBoxVariables(element, cssProps);
+
                     // Preserve position:fixed when the element already has it;
                     // otherwise default to position:absolute.
                     if (!cssProps.TryGetValue("position", out var origPos) ||
