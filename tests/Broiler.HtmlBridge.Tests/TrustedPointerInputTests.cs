@@ -260,6 +260,12 @@ internal sealed class DeclaredFrameLayoutView(IReadOnlyDictionary<string, System
     /// <summary>Called for each layout with the document, by a test that counts them.</summary>
     internal Action<Broiler.Dom.DomDocument>? LaidOut { get; init; }
 
+    /// <summary>
+    /// Adds to the box of an element, by its id, what the engine says of it besides: how it sticks to the window, and where
+    /// it goes with its anchor.
+    /// </summary>
+    internal Func<string, Broiler.Layout.BoxGeometry, Broiler.Layout.BoxGeometry>? Says { get; init; }
+
     public IReadOnlyDictionary<Broiler.Dom.DomElement, Broiler.Layout.BoxGeometry> GetGeometry(
         Broiler.Dom.DomDocument document,
         System.Drawing.SizeF viewport,
@@ -291,7 +297,8 @@ internal sealed class DeclaredFrameLayoutView(IReadOnlyDictionary<string, System
                 var inside = borderBoxesById.GetValueOrDefault(id + ":inside", box);
                 if (hidden || !displayed)
                     box = inside = new System.Drawing.RectangleF(0, 0, 0, displayed ? box.Y : 0);
-                geometry[element] = new Broiler.Layout.BoxGeometry(box, inside, inside);
+                var said = new Broiler.Layout.BoxGeometry(box, inside, inside);
+                geometry[element] = Says?.Invoke(id, said) ?? said;
             }
 
             if (depth < 4 && contentDocumentResolver?.Invoke(element) is { } content)

@@ -217,7 +217,7 @@ public static partial class DomBridgeUtils
     /// overflow test: either a definite pixel length with a single inset (a reposition base),
     /// or — for a childless box — an opposing-inset auto length, where both insets are present
     /// with an <c>auto</c> length so the engine sizes the box from the two insets
-    /// (<c>CssBox.TryApplyAnchorInsetPlacement</c>'s opposing-inset path). A
+    /// (<c>CssBox.PlaceByAnchor</c>, with opposing insets). A
     /// <c>min-content</c>/free-<c>auto</c> length has no bridge-matching engine size, and a
     /// definite length combined with opposing insets is over-constrained; both stay baked.
     /// </summary>
@@ -230,7 +230,7 @@ public static partial class DomBridgeUtils
             return !opposing;
         // An intrinsic-keyword base (`min-content`/`max-content`/`fit-content`) is handed off: the
         // engine's native position-try pass reads the box's real laid-out intrinsic size for its
-        // overflow test (CssBox.TryApplyPositionTryFallback), which is at least as correct as — and,
+        // overflow test (CssBox.PlaceByAnchor), which is at least as correct as — and,
         // for content the bridge's crude EstimateMinContentWidth heuristic mis-measures (it sizes a
         // max/fit box as min-content), more correct than — the baked estimate. Validated by
         // position-try-002 (an opposing-inset min-content base) rendering identically native, and by

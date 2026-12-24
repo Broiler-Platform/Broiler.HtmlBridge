@@ -453,6 +453,10 @@ public sealed partial class DomBridge
 
     private DomElement AnchorPassRoot => _anchorPassRoot ?? DocumentElement;
 
+    // The boxes that the bridge has placed at their anchor itself, on a render projection; null while it works on the live
+    // document. The engine places all others there, and places them again as a host scrolls the page.
+    private HashSet<DomElement>? _placedByBridge;
+
     private IReadOnlyList<DomElement> AnchorPassElements =>
         _anchorPassRoot is { } root ? [.. root.InclusiveDescendants().OfType<DomElement>()] : Elements;
 
@@ -484,6 +488,13 @@ public sealed partial class DomBridge
     /// snapshot's (<see cref="_layoutGeometryPassActive"/>) they would ask for the snapshot being built.
     /// </para>
     /// <para>
+    /// <b>A box that the engine places goes with its anchor</b> when a host scrolls the page, and falls back to another
+    /// place where it does not fit any more. One that is fixed in the window was placed here instead, for where the page was
+    /// scrolled to, and stayed there. What is left to do here is a box with content that its insets, or a fallback, give
+    /// another size: the engine does not lay out content twice. The markup says that it goes along
+    /// (<see cref="LetGoWithAnchor"/>).
+    /// </para>
+    /// <para>
     /// Only when the page has a top-layer element or mentions anchor positioning. The rest of
     /// <see cref="ResolveAnchorPositions"/> -- content replacement, inline containing blocks, scroll simulation,
     /// the visual viewport, frames -- is the WPT runner's approximation of things the window renders itself or
@@ -502,8 +513,10 @@ public sealed partial class DomBridge
 
         var drawn = !_layoutGeometryPassActive;
         var previousRoot = _anchorPassRoot;
+        var previouslyPlaced = _placedByBridge;
         var snapshotBefore = _sharedGeometrySnapshot;
         _anchorPassRoot = projectedRoot;
+        _placedByBridge = [];
         try
         {
             var elements = AnchorPassElements;
@@ -541,6 +554,10 @@ public sealed partial class DomBridge
                     if (position is not ("relative" or "absolute" or "fixed" or "sticky"))
                         BakedInlineStyle(sc)["position"] = "relative";
                 }
+
+                foreach (var box in _placedByBridge)
+                    LetGoWithAnchor(box);
+                StampAnchoredPlaces();
             }
 
             if (hasTopLayer)
@@ -549,11 +566,48 @@ public sealed partial class DomBridge
         finally
         {
             _anchorPassRoot = previousRoot;
+            _placedByBridge = previouslyPlaced;
 
             // An anchor's box was read from a geometry snapshot of the page as it is; it is not kept,
             // so a script's later geometry read lays the page out afresh, as it did before.
             if (drawn && snapshotBefore is null)
                 ClearSharedGeometrySnapshot();
+        }
+    }
+
+    /// <summary>The markup's word for the axes on which a box goes with its <c>position-anchor</c> (Broiler.Layout, <c>CssBox.AnchoredPlaces.cs</c>).</summary>
+    private const string AnchoredAxesAttr = "data-broiler-anchored";
+
+    /// <summary>
+    /// Has a box that the bridge has placed go with its anchor. One that is fixed in the window has been placed for where
+    /// the page is scrolled to, and is moved back to where it would be on a page that is not: the renderer brings it from
+    /// there to where the page is scrolled to then. It keeps its size.
+    /// </summary>
+    private void LetGoWithAnchor(DomElement element)
+    {
+        var declared = CollectMatchedRuleProperties(element);
+        var style = BakedInlineStyle(element);
+        if (style.GetValueOrDefault("position-anchor") is { } name)
+            declared["position-anchor"] = name;
+        if (AnchorOf(element, declared) is null || AnchoredAxesOf(element, declared) is var (across, down) && !across && !down)
+            return;
+
+        SetAttr(element, AnchoredAxesAttr, across && down ? "x y" : across ? "x" : "y");
+        if ((style.GetValueOrDefault("position") ?? declared.GetValueOrDefault("position")) != "fixed")
+            return;
+
+        if (across)
+            MoveBack("left", "right", GetElementScrollOffset(AnchorPassRoot, vertical: false));
+        if (down)
+            MoveBack("top", "bottom", GetElementScrollOffset(AnchorPassRoot, vertical: true));
+
+        void MoveBack(string start, string end, double scrolled)
+        {
+            foreach (var (side, by) in new[] { (start, scrolled), (end, -scrolled) })
+            {
+                if (by != 0 && (style.GetValueOrDefault(side) ?? declared.GetValueOrDefault(side))?.Trim() is { Length: > 0 } inset && inset != "auto")
+                    style[side] = FormattableString.Invariant($"calc({inset} + {by}px)");
+            }
         }
     }
 

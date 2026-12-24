@@ -510,6 +510,7 @@ public sealed partial class DomBridge
             _autoPopovers.Remove(element);
             _hintPopovers.Remove(element);
             _popoverShowings.Remove(element, out var showing);
+            _anchoredPlaces.Remove(element);
 
             // CSS Position §overlay: a popover whose `overlay` is transitioned with allow-discrete stays in the
             // top layer while it animates out, which a still render catches mid-transition -- unless it is
@@ -793,6 +794,8 @@ public sealed partial class DomBridge
         _autoPopovers.Clear();
         _hintPopovers.Clear();
         _popoverShowings.Clear();
+        _anchoredPlaces.Clear();
+        _drawnAt.Clear();
         _hintStackParents.Clear();
         _documentsShowingPopover.Clear();
         _popoverHideNesting.Clear();

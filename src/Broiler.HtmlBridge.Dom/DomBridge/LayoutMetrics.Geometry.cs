@@ -172,6 +172,7 @@ public sealed partial class DomBridge
         _retainedGeometry = null;
         _scrollExtentsOf = null;
         _scrollExtents.Clear();
+        _followedIn = null;
     }
 
     /// <summary>

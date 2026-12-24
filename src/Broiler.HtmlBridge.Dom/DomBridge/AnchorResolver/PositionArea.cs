@@ -473,6 +473,10 @@ public sealed partial class DomBridge
         // relative inline CB. No bridge/engine disagreement remains; both inline-CB cases go
         // native.
 
+        // In the window the engine places all of them, and tries their fallbacks.
+        if (_placedByBridge is not null)
+            return true;
+
         // position-try and anchor()/anchor-size() are out of the MVP subset.
         if (cssProps.ContainsKey("position-try-fallbacks") || cssProps.ContainsKey("position-try"))
             return false;

@@ -47,7 +47,7 @@ public sealed partial class DomBridge
 
         // For the MVP subset, skip baking the anchor() insets entirely so the box's
         // `left/right/top/bottom: anchor(...)` CSS survives to the render and the Broiler.Layout
-        // engine's placement post-pass resolves it natively (see CssBox.TryApplyAnchorInsetPlacement).
+        // engine's placement post-pass resolves it natively (see CssBox.PlaceByAnchor).
         // Every other anchor() box is baked below.
         if (hasAnchorRef &&
             (combinedMvp ||
@@ -153,6 +153,7 @@ public sealed partial class DomBridge
 
             // Remove 'inset' shorthand.
             BakedInlineStyle(element).Remove("inset");
+            _placedByBridge?.Add(element);
         }
 
         // Resolve anchor-size() function calls in both CSS and inline styles.
@@ -316,12 +317,13 @@ public sealed partial class DomBridge
     /// <summary>
     /// Whether an element's <c>anchor()</c> insets are the MVP subset the engine's native
     /// placement post-pass reproduces, so the bridge can hand them off instead of
-    /// pre-baking (see <see cref="Broiler.Layout.Engine.CssBox.TryApplyAnchorInsetPlacement"/>).
+    /// pre-baking (see <see cref="Broiler.Layout.Engine.CssBox.PlaceByAnchor"/>).
     /// Requires: every <c>anchor()</c> reference is in a physical inset (<c>left</c>/<c>right</c>/
     /// <c>top</c>/<c>bottom</c>) and names a registered, accessible anchor; no <c>anchor-size()</c>;
     /// opposing insets on an axis only over a childless <c>auto</c> or an intrinsic-keyword length;
     /// not a non-modal <c>fixed</c> box; no intervening scroll offset (the engine uses none); and
-    /// <c>position-try</c> only as <see cref="NativePositionTryHandoffSupported"/> admits.
+    /// <c>position-try</c> only as <see cref="NativePositionTryHandoffSupported"/> admits. The last three do not hold for
+    /// what is drawn in the window (<see cref="ResolveTopLayerAndAnchorsForRender"/>).
     /// </summary>
     private bool IsMvpNativeAnchorInsetBox(
         DomElement element, Dictionary<string, string> cssProps,
@@ -345,8 +347,12 @@ public sealed partial class DomBridge
         // reproduce for its overflow test — a definite-size single-inset reposition, or a
         // childless opposing-inset auto base.
         // Otherwise the box (base + fallback) stays fully baked on the bridge path.
+        // In the window the engine tries all of them, but for one that gives a box with content another size.
+        var forWindow = _placedByBridge is not null;
         if ((merged.ContainsKey("position-try-fallbacks") || merged.ContainsKey("position-try"))
-            && !NativePositionTryHandoffSupported(merged, positionTryRules, childless))
+            && !(forWindow
+                ? childless || !TriesAnotherSize(merged, positionTryRules)
+                : NativePositionTryHandoffSupported(merged, positionTryRules, childless)))
             return false;
 
         // A NON-modal fixed target gets a document-scroll adjustment the engine MVP does not
@@ -359,17 +365,19 @@ public sealed partial class DomBridge
         // inaccessible (a succeeding top-layer anchor, or a non-modal target seeing a top-layer
         // anchor) baked, so the engine only ever places a modal target against an accessible
         // registered anchor.
+        // In the window that adjustment is the renderer's: it scrolls the page without another layout.
         var position = merged.GetValueOrDefault("position");
         bool isModalDialog = DialogStateFor(element).Modal.TryGet(out var modal) && modal is true;
-        if (position == "fixed" && !isModalDialog)
+        if (position == "fixed" && !isModalDialog && !forWindow)
             return false;
 
         // Every anchor()/anchor-size() must be an anchor() in a physical inset; any
-        // anchor-size(), or an anchor() outside left/right/top/bottom, stays baked.
+        // anchor-size(), or an anchor() outside left/right/top/bottom, stays baked. In the
+        // window a size by an anchor is written into the markup by itself.
         bool anyAnchorInset = false;
         foreach (var (key, value) in merged)
         {
-            if (value.Contains("anchor-size(", StringComparison.OrdinalIgnoreCase))
+            if (value.Contains("anchor-size(", StringComparison.OrdinalIgnoreCase) && !forWindow)
                 return false;
             if (!value.Contains("anchor(", StringComparison.OrdinalIgnoreCase))
                 continue;
@@ -385,10 +393,11 @@ public sealed partial class DomBridge
         // that axis; OR, for a `min-content` length, the engine sizes the box from its real
         // laid-out intrinsic width (so a childful box is fine — the size comes from layout, not
         // the inset-sizing path). An explicit length combined with opposing insets is
-        // over-constrained and stays baked.
-        static bool OpposingAxisSizable(bool childless, string? length) =>
+        // over-constrained and stays baked; in the window the engine has such a box keep it.
+        bool OpposingAxisSizable(bool childless, string? length) =>
             (childless && IsAutoLength(length))
-            || IsEngineSizedIntrinsic(length);
+            || IsEngineSizedIntrinsic(length)
+            || (forWindow && !IsAutoLength(length));
         if (HasInset(merged, "left") && HasInset(merged, "right")
             && !OpposingAxisSizable(childless, merged.GetValueOrDefault("width")))
             return false;
@@ -415,12 +424,13 @@ public sealed partial class DomBridge
                 !IsAnchorAccessible(anchor.SourceElement, element))
                 return false;
             // A non-fixed anchor separated from the target by a scroll container shifts by
-            // that scroller's offset (the bridge subtracts it); the engine MVP does not.
+            // that scroller's offset (the bridge subtracts it); the engine MVP does not. What
+            // is drawn in the window has the engine scroll its boxes, and with them the anchor.
             if (anchor.SourceElement != null)
             {
                 bool anchorIsFixed =
                     GetComputedProps(anchor.SourceElement).GetValueOrDefault("position") == "fixed";
-                if (!anchorIsFixed)
+                if (!anchorIsFixed && !forWindow)
                 {
                     ComputeInterveningScrollOffset(anchor.SourceElement, element, out var sx, out var sy);
                     if (sx != 0 || sy != 0)
@@ -432,9 +442,19 @@ public sealed partial class DomBridge
         return true;
     }
 
+    /// <summary>Whether one of the <c>@position-try</c> rules that a box falls back to gives it another size.</summary>
+    private static bool TriesAnotherSize(
+        Dictionary<string, string> merged, Dictionary<string, IReadOnlyDictionary<string, string>>? positionTryRules) =>
+        positionTryRules is not null &&
+        PositionTryRule.ParseFallbackList(merged.GetValueOrDefault("position-try-fallbacks") ?? merged.GetValueOrDefault("position-try") ?? "")
+            .SelectMany(static fallback => fallback.Split(' '))
+            .Any(name => positionTryRules.TryGetValue(name, out var rule) && rule.Keys.Any(static property =>
+                property.EndsWith("width", StringComparison.OrdinalIgnoreCase) || property.EndsWith("height", StringComparison.OrdinalIgnoreCase) ||
+                property.EndsWith("-size", StringComparison.OrdinalIgnoreCase)));
+
     /// <summary>
     /// Whether an anchor()-inset box's <c>position-try</c> is the subset the engine's native
-    /// fallback pass (<c>CssBox.TryApplyPositionTryFallback</c>) reproduces exactly, so the
+    /// fallback pass (<c>CssBox.PlaceByAnchor</c>) reproduces exactly, so the
     /// bridge can hand off the box (base + fallback) instead of pre-baking it. Requires: the
     /// parsed <c>@position-try</c> rules are available to the engine and every referenced
     /// fallback name resolves to one; and a base size the engine can reproduce for its overflow
@@ -564,7 +584,7 @@ public sealed partial class DomBridge
     /// and <c>anchor()</c> (in a physical inset) is the MVP subset the engine reproduces exactly.
     /// The engine's post-pass sizes the box
     /// (<c>TryApplyNativeAnchorSizing</c>) <em>before</em> it places it
-    /// (<c>TryApplyAnchorInsetPlacement</c>), so a right/bottom inset repositions against the
+    /// (<c>PlaceByAnchor</c>), so a right/bottom inset repositions against the
     /// resolved size — the two pure passes compose with no engine change. Neither pure gate
     /// admits the combined box (each excludes the other function), so this is the single seam
     /// that hands both halves off together. Requires the intersection of both pure MVP subsets:
