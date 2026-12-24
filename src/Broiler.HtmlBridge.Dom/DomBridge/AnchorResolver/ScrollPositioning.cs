@@ -303,64 +303,151 @@ public sealed partial class DomBridge
     // anchor and containing block.
 
     /// <summary>
-    /// Finds the <see cref="Broiler.Dom.DomElement"/> that has the given
-    /// <c>anchor-name</c> (from CSS rules or inline styles).
+    /// The element whose padding box the insets of <paramref name="box"/>, an anchored box, count from. Which one
+    /// that is goes by the box's <c>position</c>, as in a hit test (<see cref="BoxesAround"/>): the nearest
+    /// positioned ancestor contains an absolute box, but not a fixed one. Null stands for the viewport, for an
+    /// absolute box the initial containing block, which is as large.
     /// </summary>
-    private DomElement? FindElementByAnchorName(string anchorName)
+    private DomElement? FindContainingBlockElement(DomElement box)
     {
-        foreach (var el in AnchorPassElements)
-        {
-            if (IsText(el)) continue;
-            // Check inline styles first.
-            if (BakedInlineStyle(el).TryGetValue("anchor-name", out var n) &&
-                string.Equals(n.Trim(), anchorName, StringComparison.Ordinal))
-                return el;
-        }
+        if (IsInTopLayer(box))
+            return null;
 
-        // Fall back to the shared cascade.
-        foreach (var el in AnchorPassElements)
-        {
-            if (IsText(el)) continue;
-            var declarations = CollectMatchedRuleProperties(el);
-            if (declarations.TryGetValue("anchor-name", out var name) &&
-                string.Equals(name.Trim(), anchorName, StringComparison.Ordinal))
-                return el;
-        }
+        foreach (var (container, props) in BoxesAround(box))
+            return IsDocumentElement(container) && !EstablishesContainingBlock(props) ? null : container;
+
         return null;
     }
 
     /// <summary>
-    /// Finds the nearest positioned ancestor that serves as the containing
-    /// block for an absolutely positioned element.
+    /// Whether <paramref name="box"/> is laid out past the positioned and scrolled boxes that it is in: a fixed box,
+    /// and any in the top layer.
     /// </summary>
-    private DomElement? FindContainingBlockElement(DomElement el)
+    private bool IsLaidOutAsFixed(DomElement box) =>
+        IsInTopLayer(box) || ClipEscapeOf(box, GetComputedProps(box)) == ClipEscape.ToTransformedAncestor;
+
+    /// <summary>
+    /// The size of what contains <paramref name="box"/>, an anchored box: what <c>right</c> and <c>bottom</c> count
+    /// from, and what the box has to fit in.
+    /// </summary>
+    private (double Width, double Height) ContainingBlockSizeOf(DomElement box)
     {
-        var parent = ParentEl(el);
-        while (parent != null)
+        if (FindContainingBlockElement(box) is not { } container)
+            return (_viewportWidth, _viewportHeight);
+
+        return UseSharedLayoutGeometry && TryGetSharedLayoutGeometry(container, out var geometry)
+            ? (geometry.PaddingBox.Width, geometry.PaddingBox.Height)
+            : (FindContainingBlockWidth(box), FindContainingBlockHeight(box));
+    }
+
+    /// <summary>
+    /// <paramref name="anchor"/> as <paramref name="box"/> has to count it: from the box's containing block. The
+    /// registry has it from the positioned ancestor of the anchor, which is something else for a fixed box, and
+    /// for a box further out. Such a box was off by as much as the one is from the other.
+    /// </summary>
+    /// <param name="box">The anchored box.</param>
+    /// <param name="anchor">The anchor, as the registry has it.</param>
+    /// <param name="defaultAnchor">
+    /// The anchor of the box's <c>position-anchor</c>. That one counts where it is scrolled to, and so does any other
+    /// that is scrolled by the same box. The rest count where they are laid out (Chromium, measured).
+    /// </param>
+    private AnchorInfo AnchorSeenFrom(DomElement box, AnchorInfo anchor, AnchorInfo? defaultAnchor)
+    {
+        if (anchor.SourceElement is not { } source)
+            return anchor;
+
+        // The box is placed from here. A press has to find it there (Shifts.AsDrawn), and what the engine moves it by
+        // otherwise than it should is made good, as for any other box (DeclarationsToPlace).
+        var placed = ResolveRenderSource(box);
+        _placedByAnchor.TryAdd(placed, default);
+        if (defaultAnchor?.SourceElement is { } followed && ReferenceEquals(ScrollerOf(followed), ScrollerOf(source)))
         {
-            var pProps = GetComputedProps(parent);
-            if (EstablishesContainingBlock(pProps))
-                return parent;
-            parent = ParentEl(parent);
+            var (x, y) = ScrolledAway(source, box);
+            anchor = anchor with { Left = anchor.Left - x, Top = anchor.Top - y };
+            _placedByAnchor[placed] = new Shift(-x, -y);
         }
+
+        var measuredFrom = FindGeometryContainingBlockAncestor(source);
+        var containingBlock = FindContainingBlockElement(box);
+        if (ReferenceEquals(measuredFrom, containingBlock))
+            return anchor;
+
+        var from = PaddingBoxOriginOf(measuredFrom);
+        var to = PaddingBoxOriginOf(containingBlock);
+        return anchor with { Left = anchor.Left + from.Left - to.Left, Top = anchor.Top + from.Top - to.Top };
+    }
+
+    /// <summary>The box that scrolls <paramref name="element"/>, the root element for the page, or null for one that is fixed in the window.</summary>
+    private DomElement? ScrollerOf(DomElement element)
+    {
+        foreach (var (around, props) in BoxesAround(element))
+        {
+            if (IsDocumentElement(around) || IsScrollContainer(around, props))
+                return around;
+        }
+
         return null;
     }
 
     /// <summary>
-    /// Finds the containing block for the anchor referenced by the target element.
-    /// The anchor's CB is typically the same as the target's CB when both are
-    /// inside the same positioned ancestor.
+    /// How far <paramref name="anchor"/> has been scrolled away from where it is laid out, to the left and up, as
+    /// <paramref name="box"/> sees it: what moves both does not count.
     /// </summary>
-    private DomElement? FindAnchorContainingBlock(DomElement target)
+    /// <remarks>
+    /// <para>
+    /// The anchor is where a script is told that it is (<see cref="Shifts"/>), and the box goes along with what it is laid
+    /// out in, when the anchor is in that as well (<see cref="IsMovedWithout"/>).
+    /// </para>
+    /// <para>
+    /// On the page of a host that draws it once, the layout engine moves a box with all that it is in, laid out there or
+    /// not, and a fixed one with nothing. Nothing makes that good there.
+    /// </para>
+    /// </remarks>
+    private (double X, double Y) ScrolledAway(DomElement anchor, DomElement box)
     {
-        // Find the anchor element by looking at the target's position-anchor.
-        var cssProps = GetComputedProps(target);
-        string? posAnchor = cssProps.GetValueOrDefault("position-anchor");
-        if (string.IsNullOrWhiteSpace(posAnchor)) return null;
+        if (_anchorPassAppliedToLiveTree && !IsLaidOutAsFixed(box))
+        {
+            ComputeInterveningScrollOffset(anchor, box, out var x, out var y);
+            return (x, y);
+        }
 
-        var anchorEl = FindElementByAnchorName(posAnchor);
-        if (anchorEl == null) return null;
+        (anchor, box) = (ResolveRenderSource(anchor), ResolveRenderSource(box));
+        _anchorShifts ??= Shifts.ForScripts(this);
 
-        return FindContainingBlockElement(anchorEl);
+        // A host draws what is fixed in the window there, also when the root element is transformed.
+        var goesAlong = !_anchorPassAppliedToLiveTree && BoxesAround(box).Any() && !IsMovedWithout(box, anchor);
+        var away = (goesAlong ? _anchorShifts.ByWhatIsAround(box) : default) + -_anchorShifts.Of(anchor);
+        return (away.X, away.Y);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="anchor"/> is scrolled by something that does not scroll <paramref name="box"/> as well, so
+    /// that the layout engine, which places a box by where it has its anchor, is not left to place it.
+    /// </summary>
+    private bool IsScrolledPast(DomElement anchor, DomElement box)
+    {
+        if (IsLaidOutAsFixed(box))
+            return ScrolledAway(anchor, box) != default;
+
+        ComputeInterveningScrollOffset(anchor, box, out var x, out var y);
+        return x != 0 || y != 0;
+    }
+
+    /// <summary>Where the padding box of <paramref name="container"/> is in the page. Null stands for the viewport.</summary>
+    private (double Left, double Top) PaddingBoxOriginOf(DomElement? container)
+    {
+        if (container is null)
+            return (0, 0);
+
+        if (UseSharedLayoutGeometry && TryGetSharedLayoutGeometry(container, out var geometry))
+            return (geometry.PaddingBox.Left, geometry.PaddingBox.Top);
+
+        if (ComputeElementBox(container) is not { } box)
+            return (0, 0);
+
+        var props = GetComputedProps(container);
+        var (left, top) = PaddingBoxOriginOf(FindGeometryContainingBlockAncestor(container));
+        return (left + box.Left + (TryParsePx(props.GetValueOrDefault("border-left-width")) ?? 0),
+            top + box.Top + (TryParsePx(props.GetValueOrDefault("border-top-width")) ?? 0));
     }
 }

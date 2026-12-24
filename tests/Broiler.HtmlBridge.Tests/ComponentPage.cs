@@ -135,6 +135,13 @@ internal sealed class ComponentPage : IDisposable
 
     internal ComponentPage Click(double x, double y) => Press(x, y).Release(x, y);
 
+    /// <summary>The user scrolls the page. The host draws the markup that it has, scrolled.</summary>
+    internal ComponentPage ScrollByUser(double x, double y)
+    {
+        _session.ScrollViewportTo(x, y);
+        return this;
+    }
+
     /// <summary>Moves the pointer off the page.</summary>
     internal ComponentPage Leave() => Point(new PointerInput(PointerInputKind.Leave, 0, 0));
 

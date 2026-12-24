@@ -330,6 +330,27 @@ public class ScrolledBoxTests
         Assert.Equal("240,50", page.Ask("$('c').offsetLeft + ',' + $('c').offsetTop"));
     }
 
+    /// <summary>
+    /// What is placed by another anchor than that of its <c>position-anchor</c> goes along with it when the same box
+    /// scrolls both, and is left behind otherwise.
+    /// </summary>
+    [Theory]
+    [InlineData("--d", true, "70,240,100,40")]
+    [InlineData("--d", false, "120,440,100,40")]
+    [InlineData("auto", true, "120,440,100,40")]
+    public void AnotherAnchorIsLeftBehind(string anchor, bool inTheSameBox, string expected)
+    {
+        const string other = "<div id=\"d\" style=\"anchor-name: --d\"></div>";
+        using var page = Page(
+            $"{(inTheSameBox ? "" : other)}<div id=\"b\" style=\"overflow: hidden\">{(inTheSameBox ? other : "")}<button id=\"a\" style=\"anchor-name: --a\">x</button><div id=\"tall\"></div><div id=\"wide\"></div></div>" +
+            $"<div id=\"c\" style=\"position: absolute; position-anchor: {anchor}; top: anchor(--a bottom); left: anchor(--a left)\"></div>",
+            "b 20,100,300,200 d 120,350,10,10 a 120,400,100,40 c 120,440,100,40 tall 20,400,1,1000 wide 20,100,900,1");
+
+        page.Do("$('b').scrollTop = 200; $('b').scrollLeft = 50");
+
+        Assert.Equal("70,200,100,40 " + expected, page.Ask("rect('a') + ' ' + rect('c')"));
+    }
+
     /// <summary>What gets the focus is scrolled to where its anchor has taken it, and not to where it is laid out.</summary>
     [Fact]
     public void TheFocusGoesToWhereTheAnchorIs()

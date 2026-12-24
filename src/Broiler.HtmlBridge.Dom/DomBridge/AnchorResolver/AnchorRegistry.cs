@@ -12,20 +12,29 @@ public sealed partial class DomBridge
     // Anchor registry
     // -----------------------------------------------------------------
 
-    // The engine's public AnchorRegistry (Broiler.Layout), tracking registered anchors
-    // with their border-box geometry and source element scope token. Rebuilt by BuildAnchorRegistry.
-    private Broiler.Layout.AnchorRegistry? _layoutAnchors;
+    // The anchors of the page by their names, in the order of the page. Rebuilt by BuildAnchorRegistry.
+    private Dictionary<string, List<AnchorInfo>> _anchorsByName = new(StringComparer.Ordinal);
 
+    // Where they have scrolled to, for the boxes of one pass over the page.
+    private Shifts? _anchorShifts;
+
+    /// <summary>
+    /// Registers every anchor of the page, those of the style sheets and those of <c>style</c> attributes, in the
+    /// order of the page: of several with one name the last counts, for a box that can use them all. One that is not
+    /// displayed is none: the button for a phone does not take the menu from the one that is shown (Chromium, measured).
+    /// </summary>
     private void BuildAnchorRegistry(Dictionary<string, AnchorInfo> registry)
     {
-        var layoutAnchors = new Broiler.Layout.AnchorRegistry();
+        _anchorsByName = new(StringComparer.Ordinal);
+        _anchorShifts = null;
         foreach (var el in AnchorPassElements)
         {
             if (IsText(el))
                 continue;
 
-            var declarations = CollectMatchedRuleProperties(el);
-            if (!declarations.TryGetValue("anchor-name", out var anchorName))
+            var anchorName = BakedInlineStyle(el).GetValueOrDefault("anchor-name") ??
+                             CollectMatchedRuleProperties(el).GetValueOrDefault("anchor-name");
+            if (string.IsNullOrWhiteSpace(anchorName) || !HasBox(ResolveRenderSource(el)))
                 continue;
 
             var box = ComputeElementBox(el);
@@ -33,22 +42,53 @@ public sealed partial class DomBridge
             {
                 var info = box with { SourceElement = el };
                 registry[anchorName] = info;
-                layoutAnchors.Register(anchorName, new AnchorRect(info.Left, info.Top, info.Width, info.Height), info);
+                if (!_anchorsByName.TryGetValue(anchorName, out var anchors))
+                    _anchorsByName[anchorName] = anchors = [];
+                anchors.Add(info);
             }
         }
-        _layoutAnchors = layoutAnchors;
     }
 
     /// <summary>
-    /// Resolves the anchor a positioned element binds to for a given <c>anchor-name</c>
-    /// using Broiler.Layout's public <see cref="AnchorRegistry"/>.
+    /// Resolves the anchor a positioned element binds to for a given <c>anchor-name</c>: of
+    /// several with that name, the last that is in the element's containing block, and in the
+    /// same <c>anchor-scope</c>. Each card of a list can have a button by one name, and its own
+    /// menu at that. With none there it is the last on the page.
     /// </summary>
-    private AnchorInfo? ResolveAnchorForElement(string name, DomElement queryEl, Dictionary<string, AnchorInfo> registry)
+    private AnchorInfo? ResolveAnchorForElement(string? name, DomElement queryEl, Dictionary<string, AnchorInfo> registry)
     {
-        var cb = FindContainingBlockElement(queryEl);
-        return _layoutAnchors?.ResolveScope<AnchorInfo>(name, scope =>
-            scope is AnchorInfo { SourceElement: { } el } && cb != null && el.IsDescendantOf(cb))
-            ?? (registry.TryGetValue(name, out var global) ? global : null);
+        if (string.IsNullOrWhiteSpace(name))
+            return null;
+
+        if (_anchorsByName.TryGetValue(name, out var anchors) && anchors.Count > 1)
+        {
+            var cb = FindContainingBlockElement(queryEl);
+            var anchorScope = AnchorScopeOf(DrawnParentOf(queryEl), name);
+            for (int i = anchors.Count - 1; i >= 0; i--)
+            {
+                if (anchors[i].SourceElement is { } el && (cb == null || el.IsDescendantOf(cb)) &&
+                    ReferenceEquals(AnchorScopeOf(el, name), anchorScope))
+                    return anchors[i];
+            }
+        }
+
+        return registry.GetValueOrDefault(name);
+    }
+
+    /// <summary>
+    /// The nearest element, from <paramref name="element"/> up, whose <c>anchor-scope</c> keeps
+    /// <paramref name="name"/> to what is in it, or null.
+    /// </summary>
+    private DomElement? AnchorScopeOf(DomElement? element, string name)
+    {
+        for (; element != null; element = DrawnParentOf(element))
+        {
+            if (GetComputedProps(element).GetValueOrDefault("anchor-scope") is { } scope &&
+                scope.Split(',').Any(part => part.Trim() is var kept && (kept == name || kept.Equals("all", StringComparison.OrdinalIgnoreCase))))
+                return element;
+        }
+
+        return null;
     }
 
     private AnchorInfo? ComputeElementBox(DomElement element)
@@ -232,15 +272,7 @@ public sealed partial class DomBridge
         // CB's border width, which is invisible for a borderless CB (border = 0, the
         // common case) but places the position-area grid one border-width off for a
         // bordered CB (css-anchor-position position-area-anchor-partially-outside).
-        double originX = 0, originY = 0;
-        var cb = FindGeometryContainingBlockAncestor(element);
-        if (cb != null && TryGetSharedLayoutGeometry(cb, out var cbGeometry))
-        {
-            var cbProps = GetComputedProps(cb);
-            originX = cbGeometry.BorderBox.Left + (TryParsePx(cbProps.GetValueOrDefault("border-left-width")) ?? 0);
-            originY = cbGeometry.BorderBox.Top + (TryParsePx(cbProps.GetValueOrDefault("border-top-width")) ?? 0);
-        }
-
+        var (originX, originY) = PaddingBoxOriginOf(FindGeometryContainingBlockAncestor(element));
         box = new AnchorInfo(
             border.Top - originY, border.Left - originX, border.Width, border.Height);
         return true;
@@ -455,6 +487,9 @@ public sealed partial class DomBridge
 
             if (!string.IsNullOrWhiteSpace(fallbacks) && positionTryRules.Count > 0)
             {
+                ResolveBoxProperties(element, cssProps);
+                DropFlowRelativeInsets(cssProps);
+
                 // A box in the anchor()-inset position-try handoff subset had its base left
                 // un-baked in ResolveAnchorFunctions (same IsMvpNativeAnchorInsetBox predicate);
                 // the engine's post-pass applies the fallback from the PositionTryRules channel,
@@ -485,25 +520,22 @@ public sealed partial class DomBridge
     private void TryApplyFallback(DomElement element, Dictionary<string, string> baseProps, Dictionary<string, AnchorInfo> anchorRegistry,
         Dictionary<string, IReadOnlyDictionary<string, string>> positionTryRules, string fallbackList)
     {
-        anchorRegistry = anchorRegistry.ToDictionary(anchor => anchor.Key, anchor => AsScrolledFor(element, anchor.Value), anchorRegistry.Comparer);
-
         // Get the containing block dimensions.
-        double cbWidth = FindContainingBlockWidth(element);
-        double cbHeight = FindContainingBlockHeight(element);
+        var (cbWidth, cbHeight) = ContainingBlockSizeOf(element);
 
         // Check if the base style overflows the IMCB. The base insets are already baked
         // to inline px here; the live read path (ResolvePositionTryForElement) resolves them
         // fresh and calls the same ComputeFallbackPlacement core.
-        double baseLeft = TryParsePx(BakedInlineStyle(element).GetValueOrDefault("left")) ?? 0;
-        double baseTop = TryParsePx(BakedInlineStyle(element).GetValueOrDefault("top")) ?? 0;
-        double baseRight = TryParsePx(BakedInlineStyle(element).GetValueOrDefault("right")) ??
-                           TryParsePx(baseProps.GetValueOrDefault("right")) ?? 0;
-        double baseBottom = TryParsePx(BakedInlineStyle(element).GetValueOrDefault("bottom")) ??
-                            TryParsePx(baseProps.GetValueOrDefault("bottom")) ?? 0;
-        double baseWidth = TryParsePx(BakedInlineStyle(element).GetValueOrDefault("width")) ??
-                           TryParsePx(baseProps.GetValueOrDefault("width")) ?? 0;
-        double baseHeight = TryParsePx(BakedInlineStyle(element).GetValueOrDefault("height")) ??
-                            TryParsePx(baseProps.GetValueOrDefault("height")) ?? 0;
+        double baseLeft = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("left")) ?? 0;
+        double baseTop = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("top")) ?? 0;
+        double baseRight = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("right")) ??
+                           TryCalculatePx(baseProps.GetValueOrDefault("right")) ?? 0;
+        double baseBottom = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("bottom")) ??
+                            TryCalculatePx(baseProps.GetValueOrDefault("bottom")) ?? 0;
+        double baseWidth = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("width")) ??
+                           TryCalculatePx(baseProps.GetValueOrDefault("width")) ?? 0;
+        double baseHeight = TryCalculatePx(BakedInlineStyle(element).GetValueOrDefault("height")) ??
+                            TryCalculatePx(baseProps.GetValueOrDefault("height")) ?? 0;
 
         // Estimate content width for min-content/max-content.
         string? widthVal = baseProps.GetValueOrDefault("width");
@@ -515,7 +547,12 @@ public sealed partial class DomBridge
             baseWidth = EstimateMinContentWidth(element);
         }
 
-        if (ComputeFallbackPlacement(baseProps, anchorRegistry, positionTryRules, fallbackList,
+        var defaultAnchor = ResolveAnchorForElement(baseProps.GetValueOrDefault("position-anchor"), element, anchorRegistry);
+        AnchorInfo? AnchorNamed(string name) => ResolveAnchorForElement(name, element, anchorRegistry) is { } anchor
+            ? AnchorSeenFrom(element, anchor, defaultAnchor)
+            : null;
+
+        if (ComputeFallbackPlacement(baseProps, AnchorNamed, positionTryRules, fallbackList,
                 baseLeft, baseTop, baseRight, baseBottom, baseWidth, baseHeight, cbWidth, cbHeight) is { } placed)
         {
             BakedInlineStyle(element)["left"] = $"{placed.left.ToString(CultureInfo.InvariantCulture)}px";
@@ -537,7 +574,7 @@ public sealed partial class DomBridge
     /// in a fallback resolve through <see cref="AnchorGeometry"/>, matching the base.
     /// </summary>
     private (double left, double top, double width, double height)? ComputeFallbackPlacement(
-        Dictionary<string, string> baseProps, Dictionary<string, AnchorInfo> anchorRegistry,
+        Dictionary<string, string> baseProps, Func<string, AnchorInfo?> anchorNamed,
         Dictionary<string, IReadOnlyDictionary<string, string>> positionTryRules, string fallbackList,
         double baseLeft, double baseTop, double baseRight, double baseBottom,
         double baseWidth, double baseHeight, double cbWidth, double cbHeight)
@@ -590,12 +627,12 @@ public sealed partial class DomBridge
 
             if (merged.TryGetValue("width", out var wv))
             {
-                var w = TryParsePx(wv);
+                var w = TryCalculatePx(wv);
                 if (w.HasValue) tryWidth = w.Value;
             }
             if (merged.TryGetValue("height", out var hv))
             {
-                var h = TryParsePx(hv);
+                var h = TryCalculatePx(hv);
                 if (h.HasValue) tryHeight = h.Value;
             }
 
@@ -605,15 +642,15 @@ public sealed partial class DomBridge
             if (merged.TryGetValue("left", out var lv) && lv != "auto")
             {
                 var resolvedL = AnchorFunction.Rewrite(lv, r =>
-                    ResolveAnchorEdge(r, anchorRegistry, "left", cbWidth, cbHeight, implicitAnchor));
-                tryLeft = TryParsePx(resolvedL) ?? 0;
+                    ResolveAnchorEdge(r, anchorNamed, "left", cbWidth, cbHeight, implicitAnchor));
+                tryLeft = TryCalculatePx(resolvedL) ?? 0;
             }
 
             if (merged.TryGetValue("right", out var rv) && rv != "auto")
             {
                 var resolvedR = AnchorFunction.Rewrite(rv, r =>
-                    ResolveAnchorEdge(r, anchorRegistry, "right", cbWidth, cbHeight, implicitAnchor));
-                var rightPx = TryParsePx(resolvedR);
+                    ResolveAnchorEdge(r, anchorNamed, "right", cbWidth, cbHeight, implicitAnchor));
+                var rightPx = TryCalculatePx(resolvedR);
                 if (rightPx.HasValue)
                 {
                     if (!merged.TryGetValue("left", out var leftV) ||
@@ -633,15 +670,15 @@ public sealed partial class DomBridge
             if (merged.TryGetValue("top", out var tv) && tv != "auto")
             {
                 var resolvedT = AnchorFunction.Rewrite(tv, r =>
-                    ResolveAnchorEdge(r, anchorRegistry, "top", cbWidth, cbHeight, implicitAnchor));
-                tryTop = TryParsePx(resolvedT) ?? 0;
+                    ResolveAnchorEdge(r, anchorNamed, "top", cbWidth, cbHeight, implicitAnchor));
+                tryTop = TryCalculatePx(resolvedT) ?? 0;
             }
 
             if (merged.TryGetValue("bottom", out var bv) && bv != "auto")
             {
                 var resolvedB = AnchorFunction.Rewrite(bv, r =>
-                    ResolveAnchorEdge(r, anchorRegistry, "bottom", cbWidth, cbHeight, implicitAnchor));
-                var bottomPx = TryParsePx(resolvedB);
+                    ResolveAnchorEdge(r, anchorNamed, "bottom", cbWidth, cbHeight, implicitAnchor));
+                var bottomPx = TryCalculatePx(resolvedB);
                 if (bottomPx.HasValue)
                 {
                     if (!merged.TryGetValue("top", out var topV) ||

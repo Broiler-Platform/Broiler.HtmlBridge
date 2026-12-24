@@ -37,10 +37,8 @@ public sealed partial class DomBridge
                 !string.IsNullOrWhiteSpace(positionAnchor) &&
                 ResolveAnchorForElement(positionAnchor, element, anchorRegistry) is { } anchor)
             {
-                anchor = AsScrolledFor(element, anchor);
-
                 // Find the anchor element to determine its scroll container.
-                var anchorEl = FindElementByAnchorName(positionAnchor);
+                var anchorEl = anchor.SourceElement;
                 var rawScrollContainer = anchorEl != null
                     ? FindNearestScrollContainer(anchorEl)
                     : null;
@@ -49,9 +47,11 @@ public sealed partial class DomBridge
                 // positioned element is actually inside that scroll
                 // container.  When the element is outside (e.g. the
                 // anchor is in a scrollable sibling), the grid must
-                // be computed against the element's own CB.
+                // be computed against the element's own CB. A fixed
+                // box is never laid out in it, wherever it is in the page.
                 var scrollContainer = rawScrollContainer != null &&
-                    element.IsDescendantOf(rawScrollContainer)
+                    element.IsDescendantOf(rawScrollContainer) &&
+                    !IsLaidOutAsFixed(element)
                         ? rawScrollContainer
                         : null;
 
@@ -61,9 +61,10 @@ public sealed partial class DomBridge
                 // For the MVP subset, skip pre-baking entirely (rect stays null) so the box's
                 // position-area/position-anchor CSS survives to the render and the Broiler.Layout
                 // engine's placement post-pass positions it natively. The MVP-skip is
-                // unconditional; only the not-yet-native residue is baked below.
+                // unconditional but for a scroll that the engine does not know of; only
+                // that and the not-yet-native residue is baked below.
                 var rect =
-                    IsMvpNativeAnchorBox(element, positionAnchor, cssProps)
+                    IsMvpNativeAnchorBox(element, positionAnchor, cssProps) && !IsScrolledPastFixedBox(anchor, element)
                         ? null
                         : ComputePositionAreaRect(
                             element, anchor, positionArea, scrollContainer);
@@ -110,119 +111,63 @@ public sealed partial class DomBridge
                             marginPadBasis = cellH;
                     }
 
-                    // Resolve any percentage insets within the cell.
-                    // CSS spec: top/bottom % resolve against CB height,
-                    // left/right % resolve against CB width.  For position-area
-                    // the CB is the position-area cell.
-                    double insetTop = 0, insetRight = 0, insetBottom = 0, insetLeft = 0;
-                    string? rawInset = cssProps.GetValueOrDefault("inset");
-                    if (rawInset != null)
-                    {
-                        var insetParts = rawInset.Split([' ', '\t'],
-                            StringSplitOptions.RemoveEmptyEntries);
-                        if (insetParts.Length > 0)
-                        {
-                            var (t, r, b, l) = CssBoxShorthand.SelectTrbl(insetParts);
-                            insetTop = ResolvePctOrPx(t, cellH);
-                            insetRight = ResolvePctOrPx(r, cellW);
-                            insetBottom = ResolvePctOrPx(b, cellH);
-                            insetLeft = ResolvePctOrPx(l, cellW);
-                        }
-                    }
-                    else
-                    {
-                        // Check individual inset properties from CSS
-                        string? rawTop2 = cssProps.GetValueOrDefault("top");
-                        string? rawRight2 = cssProps.GetValueOrDefault("right");
-                        string? rawBottom2 = cssProps.GetValueOrDefault("bottom");
-                        string? rawLeft2 = cssProps.GetValueOrDefault("left");
-                        if (rawTop2 != null && rawTop2 != "auto")
-                            insetTop = ResolvePctOrPx(rawTop2, cellH);
-                        if (rawRight2 != null && rawRight2 != "auto")
-                            insetRight = ResolvePctOrPx(rawRight2, cellW);
-                        if (rawBottom2 != null && rawBottom2 != "auto")
-                            insetBottom = ResolvePctOrPx(rawBottom2, cellH);
-                        if (rawLeft2 != null && rawLeft2 != "auto")
-                            insetLeft = ResolvePctOrPx(rawLeft2, cellW);
-                    }
+                    // The box as it is declared, by the longhand names and with its style attribute.
+                    var style = GetSyncedScopedEngine(element).GetCascadedStyle(element, includeInlineStyle: true);
+                    double Length(string property, double basis) =>
+                        ResolvePctOrPx(style.GetValueOrDefault(property), basis);
 
-                    // Resolve percentage margins against the containing block's
-                    // inline size (marginPadBasis: cell width for horizontal WMs,
-                    // cell height for vertical ones).
-                    double marginTop2 = ResolvePctOrPx(
-                        cssProps.GetValueOrDefault("margin-top") ?? "0", marginPadBasis);
-                    double marginRight2 = ResolvePctOrPx(
-                        cssProps.GetValueOrDefault("margin-right") ?? "0", marginPadBasis);
-                    double marginBottom2 = ResolvePctOrPx(
-                        cssProps.GetValueOrDefault("margin-bottom") ?? "0", marginPadBasis);
-                    double marginLeft2 = ResolvePctOrPx(
-                        cssProps.GetValueOrDefault("margin-left") ?? "0", marginPadBasis);
+                    var margins = new PositionAreaEdges(
+                        Length("margin-top", marginPadBasis), Length("margin-right", marginPadBasis),
+                        Length("margin-bottom", marginPadBasis), Length("margin-left", marginPadBasis));
+                    var paddings = new PositionAreaEdges(
+                        Length("padding-top", marginPadBasis), Length("padding-right", marginPadBasis),
+                        Length("padding-bottom", marginPadBasis), Length("padding-left", marginPadBasis));
 
-                    // Resolve percentage margins from the 'margin' shorthand
-                    string? marginShorthand = cssProps.GetValueOrDefault("margin");
-                    if (marginShorthand != null)
+                    // The insets make the area smaller, or larger. Their percentages are of it.
+                    double insetTop = Length("top", cellH), insetRight = Length("right", cellW);
+                    double insetBottom = Length("bottom", cellH), insetLeft = Length("left", cellW);
+                    var area = rect.Value with
                     {
-                        var mp = marginShorthand.Split([' ', '\t'],
-                            StringSplitOptions.RemoveEmptyEntries);
-                        if (mp.Length > 0)
-                        {
-                            var (t, r, b, l) = CssBoxShorthand.SelectTrbl(mp);
-                            if (!cssProps.ContainsKey("margin-top"))
-                                marginTop2 = ResolvePctOrPx(t, marginPadBasis);
-                            if (!cssProps.ContainsKey("margin-right"))
-                                marginRight2 = ResolvePctOrPx(r, marginPadBasis);
-                            if (!cssProps.ContainsKey("margin-bottom"))
-                                marginBottom2 = ResolvePctOrPx(b, marginPadBasis);
-                            if (!cssProps.ContainsKey("margin-left"))
-                                marginLeft2 = ResolvePctOrPx(l, marginPadBasis);
-                        }
-                    }
+                        Left = rect.Value.Left + insetLeft,
+                        Top = rect.Value.Top + insetTop,
+                        Width = Math.Max(0, cellW - insetLeft - insetRight),
+                        Height = Math.Max(0, cellH - insetTop - insetBottom),
+                    };
 
-                    // Resolve percentage padding against the same inline-size basis.
-                    double padTop = 0, padRight = 0, padBottom = 0, padLeft = 0;
-                    string? padShorthand = cssProps.GetValueOrDefault("padding");
-                    if (padShorthand != null)
-                    {
-                        var pp = padShorthand.Split([' ', '\t'],
-                            StringSplitOptions.RemoveEmptyEntries);
-                        if (pp.Length > 0)
-                        {
-                            var (t, r, b, l) = CssBoxShorthand.SelectTrbl(pp);
-                            padTop = ResolvePctOrPx(t, marginPadBasis);
-                            padRight = ResolvePctOrPx(r, marginPadBasis);
-                            padBottom = ResolvePctOrPx(b, marginPadBasis);
-                            padLeft = ResolvePctOrPx(l, marginPadBasis);
-                        }
-                    }
-                    if (cssProps.TryGetValue("padding-top", out var pt))
-                        padTop = ResolvePctOrPx(pt, marginPadBasis);
-                    if (cssProps.TryGetValue("padding-right", out var pr))
-                        padRight = ResolvePctOrPx(pr, marginPadBasis);
-                    if (cssProps.TryGetValue("padding-bottom", out var pb))
-                        padBottom = ResolvePctOrPx(pb, marginPadBasis);
-                    if (cssProps.TryGetValue("padding-left", out var pl))
-                        padLeft = ResolvePctOrPx(pl, marginPadBasis);
+                    // How large the box is there, with its margins, and what is written of that.
+                    var laidOut = UseSharedLayoutGeometry && TryGetSharedLayoutGeometry(element, out var geometry)
+                        ? geometry.BorderBox.Size
+                        : (System.Drawing.SizeF?)null;
+                    bool isBorderBox = "border-box".Equals(
+                        style.GetValueOrDefault("box-sizing")?.Trim(), StringComparison.OrdinalIgnoreCase);
+                    double Edge(string side) => CssBorderWidth.Resolve(style, $"border-{side}-width", "border");
+                    var (writtenW, takenW) = SizeInArea(
+                        style.GetValueOrDefault("width"), IsStretchedOverArea(element, style, "width", "justify-self"),
+                        laidOut?.Width, cellW, area.Width, margins.Left + margins.Right,
+                        isBorderBox ? 0 : Edge("left") + Edge("right") + paddings.Left + paddings.Right);
+                    var (writtenH, takenH) = SizeInArea(
+                        style.GetValueOrDefault("height"), IsStretchedOverArea(element, style, "height", "align-self"),
+                        laidOut?.Height, cellH, area.Height, margins.Top + margins.Bottom,
+                        isBorderBox ? 0 : Edge("top") + Edge("bottom") + paddings.Top + paddings.Bottom);
 
-                    // Resolve the element's box within the cell — the IMCB
-                    // (inset-modified containing block), the used width/height
-                    // (percentages against the cell, explicit lengths clamped to it,
-                    // else fill the IMCB) and the alignment-based position — via the
-                    // canonical Broiler.Layout model. The bridge keeps
-                    // the CSS parsing above and the box-sizing / percentage-box
-                    // branches below.
-                    string? rawW = cssProps.GetValueOrDefault("width");
-                    string? rawH = cssProps.GetValueOrDefault("height");
+                    // Where it goes: next to the anchor by the canonical Broiler.Layout model, unless it says itself.
                     var box = PositionAreaGrid.ResolveElementBox(
-                        rect.Value,
-                        insetTop, insetRight, insetBottom, insetLeft,
-                        TryParsePx(rawW), TryParsePercent(rawW),
-                        TryParsePx(rawH), TryParsePercent(rawH),
-                        PositionAreaValue.Parse(positionArea));
+                        area, 0, 0, 0, 0,
+                        takenW, percentWidth: null, takenH, percentHeight: null,
+                        PositionAreaValue.Parse(positionArea),
+                        autoWidthIsContent: true, autoHeightIsContent: true);
+                    var seen = scrollContainer == null ? AnchorSeenFrom(element, anchor, defaultAnchor: anchor) : null;
+                    double finalLeft = AlignedInArea(style, "justify-self", "left", "right", box.Left,
+                        area.Left, area.Left + area.Width - takenW, (seen?.Left + seen?.Right - takenW) / 2);
+                    double finalTop = AlignedInArea(style, "align-self", "top", "bottom", box.Top,
+                        area.Top, area.Top + area.Height - takenH, (seen?.Top + seen?.Bottom - takenH) / 2);
 
-                    double imcbLeft = box.ImcbLeft, imcbTop = box.ImcbTop;
-                    double imcbW = box.ImcbWidth, imcbH = box.ImcbHeight;
-                    double resolvedW = box.Width, resolvedH = box.Height;
-                    double finalLeft = box.Left, finalTop = box.Top;
+                    // The renderer centers a box without an area on its anchor.
+                    foreach (var alignment in new[] { "justify-self", "align-self" })
+                    {
+                        if (AlignmentOf(style, alignment) == "anchor-center")
+                            BakedInlineStyle(element)[alignment] = "auto";
+                    }
 
                     // Broiler's renderer cannot place absolutely positioned
                     // children inside inline elements (e.g. <span> with
@@ -259,130 +204,35 @@ public sealed partial class DomBridge
                         }
                     }
 
-                    // Determine whether to use cell-boundary positioning
-                    // (left/top/right/bottom to define the IMCB) so the
-                    // renderer's box model naturally handles margins, borders,
-                    // and padding.  Use this when the element stretches to
-                    // fill the cell (place-self: stretch, the default for
-                    // position-area) and has percentage-based box properties.
-                    bool hasPercentBoxProps =
-                        HasPercent(cssProps.GetValueOrDefault("margin")) ||
-                        HasPercent(cssProps.GetValueOrDefault("margin-top")) ||
-                        HasPercent(cssProps.GetValueOrDefault("margin-right")) ||
-                        HasPercent(cssProps.GetValueOrDefault("margin-bottom")) ||
-                        HasPercent(cssProps.GetValueOrDefault("margin-left")) ||
-                        HasPercent(cssProps.GetValueOrDefault("padding")) ||
-                        HasPercent(cssProps.GetValueOrDefault("padding-top")) ||
-                        HasPercent(cssProps.GetValueOrDefault("padding-right")) ||
-                        HasPercent(cssProps.GetValueOrDefault("padding-bottom")) ||
-                        HasPercent(cssProps.GetValueOrDefault("padding-left")) ||
-                        HasPercent(rawInset) ||
-                        HasPercent(cssProps.GetValueOrDefault("top")) ||
-                        HasPercent(cssProps.GetValueOrDefault("left")) ||
-                        HasPercent(cssProps.GetValueOrDefault("right")) ||
-                        HasPercent(cssProps.GetValueOrDefault("bottom"));
+                    void Write(string property, double pixels) =>
+                        BakedInlineStyle(element)[property] = $"{pixels.ToString(CultureInfo.InvariantCulture)}px";
 
-                    if (hasPercentBoxProps)
+                    // The renderer would take a percentage of the containing block instead of the area.
+                    if (BoxEdgeProperties.Any(property => HasPercent(style.GetValueOrDefault(property))))
                     {
-                        // Resolve all percentages explicitly and use
-                        // left/top + computed content width/height.
-                        // Content width = IMCB width - margins - borders - padding
-                        double borderW = TryParsePx(cssProps.GetValueOrDefault("border-left-width")) ?? 0;
-                        double borderE = TryParsePx(cssProps.GetValueOrDefault("border-right-width")) ?? 0;
-                        double borderN = TryParsePx(cssProps.GetValueOrDefault("border-top-width")) ?? 0;
-                        double borderS = TryParsePx(cssProps.GetValueOrDefault("border-bottom-width")) ?? 0;
-
-                        // Parse border shorthand if individual widths not set
-                        string? borderShort = cssProps.GetValueOrDefault("border");
-                        if (borderShort != null)
-                        {
-                            var borderParts = borderShort.Split([' ', '\t'],
-                                StringSplitOptions.RemoveEmptyEntries);
-                            foreach (var bp in borderParts)
-                            {
-                                var bw = TryParsePx(bp);
-                                if (bw.HasValue)
-                                {
-                                    if (borderW == 0) borderW = bw.Value;
-                                    if (borderE == 0) borderE = bw.Value;
-                                    if (borderN == 0) borderN = bw.Value;
-                                    if (borderS == 0) borderS = bw.Value;
-                                    break;
-                                }
-                            }
-                        }
-
-                        // Content = IMCB minus margin/border/padding on each axis
-                        // (canonical Broiler.Layout used-value math).
-                        var (contentW, contentH) = PositionAreaGrid.ContentSizeFillingImcb(
-                            imcbW, imcbH,
-                            new PositionAreaEdges(marginTop2, marginRight2, marginBottom2, marginLeft2),
-                            new PositionAreaEdges(borderN, borderE, borderS, borderW),
-                            new PositionAreaEdges(padTop, padRight, padBottom, padLeft));
-
-                        finalLeft = imcbLeft;
-                        finalTop = imcbTop;
-
-                        // Set resolved pixel values for margins and padding
-                        // to override the percentage values from CSS.
-                        BakedInlineStyle(element)["margin-top"] = $"{marginTop2.ToString(CultureInfo.InvariantCulture)}px";
-                        BakedInlineStyle(element)["margin-right"] = $"{marginRight2.ToString(CultureInfo.InvariantCulture)}px";
-                        BakedInlineStyle(element)["margin-bottom"] = $"{marginBottom2.ToString(CultureInfo.InvariantCulture)}px";
-                        BakedInlineStyle(element)["margin-left"] = $"{marginLeft2.ToString(CultureInfo.InvariantCulture)}px";
-                        BakedInlineStyle(element)["padding-top"] = $"{padTop.ToString(CultureInfo.InvariantCulture)}px";
-                        BakedInlineStyle(element)["padding-right"] = $"{padRight.ToString(CultureInfo.InvariantCulture)}px";
-                        BakedInlineStyle(element)["padding-bottom"] = $"{padBottom.ToString(CultureInfo.InvariantCulture)}px";
-                        BakedInlineStyle(element)["padding-left"] = $"{padLeft.ToString(CultureInfo.InvariantCulture)}px";
+                        Write("margin-top", margins.Top);
+                        Write("margin-right", margins.Right);
+                        Write("margin-bottom", margins.Bottom);
+                        Write("margin-left", margins.Left);
+                        Write("padding-top", paddings.Top);
+                        Write("padding-right", paddings.Right);
+                        Write("padding-bottom", paddings.Bottom);
+                        Write("padding-left", paddings.Left);
                         BakedInlineStyle(element).Remove("margin");
                         BakedInlineStyle(element).Remove("padding");
-                        BakedInlineStyle(element).Remove("inset");
-
-                        resolvedW = contentW;
-                        resolvedH = contentH;
                     }
 
-                    // When box-sizing is border-box, the resolved width/height
-                    // represent the total (border-box) dimensions.  The renderer
-                    // treats the CSS 'width'/'height' properties as content-box
-                    // dimensions, so we need to subtract borders and padding to
-                    // get the correct content width/height.  We also set explicit
-                    // pixel border-width values in the inline style so the
-                    // renderer uses CSS-spec values (medium=3px) rather than its
-                    // own default (medium=2px).
-                    double borderBoxW = resolvedW;
-                    double borderBoxH = resolvedH;
-                    string? boxSizing = cssProps.GetValueOrDefault("box-sizing");
-                    if (boxSizing != null &&
-                        boxSizing.Equals("border-box", StringComparison.OrdinalIgnoreCase) &&
-                        !hasPercentBoxProps)
-                    {
-                        double bdrL = CssBorderWidth.Resolve(cssProps, "border-left-width", "border");
-                        double bdrR = CssBorderWidth.Resolve(cssProps, "border-right-width", "border");
-                        double bdrT = CssBorderWidth.Resolve(cssProps, "border-top-width", "border");
-                        double bdrB = CssBorderWidth.Resolve(cssProps, "border-bottom-width", "border");
-
-                        // border-box → content-box: subtract border + padding per axis
-                        // (canonical Broiler.Layout used-value math).
-                        (resolvedW, resolvedH) = PositionAreaGrid.BorderBoxToContentSize(
-                            resolvedW, resolvedH,
-                            new PositionAreaEdges(bdrT, bdrR, bdrB, bdrL),
-                            new PositionAreaEdges(padTop, padRight, padBottom, padLeft));
-
-                        // Override border-width with explicit pixel values so
-                        // the renderer doesn't use its own keyword mapping
-                        // (which maps medium→2px instead of the spec's 3px).
-                        // Always set the value (even 0px) to ensure the
-                        // renderer doesn't fall back to its keyword defaults.
-                        BakedInlineStyle(element)["border-top-width"] = $"{bdrT.ToString(CultureInfo.InvariantCulture)}px";
-                        BakedInlineStyle(element)["border-right-width"] = $"{bdrR.ToString(CultureInfo.InvariantCulture)}px";
-                        BakedInlineStyle(element)["border-bottom-width"] = $"{bdrB.ToString(CultureInfo.InvariantCulture)}px";
-                        BakedInlineStyle(element)["border-left-width"] = $"{bdrL.ToString(CultureInfo.InvariantCulture)}px";
-                    }
-
-                    BakedInlineStyle(element)["left"] = $"{finalLeft.ToString(CultureInfo.InvariantCulture)}px";
-                    BakedInlineStyle(element)["top"] = $"{finalTop.ToString(CultureInfo.InvariantCulture)}px";
-                    BakedInlineStyle(element)["width"] = $"{resolvedW.ToString(CultureInfo.InvariantCulture)}px";
-                    BakedInlineStyle(element)["height"] = $"{resolvedH.ToString(CultureInfo.InvariantCulture)}px";
+                    BakedInlineStyle(element).Remove("inset");
+                    Write("left", finalLeft);
+                    Write("top", finalTop);
+                    if (writtenW is { } width)
+                        Write("width", width);
+                    else
+                        BakedInlineStyle(element)["right"] = "auto";
+                    if (writtenH is { } height)
+                        Write("height", height);
+                    else
+                        BakedInlineStyle(element)["bottom"] = "auto";
 
                     // Record the scroll container for deferred position:relative.
                     if (scrollContainer != null)
@@ -390,7 +240,8 @@ public sealed partial class DomBridge
 
                     // Store resolved offsets for JS offset property queries.
                     // Use border-box dimensions (matching offsetWidth/offsetHeight).
-                    SetPositionAreaResolution(element, finalLeft, finalTop, borderBoxW, borderBoxH);
+                    SetPositionAreaResolution(element, finalLeft + margins.Left, finalTop + margins.Top,
+                        Math.Max(0, takenW - margins.Left - margins.Right), Math.Max(0, takenH - margins.Top - margins.Bottom));
 
                     // Non-MVP box: this box was just baked into explicit inline pixel values, so
                     // neutralize position-area on it (inline wins the cascade) to stop the engine's
@@ -414,6 +265,95 @@ public sealed partial class DomBridge
             ResolvePositionAreaValues(child, anchorRegistry, scrollContainersNeedingRelative,
                 deferredDomMoves);
     }
+
+    private static readonly string[] BoxEdgeProperties =
+    [
+        "margin-top", "margin-right", "margin-bottom", "margin-left",
+        "padding-top", "padding-right", "padding-bottom", "padding-left",
+    ];
+
+    /// <summary>
+    /// The size on one axis of a box in its area: what is written out, and how much it takes up with its margins.
+    /// Null is written for a box that keeps the size that it is laid out with: one with a length, or as large as its
+    /// content. The area decides only about a percentage and about a stretched box.
+    /// </summary>
+    /// <param name="declared">The declared size.</param>
+    /// <param name="isStretched">Whether the box is stretched over the area.</param>
+    /// <param name="laidOut">The size of its border box in the layout, when there is one to ask.</param>
+    /// <param name="cell">The size of the area.</param>
+    /// <param name="free">What the insets leave of that.</param>
+    /// <param name="margins">The margins on both sides.</param>
+    /// <param name="edges">The borders and paddings on both sides that a size does not include.</param>
+    private static (double? Written, double Taken) SizeInArea(
+        string? declared, bool isStretched, double? laidOut, double cell, double free, double margins, double edges)
+    {
+        if (TryParsePercent(declared) is { } percent)
+            return (cell * percent / 100, cell * percent / 100 + edges + margins);
+
+        if (!isStretched && laidOut is { } own)
+            return (null, own + margins);
+
+        return TryParsePx(declared) is { } length
+            ? (length, length + edges + margins)
+            : (Math.Max(0, free - margins - edges), free);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="box"/> is stretched over its area on an axis, which only an <c>auto</c> size is. That
+    /// of a dialog and of a popover is <c>fit-content</c> in the user agent's sheet (Chromium, measured).
+    /// </summary>
+    private static bool IsStretchedOverArea(
+        DomElement box, IReadOnlyDictionary<string, string> style, string size, string alignment)
+    {
+        var isAuto = style.GetValueOrDefault(size)?.Trim() is { } declared
+            ? declared.Equals("auto", StringComparison.OrdinalIgnoreCase)
+            : !HasAttr(box, "popover") && !box.TagName.Equals("dialog", StringComparison.OrdinalIgnoreCase);
+
+        return isAuto && AlignmentOf(style, alignment) == "stretch";
+    }
+
+    /// <summary>What a box says by itself of how it is aligned on an axis, by <c>align-self</c> or <c>justify-self</c>, or null.</summary>
+    private static string? AlignmentOf(IReadOnlyDictionary<string, string> style, string alignment)
+    {
+        // The style engine leaves place-self in one: align-self, then justify-self where that is another.
+        var both = style.GetValueOrDefault("place-self")?.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var aligned = style.GetValueOrDefault(alignment)?.Trim() ??
+            (alignment == "align-self" ? both?.FirstOrDefault() : both?.LastOrDefault());
+        return aligned?.ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// Where a box is in its area on an axis: where its own alignment has it, which for a box with a size of its own is
+    /// the start when that is <c>stretch</c>; else at the side that alone has an inset; else next to its anchor
+    /// (Chromium, measured).
+    /// </summary>
+    /// <param name="nextToAnchor">Where it is next to the anchor.</param>
+    /// <param name="atStart">Where it is at the start of the area.</param>
+    /// <param name="atEnd">Where it is at the end of the area.</param>
+    /// <param name="onAnchor">Where it is centered on the anchor, which it is as far as it stays in the area.</param>
+    private static double AlignedInArea(IReadOnlyDictionary<string, string> style, string alignment, string start, string end,
+        double nextToAnchor, double atStart, double atEnd, double? onAnchor) =>
+        AlignmentOf(style, alignment) switch
+        {
+            "start" or "self-start" or "flex-start" or "stretch" => atStart,
+            "end" or "self-end" or "flex-end" => atEnd,
+            "center" => (atStart + atEnd) / 2,
+            "anchor-center" => Math.Max(atStart, Math.Min(onAnchor ?? nextToAnchor, atEnd)),
+            _ => (IsAutoInset(style.GetValueOrDefault(start)), IsAutoInset(style.GetValueOrDefault(end))) switch
+            {
+                (false, true) => atStart,
+                (true, false) => atEnd,
+                _ => nextToAnchor,
+            },
+        };
+
+    /// <summary>
+    /// Whether <paramref name="anchor"/> is scrolled away from where the layout engine has it, and
+    /// <paramref name="box"/>, a fixed box, is not. The page's scroll position is the host's, and the engine knows
+    /// nothing of it: a menu that opens on a scrolled page would be as far from its button as the page is scrolled.
+    /// </summary>
+    private bool IsScrolledPastFixedBox(AnchorInfo anchor, DomElement box) =>
+        IsLaidOutAsFixed(box) && anchor.SourceElement is { } source && ScrolledAway(source, box) != default;
 
     /// <summary>
     /// Decides whether a <c>position-area</c> box belongs to the native-placement MVP
@@ -453,7 +393,7 @@ public sealed partial class DomBridge
         // AnchorRegistry keeps every candidate and binds a query to the one in its own
         // containing-block scope (matching the bridge's ResolveAnchorForElement), so a
         // duplicate name does not force the bridge path.
-        if (_layoutAnchors == null || !_layoutAnchors.Contains(anchorName))
+        if (!_anchorsByName.ContainsKey(anchorName))
             return false;
 
         // An inline containing block — whether relatively or absolutely/fixed positioned —
@@ -510,7 +450,7 @@ public sealed partial class DomBridge
             string.IsNullOrWhiteSpace(positionAnchor))
             return false;
 
-        // The registration check lives in IsMvpNativeAnchorBox (via _layoutAnchors, which is
+        // The registration check lives in IsMvpNativeAnchorBox (via _anchorsByName, which is
         // populated alongside the full anchor registry), so an unregistered anchor already
         // yields false there — no separate anchor lookup needed here.
         return IsMvpNativeAnchorBox(element, positionAnchor, cssProps);
@@ -528,7 +468,6 @@ public sealed partial class DomBridge
     {
         double cbWidth, cbHeight;
         double anchorLeft, anchorRight, anchorTop, anchorBottom;
-        double cbOffsetX = 0, cbOffsetY = 0;
 
         if (scrollContainer != null)
         {
@@ -564,68 +503,13 @@ public sealed partial class DomBridge
         }
         else
         {
-            cbWidth = FindContainingBlockWidth(element);
-            cbHeight = FindContainingBlockHeight(element);
-            anchorLeft = anchor.Left;
-            anchorRight = anchor.Right;
-            anchorTop = anchor.Top;
-            anchorBottom = anchor.Bottom;
-
-            // Determine the containing block for coordinate system.
-            var cbEl = FindContainingBlockElement(element);
-            if (cbEl == null)
-            {
-                // No positioned ancestor → initial CB = body content area.
-                // Anchor coordinates from ComputeElementBox are document-absolute,
-                // and the grid origin must account for body margin.
-                cbOffsetX = FindBodyMarginLeft();
-                cbOffsetY = FindBodyMarginTop();
-
-                // ComputeElementBox measures the anchor relative to its nearest
-                // CB-establishing ancestor and stops there. When that ancestor is
-                // a non-body wrapper (e.g. a transformed div), the returned coords
-                // are wrapper-relative, not document-absolute as assumed above.
-                // Shift the anchor into the document frame by adding the wrapper's
-                // own position (css-anchor-position transform-005: a transformed
-                // anchor wrapper below a <p> otherwise placed block-end one text
-                // line too high, exposing the red containing block).
-                var anchorWrapper = anchor.SourceElement != null
-                    ? FindContainingBlockElement(anchor.SourceElement)
-                    : null;
-                if (anchorWrapper != null)
-                {
-                    var wrapperBox = ComputeElementBox(anchorWrapper);
-                    if (wrapperBox != null)
-                    {
-                        anchorLeft += wrapperBox.Left;
-                        anchorRight += wrapperBox.Left;
-                        anchorTop += wrapperBox.Top;
-                        anchorBottom += wrapperBox.Top;
-                    }
-                }
-            }
-            else
-            {
-                // A positioned ancestor was found. The anchor's CSS top/left
-                // values from ComputeElementBox are relative to the anchor's
-                // own CB. If the anchor's CB is the same as the target's CB,
-                // coordinates are already in the right frame — grid origin is 0.
-                // Otherwise, we need to map the anchor coordinates.
-                var anchorCBEl = FindAnchorContainingBlock(element);
-                if (anchorCBEl == cbEl)
-                {
-                    // Same CB → anchor coords are CB-relative → grid at origin.
-                    cbOffsetX = 0;
-                    cbOffsetY = 0;
-                }
-                else
-                {
-                    // Different CBs → use document coordinates.
-                    var box = ComputeElementBox(cbEl);
-                    cbOffsetX = box?.Left ?? 0;
-                    cbOffsetY = box?.Top ?? 0;
-                }
-            }
+            // The insets that the box gets count from its containing block, and so does the grid.
+            (cbWidth, cbHeight) = ContainingBlockSizeOf(element);
+            var seen = AnchorSeenFrom(element, anchor, defaultAnchor: anchor);
+            anchorLeft = seen.Left;
+            anchorRight = seen.Right;
+            anchorTop = seen.Top;
+            anchorBottom = seen.Bottom;
         }
 
         // The 3×3 grid geometry (edges from the CB∪anchor union, cell selection per
@@ -633,7 +517,7 @@ public sealed partial class DomBridge
         // This method keeps the DOM-dependent resolution of the CB frame and the
         // anchor's edges above; the neutral grid math is delegated.
         return PositionAreaGrid.ComputeCell(
-            cbOffsetX, cbOffsetY, cbWidth, cbHeight,
+            0, 0, cbWidth, cbHeight,
             anchorLeft, anchorTop, anchorRight, anchorBottom,
             PositionAreaValue.Parse(positionArea));
     }
