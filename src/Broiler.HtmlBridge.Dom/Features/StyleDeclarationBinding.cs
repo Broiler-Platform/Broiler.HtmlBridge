@@ -1,4 +1,5 @@
-﻿using Broiler.CSS;
+﻿using System.Collections.Concurrent;
+using Broiler.CSS;
 using Broiler.Dom;
 using Broiler.JSeal;
 
@@ -35,8 +36,8 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// <see cref="IJsValues.NewExotic"/> takes the handler and the provider owns the protocol. The ordering
 /// the subclasses established is the ordering the contract mandates — <b>ordinary properties are
 /// consulted first and the handler answers only what they did not</b>, so a CSS property can never
-/// shadow <c>setProperty</c> — and a named <em>write</em> is offered to the handler first, because the
-/// declaration has to see the value before it becomes an ordinary property.
+/// shadow <c>setProperty</c> — and a named <em>write</em> is offered to the handler first, which keeps a CSS
+/// property from becoming an ordinary one.
 /// </para>
 /// <para>
 /// <b>One widening, deliberate and reported.</b> The old <c>GetValue</c> answered the empty string for
@@ -46,8 +47,7 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// <c>Object.getOwnPropertyDescriptor</c>, which the subclass did not override. Those two now answer for
 /// any name where they used to answer only for the declaration's own members. The alternative — declining
 /// unknown names — would turn every unresolved read into <c>undefined</c>, which is the far more
-/// load-bearing of the two. Enumeration is unaffected: <see cref="IJsExotic.SupportedNames"/> is empty,
-/// exactly as the subclass supplied no keys of its own.
+/// load-bearing of the two. What <c>element.style</c> lists are the properties that are declared.
 /// </para>
 /// </remarks>
 internal static partial class StyleDeclarationBinding
@@ -87,6 +87,35 @@ internal static partial class StyleDeclarationBinding
 
         return CssPropertyNames.ToCssPropertyName(domName);
     }
+
+    private static readonly ConcurrentDictionary<string, bool> KnownProperties = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Whether the engine knows the CSS property <paramref name="property"/>. Any other name may be one that a page keeps
+    /// something of its own under, as it can on every object.
+    /// </summary>
+    private static bool IsKnownProperty(string property)
+    {
+        if (KnownProperties.ContainsKey(property))
+            return true;
+
+        // Every property takes "initial". Only what is known is kept: a page can make up any number of names.
+        var isKnown = CSS.Dom.CssStyleEngine.EvaluatesSupportsCondition($"({property}: initial)");
+        if (isKnown && !RuleDeclarationEdits.IsCustom(property))
+            KnownProperties.TryAdd(property, true);
+        return isKnown;
+    }
+
+    /// <summary>
+    /// The text that a script declares for <paramref name="property"/> with <paramref name="value"/>. That of <c>null</c> is
+    /// empty, which takes the declaration away. Answers <see langword="null"/> for what is to change nothing: <c>undefined</c>, a
+    /// boolean and <c>NaN</c> are words that next to no property takes (measured in Chromium: 26 of 716, such as
+    /// <c>font-family</c>), and the validator does not know that of all of them. A custom property takes any word.
+    /// </summary>
+    private static string? DeclaredText(IJsRealm realm, string property, JsValue value) =>
+        (value.IsUndefined || value.IsBoolean || value.IsNumber && double.IsNaN(value.AsNumber)) && !RuleDeclarationEdits.IsCustom(property)
+            ? null
+            : realm.ToStringNullAsEmpty(value);
 
     // -------- element.style (writable, inline-style store) --------
 
@@ -206,9 +235,16 @@ internal static partial class StyleDeclarationBinding
     // -------- declaration lookup handlers --------
 
     /// <summary>
-    /// The <c>element.style</c> named-property hook: a CSS property read out of the inline-style store,
-    /// and a write that reaches the store before it becomes an ordinary property.
+    /// The <c>element.style</c> named-property hook: a CSS property is read out of the inline-style store and
+    /// written to it.
     /// </summary>
+    /// <remarks>
+    /// The store is the only place that a property is kept in, as for a rule (<see cref="RuleDeclaration"/>). A write
+    /// used to leave what was assigned behind as an ordinary property too, and those are read first: it went on to answer
+    /// after <c>setProperty()</c>, <c>removeProperty()</c>, <c>cssText</c> or the <c>style</c> attribute had changed the
+    /// style, and answered a number for <c>zIndex = 5</c>. A name that is no property of the engine's still is one of the
+    /// object's own, as in Chromium.
+    /// </remarks>
     private sealed class InlineDeclaration(
         IJsRealm realm,
         IInlineStyleHost host,
@@ -218,10 +254,9 @@ internal static partial class StyleDeclarationBinding
     {
         /// <inheritdoc />
         /// <remarks>
-        /// Reached only for a name the ordinary properties did not answer, which is the whole of what
-        /// the old override's leading <c>base.GetValue</c> established. It always answers — with the
-        /// property's value when there is one and the empty string when there is not — because that is
-        /// what the override did; see the remarks on <see cref="StyleDeclarationBinding"/>.
+        /// Reached for a name that is not one of the declaration's own members. It always answers — with the
+        /// property's value when there is one and the empty string when there is not; see the remarks on
+        /// <see cref="StyleDeclarationBinding"/>.
         /// </remarks>
         public bool TryGetNamed(string name, out JsValue value)
         {
@@ -245,41 +280,20 @@ internal static partial class StyleDeclarationBinding
 
         /// <inheritdoc />
         /// <remarks>
-        /// <b>Declining is the normal outcome, and it has to be.</b> The old override did its CSS work
-        /// and then fell through to <c>base.SetValue</c>, so the assigned value also landed as an
-        /// ordinary property and <c>getPropertyValue</c>'s receiver-read could find it. Answering
-        /// <see langword="false"/> here is exactly that fall-through. The one case that answers
-        /// <see langword="true"/> is a value CSSOM rejects: intercepting it is what keeps the rejected
-        /// value from being stored as an ordinary property and resurfacing from the getter.
+        /// Declined, and so an ordinary assignment, are the declaration's own members and names that are no CSS
+        /// property (<see cref="IsKnownProperty"/>).
         /// </remarks>
         public bool TrySetNamed(string name, JsValue value)
         {
             if (NonCssNames.Contains(name))
                 return false;
 
-            var kebab = ToCssPropertyName(name);
-
             // The realm's ToString, not the handle's: an object assigned to a CSS property runs its own
             // toString, and that is the coercion the page observes.
-            var val = value.IsMissing ? string.Empty : realm.ToJsString(value);
-            if (string.IsNullOrEmpty(val))
-            {
-                host.InlineStyle(element).Remove(kebab);
-                host.UnmarkInlineStylePropSetByJs(element, kebab);
-            }
-            else if (DomBridgeUtils.IsAcceptableInlineValue(kebab, val))
-            {
-                host.InlineStyle(element)[kebab] = val;
-                host.MarkInlineStylePropSetByJs(element, kebab);
-            }
-            else
-            {
-                // Invalid value: ignore it completely (CSSOM error handling). Intercepted rather than
-                // declined — the getter reads the JS property first, so letting the ordinary assignment
-                // keep the value would resurface the rejected value. Any existing valid value is left
-                // intact.
-                return true;
-            }
+            var kebab = ToCssPropertyName(name);
+            var isKnown = IsKnownProperty(kebab);
+            if (!SetInlineProperty(host, element, kebab, DeclaredText(realm, kebab, value)))
+                return isKnown;
 
             // Invalidate cached position-area resolution when relevant properties change so offset
             // queries recompute. The memo is a per-bridge-instance table, so the owning bridge threads
@@ -288,14 +302,16 @@ internal static partial class StyleDeclarationBinding
                 onPositionAreaInvalidate?.Invoke(element);
 
             onMutation?.Invoke();
-            return false;
+            return isKnown;
         }
 
-        /// <summary>
-        /// None: the old subclass overrode no key enumeration, so a declaration enumerates its ordinary
-        /// properties and nothing else.
-        /// </summary>
-        public IReadOnlyList<string> SupportedNames => [];
+        /// <summary>The properties that are declared, so that a loop over the declaration finds them.</summary>
+        public IReadOnlyList<string> SupportedNames =>
+        [
+            .. host.InlineStyleForRead(element).Keys
+                .Where(static name => !RuleDeclarationEdits.IsCustom(name) && IsKnownProperty(name))
+                .Select(CssPropertyNames.ToDomPropertyName)
+        ];
 
         /// <inheritdoc />
         public uint IndexedLength => 0;
@@ -338,15 +354,14 @@ internal static partial class StyleDeclarationBinding
         /// <inheritdoc />
         /// <remarks>
         /// <para>
-        /// <b>Every write to a CSS property is intercepted, the accepted ones included</b> — unlike
-        /// <see cref="InlineDeclaration.TrySetNamed"/>, which declines after an accepted write so the value
-        /// also lands as an ordinary property. Ordinary properties are read before <see cref="TryGetNamed"/>,
-        /// so that copy answered every later read of the attribute, and <c>getPropertyValue</c> fell back to it
-        /// too. For an inline declaration there is one object per element and the copy mostly agreed with the
-        /// store; a rule's store is shared by every declaration of the rule, and changed by
-        /// <c>setProperty</c>, <c>removeProperty</c> and <c>cssText</c> as well, so the copy went stale on the
-        /// first such edit: <c>a.display = 'flex'; b.display = 'grid'</c> left <c>a.display</c> answering
-        /// <c>flex</c> over a cascade applying <c>grid</c>. Intercepting leaves the store the only answer.
+        /// <b>Every write to a CSS property is intercepted, the accepted ones included</b>, as in
+        /// <see cref="InlineDeclaration.TrySetNamed"/>. Declining after an accepted write would have the value
+        /// also land as an ordinary property. Ordinary properties are read before <see cref="TryGetNamed"/>,
+        /// so that copy would answer every later read of the attribute. A rule's store is shared by every
+        /// declaration of the rule, and changed by <c>setProperty</c>, <c>removeProperty</c> and <c>cssText</c>
+        /// as well, so the copy goes stale on the first such edit: <c>a.display = 'flex'; b.display = 'grid'</c>
+        /// left <c>a.display</c> answering <c>flex</c> over a cascade applying <c>grid</c>. Intercepting leaves
+        /// the store the only answer.
         /// </para>
         /// <para>
         /// <b>What is still declined</b>, and so becomes an ordinary property as on any object: the
@@ -366,10 +381,10 @@ internal static partial class StyleDeclarationBinding
                 return false;
 
             var kebab = ToCssPropertyName(name);
-            var val = value.IsMissing ? string.Empty : realm.ToJsString(value);
-            if (string.IsNullOrEmpty(val))
+            var val = DeclaredText(realm, kebab, value);
+            if (val is { Length: 0 })
                 store.Remove(kebab);
-            else if (IsRuleValue(kebab, val))
+            else if (val is not null && IsRuleValue(kebab, val))
                 store.Set(kebab, val);
 
             return true;
@@ -386,7 +401,7 @@ internal static partial class StyleDeclarationBinding
 
     private static List<string> GetStylePropertyNames(IReadOnlyDictionary<string, string> style) => [.. style.Keys];
 
-    private static List<string> GetStylePropertyNames(IInlineStyleHost host, DomElement element) => GetStylePropertyNames(host.InlineStyle(element));
+    private static List<string> GetStylePropertyNames(IInlineStyleHost host, DomElement element) => GetStylePropertyNames(host.InlineStyleForRead(element));
 
     private static Dictionary<string, string> BuildDeclaredInlineStyleMap(IInlineStyleHost host, DomElement element)
     {
@@ -401,7 +416,7 @@ internal static partial class StyleDeclarationBinding
 
         foreach (var property in host.InlineStylePropsSetByJs(element))
         {
-            if (host.InlineStyle(element).TryGetValue(property, out var value))
+            if (host.InlineStyleForRead(element).TryGetValue(property, out var value))
                 declared[property] = value;
         }
 
@@ -463,7 +478,7 @@ internal static partial class StyleDeclarationBinding
 
     private static bool TryGetStylePropertyRawValue(IInlineStyleHost host, DomElement element, string property, out string value)
     {
-        if (TryGetStylePropertyRawValue(host.InlineStyle(element), property, out value!))
+        if (TryGetStylePropertyRawValue(host.InlineStyleForRead(element), property, out value!))
             return true;
 
         return TryGetExpandedInlineStyleRawValue(host, element, property, out value!);

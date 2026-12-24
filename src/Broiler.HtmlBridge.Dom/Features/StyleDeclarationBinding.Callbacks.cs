@@ -22,12 +22,13 @@ internal static partial class StyleDeclarationBinding
 
     private static JsValue InlineGetCssText(IInlineStyleHost host, DomElement element)
     {
-        var parts = host.InlineStyle(element).Select(kv => $"{kv.Key}: {kv.Value}");
+        var parts = host.InlineStyleForRead(element).Select(kv => $"{kv.Key}: {kv.Value}");
         var text = string.Join("; ", parts);
         return JsValue.String(text.Length > 0 ? text + ";" : text);
     }
 
-    private static JsValue InlineSetCssText(IInlineStyleHost host, DomElement element, Action? onMutation, in JsCall call)
+    /// <summary>Sets <c>style.cssText</c>, for the assignment to <c>element.style</c> as well, which forwards to it.</summary>
+    internal static JsValue InlineSetCssText(IInlineStyleHost host, DomElement element, Action? onMutation, in JsCall call)
     {
         host.InlineStyle(element).Clear();
         host.ClearInlineStylePropsSetByJs(element);
@@ -45,47 +46,42 @@ internal static partial class StyleDeclarationBinding
     }
 
     /// <summary>
-    /// The <c>element.style = "prop: val; ..."</c> assignment setter: in browsers <c>element.style</c> is
-    /// effectively read-only, so assigning a string parses it as <c>cssText</c>. Unlike
-    /// <see cref="InlineSetCssText"/> (the <c>style.cssText =</c> path, which stringifies any value), this
-    /// only acts on a string right-hand side — a quirk preserved verbatim from the bridge's original
-    /// <c>element.style</c> setter, which is why the caller tests for a string before calling and why the
-    /// clear below happens only once it has.
+    /// Declares <paramref name="value"/> for <paramref name="property"/> (<see cref="DeclaredText"/>). The empty string takes
+    /// the declaration away, and a value that is not valid is ignored, as CSSOM has it. Answers whether it was not.
     /// </summary>
-    internal static void SetInlineStyleCssText(IInlineStyleHost host, DomElement element, Action? onMutation, string cssText)
+    private static bool SetInlineProperty(IInlineStyleHost host, DomElement element, string property, string? value)
     {
-        host.InlineStyle(element).Clear();
-        host.ClearInlineStylePropsSetByJs(element);
-        foreach (var kv in DomBridgeUtils.ParseStyle(cssText, reportDrops: true))
+        if (value is null)
+            return false;
+
+        if (value.Length == 0)
         {
-            host.InlineStyle(element)[kv.Key] = kv.Value;
-            host.MarkInlineStylePropSetByJs(element, kv.Key);
+            host.InlineStyle(element).Remove(property);
+            host.UnmarkInlineStylePropSetByJs(element, property);
+            return true;
         }
 
-        onMutation?.Invoke();
+        if (!DomBridgeUtils.IsAcceptableInlineValue(property, value))
+            return false;
+
+        host.InlineStyle(element)[property] = value;
+        host.MarkInlineStylePropSetByJs(element, property);
+        return true;
     }
+
+    /// <summary><c>setProperty()</c>'s third argument. It is optional, so <c>undefined</c> is none, as <c>null</c> is.</summary>
+    private static string PriorityArgument(in JsCall call) =>
+        call.Length > 2 && !call[2].IsNullish ? call.Realm.ToJsString(call[2]) : string.Empty;
 
     private static JsValue InlineSetProperty(IInlineStyleHost host, DomElement element, Action? onMutation, in JsCall call)
     {
         if (call.Length >= 2)
         {
             var prop = call.Realm.ToJsString(call[0]);
-            var value = CssPriority.Apply(
-                call.Realm.ToJsString(call[1]),
-                call.Length >= 3 ? call.Realm.ToJsString(call[2]) : string.Empty);
-            if (string.IsNullOrEmpty(value))
-            {
-                host.InlineStyle(element).Remove(prop);
-                host.UnmarkInlineStylePropSetByJs(element, prop);
-            }
-            else if (DomBridgeUtils.IsAcceptableInlineValue(prop, value))
-            {
-                host.InlineStyle(element)[prop] = value;
-                host.MarkInlineStylePropSetByJs(element, prop);
-            }
-            // setProperty with an invalid value is a no-op per CSSOM (the value is not set).
-
-            onMutation?.Invoke();
+            var value = DeclaredText(call.Realm, prop, call[1]);
+            var priority = PriorityArgument(in call);
+            if (SetInlineProperty(host, element, prop, string.IsNullOrEmpty(value) ? value : CssPriority.Apply(value, priority)))
+                onMutation?.Invoke();
         }
 
         return JsValue.Undefined;
@@ -98,37 +94,9 @@ internal static partial class StyleDeclarationBinding
             var prop = call.Realm.ToJsString(call[0]);
             if (TryGetStylePropertyRawValue(host, element, prop, out var val))
                 return JsValue.String(CssPriority.Strip(val));
-            // Try camelCase version of kebab-case input
-            var camel = CssPropertyNames.ToDomPropertyName(prop);
-            // Check the declaration object's own properties (set via el.style.propertyName = value)
-            if (TryReadFromReceiver(in call, camel, out var jsVal) ||
-                TryReadFromReceiver(in call, prop, out jsVal))
-            {
-                return jsVal;
-            }
         }
 
         return JsValue.String(string.Empty);
-    }
-
-    /// <summary>
-    /// Reads <paramref name="name"/> off the operation's receiver, answering <see langword="false"/> when
-    /// there is no receiver or the read produced nothing usable.
-    /// </summary>
-    /// <remarks>
-    /// <see cref="JsValue.Missing"/> stands where the engine handed back a CLR <see langword="null"/>: a
-    /// call with no receiver at all, which the <c>a.This?[…]</c> this replaces guarded with a null-
-    /// conditional. Undefined and null are rejected as they were, so an absent property falls through to
-    /// the empty string rather than being answered with <c>undefined</c>.
-    /// </remarks>
-    private static bool TryReadFromReceiver(in JsCall call, string name, out JsValue value)
-    {
-        value = JsValue.Missing;
-        if (call.This.IsMissing)
-            return false;
-
-        value = call.Realm.GetProperty(call.This, name);
-        return !value.IsMissing && !value.IsUndefined && !value.IsNull;
     }
 
     private static JsValue InlineRemoveProperty(IInlineStyleHost host, DomElement element, Action? onMutation, in JsCall call)
@@ -148,20 +116,15 @@ internal static partial class StyleDeclarationBinding
 
     private static JsValue InlineGetCssFloat(IInlineStyleHost host, DomElement element)
     {
-        if (host.InlineStyle(element).TryGetValue("float", out var val))
-            return JsValue.String(val);
+        if (host.InlineStyleForRead(element).TryGetValue("float", out var val))
+            return JsValue.String(CssPriority.Strip(val));
         return JsValue.String(string.Empty);
     }
 
     private static JsValue InlineSetCssFloat(IInlineStyleHost host, DomElement element, Action? onMutation, in JsCall call)
     {
-        if (call.Length > 0)
-        {
-            var val = call.Realm.ToJsString(call[0]);
-            if (string.IsNullOrEmpty(val) || DomBridgeUtils.IsAcceptableInlineValue("float", val))
-                host.InlineStyle(element)["float"] = val;
-        }
-        onMutation?.Invoke();
+        if (call.Length > 0 && SetInlineProperty(host, element, "float", DeclaredText(call.Realm, "float", call[0])))
+            onMutation?.Invoke();
         return JsValue.Undefined;
     }
 
@@ -220,14 +183,14 @@ internal static partial class StyleDeclarationBinding
         if (call.Length >= 2)
         {
             var prop = RuleDeclarationEdits.CssomPropertyName(call.Realm.ToJsString(call[0]));
-            var raw = call.Realm.ToJsString(call[1]);
-            var priority = call.Length >= 3 ? call.Realm.ToJsString(call[2]) : string.Empty;
+            var raw = DeclaredText(call.Realm, prop, call[1]);
+            var priority = PriorityArgument(in call);
             if (priority.Length > 0 && !System.Text.Ascii.EqualsIgnoreCase(priority, "important"))
                 return JsValue.Undefined;
 
-            if (string.IsNullOrEmpty(raw))
+            if (raw is { Length: 0 })
                 store.Remove(prop);
-            else if (IsRuleValue(prop, raw))
+            else if (raw is not null && IsRuleValue(prop, raw))
                 store.Set(prop, CssPriority.Apply(raw, priority));
             // setProperty with an invalid value is a no-op per CSSOM.
         }
@@ -275,7 +238,7 @@ internal static partial class StyleDeclarationBinding
     private static JsValue RuleGetCssFloat(RuleDeclarationStore store)
     {
         if (store.Declared.TryGetValue("float", out var val))
-            return JsValue.String(val);
+            return JsValue.String(CssPriority.Strip(val));
         return JsValue.String(string.Empty);
     }
 
@@ -285,10 +248,10 @@ internal static partial class StyleDeclarationBinding
         {
             // CSSOM: cssFloat is setProperty('float', value), so an empty value removes the declaration
             // rather than storing an empty one.
-            var val = call.Realm.ToJsString(call[0]);
-            if (string.IsNullOrEmpty(val))
+            var val = DeclaredText(call.Realm, "float", call[0]);
+            if (val is { Length: 0 })
                 store.Remove("float");
-            else if (IsRuleValue("float", val))
+            else if (val is not null && IsRuleValue("float", val))
                 store.Set("float", val);
         }
         return JsValue.Undefined;

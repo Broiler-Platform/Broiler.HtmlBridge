@@ -451,15 +451,14 @@ public static partial class DomBridgeUtils
 
     /// <summary>
     /// HTMLScriptElement's plain reflected DOMString IDL attributes (HTML §4.12.1), as IDL name →
-    /// content-attribute name. <c>src</c> is URL-typed and wired separately, and the boolean ones are
-    /// in <see cref="ScriptReflectedBooleans"/>.
+    /// content-attribute name. <c>src</c> is URL-typed, <c>crossOrigin</c> can be <c>null</c>, both are wired
+    /// separately, and the boolean ones are in <see cref="ScriptReflectedBooleans"/>.
     /// </summary>
     internal static readonly (string IdlName, string AttributeName)[] ScriptReflectedAttributes =
     [
         ("type", "type"),
         ("charset", "charset"),
         ("integrity", "integrity"),
-        ("crossOrigin", "crossorigin"),
         ("referrerPolicy", "referrerpolicy"),
         ("fetchPriority", "fetchpriority"),
         // Reflected plainly rather than with the spec's nonce-hiding (the content attribute is
@@ -482,9 +481,9 @@ public static partial class DomBridgeUtils
 
     /// <summary>
     /// HTMLImageElement's plain reflected DOMString IDL attributes (HTML §4.8.3), as IDL name →
-    /// content-attribute name. <c>src</c> is URL-typed and wired separately, <c>isMap</c> is boolean,
-    /// and <c>width</c>/<c>height</c> report the used dimension rather than the raw attribute.
-    /// <c>crossOrigin</c>, <c>decoding</c>, <c>loading</c>, <c>fetchPriority</c> and
+    /// content-attribute name. <c>src</c> is URL-typed, <c>crossOrigin</c> can be <c>null</c>, both are wired
+    /// separately, <c>isMap</c> is boolean, and <c>width</c>/<c>height</c> report the used dimension rather than
+    /// the raw attribute. <c>decoding</c>, <c>loading</c>, <c>fetchPriority</c> and
     /// <c>referrerPolicy</c> are enumerated in the IDL and so read back a limited value in a browser;
     /// they reflect plainly here, which is what a page setting them expects and what the content
     /// attribute they write carries.
@@ -495,7 +494,6 @@ public static partial class DomBridgeUtils
         ("srcset", "srcset"),
         ("sizes", "sizes"),
         ("useMap", "usemap"),
-        ("crossOrigin", "crossorigin"),
         ("referrerPolicy", "referrerpolicy"),
         ("decoding", "decoding"),
         ("loading", "loading"),

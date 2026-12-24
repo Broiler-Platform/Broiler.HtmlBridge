@@ -551,6 +551,9 @@ public sealed partial class DomBridge : Dom.Features.IInlineStyleHost
     Dictionary<string, string> Dom.Features.IInlineStyleHost.InlineStyle(DomElement element)
         => InlineStyle(element);
 
+    IReadOnlyDictionary<string, string> Dom.Features.IInlineStyleHost.InlineStyleForRead(DomElement element)
+        => InlineStyleForRead(element);
+
     void Dom.Features.IInlineStyleHost.MarkInlineStylePropSetByJs(DomElement element, string property)
         => MarkInlineStylePropSetByJs(element, property);
 
