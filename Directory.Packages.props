@@ -22,7 +22,8 @@
     <PackageVersion Include="Broiler.JSeal" Version="0.1.0-preview.8" />
     <PackageVersion Include="Broiler.JSeal.BroilerJs" Version="0.1.0-preview.8" />
     <PackageVersion Include="Broiler.JSeal.Vm" Version="0.1.0-preview.8" />
-    <PackageVersion Include="Broiler.Layout" Version="0.1.0-preview.24" />
+    <!-- The first version that says how a box sticks to the window and where it goes with its anchor. It has to be published before this. -->
+    <PackageVersion Include="Broiler.Layout" Version="0.1.0-preview.29" />
     <PackageVersion Include="Broiler.Net" Version="0.1.0-preview.4" />
     <!-- Test dependencies -->
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.11.0" />

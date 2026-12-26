@@ -140,7 +140,7 @@ public sealed partial class DomBridge
     /// by any inset when there is an <c>anchor()</c> in one.
     /// </summary>
     private bool IsPlacedAfterMoving(DomElement element, Dictionary<string, string> props, bool vertical) =>
-        AnchorOf(element, props, vertical) is not null ||
+        (HasPositionArea(props) || IsAnchorCenter(props, vertical ? "align-self" : "justify-self")) && AnchorOf(element, props) is not null ||
         InsetSides.Any(side => AnchorFunction.TryGetFirst(props.GetValueOrDefault(side) ?? "", out _)) &&
         !(IsAutoInset(props.GetValueOrDefault(vertical ? "top" : "left")) && IsAutoInset(props.GetValueOrDefault(vertical ? "bottom" : "right")));
 
