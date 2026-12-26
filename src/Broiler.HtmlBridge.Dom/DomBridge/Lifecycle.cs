@@ -59,6 +59,7 @@ public sealed partial class DomBridge : IDisposable
         // the host's to dispose (see the realm partial below and IJsRealmAdoption).
         _realm?.Dispose();
         _realm = null;
+        _proxyBuiltIns = null;
         _jsContext = null;
 
 
