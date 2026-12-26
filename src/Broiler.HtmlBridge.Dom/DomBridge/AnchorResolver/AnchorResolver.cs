@@ -160,7 +160,7 @@ public sealed partial class DomBridge
         // box is baked as usual — see ResolvePositionAreaValues.
         ResolvePositionAreaValues(
             root, anchorRegistry, scrollContainersNeedingRelative,
-            deferredDomMoves);
+            deferredDomMoves, positionTryRules);
 
         // 3a2. align-self/justify-self: anchor-center on elements with position-anchor but no
         //      position-area is centred natively by the engine post-pass
@@ -535,7 +535,7 @@ public sealed partial class DomBridge
 
                 var scrollContainersNeedingRelative = new HashSet<DomElement>();
                 var deferredDomMoves = new List<(DomElement element, DomElement oldParent, DomElement newParent)>();
-                ResolvePositionAreaValues(projectedRoot, anchorRegistry, scrollContainersNeedingRelative, deferredDomMoves);
+                ResolvePositionAreaValues(projectedRoot, anchorRegistry, scrollContainersNeedingRelative, deferredDomMoves, positionTryRules);
                 ResolvePositionTryFallbacks(projectedRoot, anchorRegistry, positionTryRules);
 
                 foreach (var (el, oldParent, newParent) in deferredDomMoves)

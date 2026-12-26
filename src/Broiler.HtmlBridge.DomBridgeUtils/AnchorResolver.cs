@@ -85,6 +85,20 @@ public static partial class DomBridgeUtils
             : null;
 
     /// <summary>
+    /// What <see cref="TryParsePx"/> gives for <paramref name="value"/>, or the pixels that a <c>calc()</c> or
+    /// another math function comes to: null for one with a percentage in it.
+    /// </summary>
+    internal static double? TryCalculatePx(string? value)
+    {
+        var plain = TryParsePx(value);
+        if (plain is not null || value is null || !value.Contains('('))
+            return plain;
+
+        var calculated = ParseCssLengthToPixels(value);
+        return double.IsFinite(calculated) ? calculated : null;
+    }
+
+    /// <summary>
     /// Tries to parse a CSS percentage value (e.g. "50%") and returns
     /// the numeric value (e.g. 50.0).
     /// </summary>
@@ -186,6 +200,13 @@ public static partial class DomBridgeUtils
     /// <c>auto</c>.</summary>
     internal static bool HasInset(Dictionary<string, string> props, string name) =>
         props.TryGetValue(name, out var v) && !string.IsNullOrWhiteSpace(v) && v.Trim() != "auto";
+
+    /// <summary>
+    /// Whether <paramref name="value"/> is an <c>anchor()</c> or an <c>anchor-size()</c> and nothing else. The
+    /// layout engine takes only that, and leaves a box with a <c>calc()</c> around one where it is.
+    /// </summary>
+    internal static bool IsAnchorFunctionAlone(string value) =>
+        TryParsePx(AnchorFunction.RewriteSize(AnchorFunction.Rewrite(value, static _ => "0px"), static _ => "0px")) is not null;
 
     /// <summary>Whether a <c>width</c>/<c>height</c> value is <c>auto</c> (or unset), so an
     /// opposing pair of insets determines the used size.</summary>

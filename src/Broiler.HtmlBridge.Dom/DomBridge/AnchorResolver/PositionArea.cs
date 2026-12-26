@@ -21,7 +21,8 @@ public sealed partial class DomBridge
     /// </summary>
     private void ResolvePositionAreaValues(DomElement element, Dictionary<string, AnchorInfo> anchorRegistry,
         HashSet<DomElement> scrollContainersNeedingRelative,
-        List<(DomElement element, DomElement oldParent, DomElement newParent)> deferredDomMoves)
+        List<(DomElement element, DomElement oldParent, DomElement newParent)> deferredDomMoves,
+        Dictionary<string, IReadOnlyDictionary<string, string>> positionTryRules)
     {
         if (!IsText(element))
         {
@@ -63,7 +64,7 @@ public sealed partial class DomBridge
                 // engine's placement post-pass positions it natively. The MVP-skip is
                 // unconditional; only the not-yet-native residue is baked below.
                 var rect =
-                    IsMvpNativeAnchorBox(element, positionAnchor, cssProps)
+                    IsMvpNativeAnchorBox(element, positionAnchor, cssProps) && !HasCalculatedAnchorFallback(cssProps, positionTryRules)
                         ? null
                         : ComputePositionAreaRect(
                             element, anchor, positionArea, scrollContainer);
@@ -414,7 +415,7 @@ public sealed partial class DomBridge
         // InlineContainingBlocks.
         foreach (var child in SnapshotChildren(element))
             ResolvePositionAreaValues(child, anchorRegistry, scrollContainersNeedingRelative,
-                deferredDomMoves);
+                deferredDomMoves, positionTryRules);
     }
 
     /// <summary>

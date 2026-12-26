@@ -216,12 +216,13 @@ public class ScrolledMarkupTests
 
     /// <summary>
     /// What the engine does not place by its anchor, the page that is drawn does, in pixels: beside where the anchor is
-    /// scrolled to, and on the other side of it when there is no room there. That is a box with something in it that is as
-    /// wide as its anchor.
+    /// scrolled to, and on the other side of it when there is no room there. This includes insets that combine an anchor
+    /// with arithmetic and boxes with content that are as wide as their anchor.
     /// </summary>
     [Theory]
     [InlineData(300, "top: anchor(bottom); left: anchor(left); right: anchor(right); width: auto", "320px 50px", "120px 20px")]
     [InlineData(300, "top: calc(anchor(bottom) + 5px); left: anchor(left); right: anchor(right); width: auto", "calc(320px + 5px) 50px", "calc(120px + 5px) 20px")]
+    [InlineData(300, "top: calc(anchor(bottom) + 5px); left: anchor(left); position-try-fallbacks: flip-block", "calc(320px + 5px) 50px", "calc(120px + 5px) 20px")]
     [InlineData(940, "top: anchor(bottom); left: anchor(left); right: anchor(right); width: auto; position-try-fallbacks: --above", "960px 50px", "680px 20px")]
     public void WhatThePageHasPlacedByAnAnchorGoesWithIt(int anchorTop, string placed, string atRest, string scrolled)
     {
@@ -238,7 +239,6 @@ public class ScrolledMarkupTests
     /// <summary>All others the engine places, and has them fall back, when it has moved what is in the scrolled box.</summary>
     [Theory]
     [InlineData(300, "position-area: bottom span-right; position-try-fallbacks: flip-block", "<b>x</b>")]
-    [InlineData(300, "top: calc(anchor(bottom) + 5px); left: anchor(left); position-try-fallbacks: flip-block", "<b>x</b>")]
     [InlineData(940, "top: anchor(bottom); left: anchor(left); position-try-fallbacks: --above", "<b>x</b>")]
     [InlineData(300, "top: anchor(bottom); left: anchor(left); right: anchor(right)", "<b>x</b>")]
     [InlineData(300, "top: anchor(bottom); left: anchor(left); right: anchor(right); width: auto", "")]
