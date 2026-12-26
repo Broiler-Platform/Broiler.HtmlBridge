@@ -38,6 +38,9 @@ public sealed partial class DomBridge
                 hasAnchorSizeRef = true;
         }
 
+        if (hasAnchorRef || hasAnchorSizeRef)
+            SubstituteBoxVariables(element, cssProps);
+
         // A box that uses both anchor-size() and anchor() insets is handed off as a unit — the
         // engine sizes then places it in one post-pass. Neither pure gate admits it (each excludes
         // the other function), so this single flag drives both the inset-skip below and the
@@ -173,6 +176,43 @@ public sealed partial class DomBridge
         // or overflows the ToList() copy. SnapshotChildren tolerates both.
         foreach (var child in SnapshotChildren(element))
             ResolveAnchorFunctions(child, anchorRegistry, positionTryRules);
+    }
+
+    // The box properties the anchor passes read, as lengths or to tell which sides are free.
+    private static readonly string[] AnchoredBoxProperties =
+    [
+        "width", "height",
+        "inset", "top", "right", "bottom", "left",
+        "margin-top", "margin-right", "margin-bottom", "margin-left",
+        "padding-top", "padding-right", "padding-bottom", "padding-left",
+        "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
+    ];
+
+    /// <summary>
+    /// Replaces the <c>var()</c>s in the box properties of <paramref name="declared"/>, the values that rules
+    /// declare for <paramref name="element"/>, by what they come to. A declared value is as the page has written
+    /// it: there, <c>width: var(--w)</c> is no length, and <c>inset: var(--gap)</c> is there without the four
+    /// sides it sets, as what each gets shows only after the substitution. A box that is stretched between its
+    /// anchor and <c>bottom</c> then seemed to have that side free, and was left to the layout engine, which does
+    /// not stretch a box with content.
+    /// </summary>
+    /// <remarks>
+    /// Nothing else changes: a value without a <c>var()</c> is left as it is written, and so is a property that
+    /// the inline style decides, as the passes read that themselves.
+    /// </remarks>
+    private void SubstituteBoxVariables(DomElement element, Dictionary<string, string> declared)
+    {
+        var engine = GetSyncedScopedEngine(element);
+        var fromRules = engine.GetCascadedStyle(element);
+        var withInlineStyle = engine.GetCascadedStyle(element, includeInlineStyle: true);
+        foreach (var property in AnchoredBoxProperties)
+        {
+            if (declared.TryGetValue(property, out var text) && !text.Contains("var(", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (fromRules.TryGetValue(property, out var value) && withInlineStyle.GetValueOrDefault(property) == value)
+                declared[property] = value;
+        }
     }
 
     /// <summary>

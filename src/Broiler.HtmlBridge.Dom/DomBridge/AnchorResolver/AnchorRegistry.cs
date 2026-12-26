@@ -455,6 +455,8 @@ public sealed partial class DomBridge
 
             if (!string.IsNullOrWhiteSpace(fallbacks) && positionTryRules.Count > 0)
             {
+                SubstituteBoxVariables(element, cssProps);
+
                 // A box in the anchor()-inset position-try handoff subset had its base left
                 // un-baked in ResolveAnchorFunctions (same IsMvpNativeAnchorInsetBox predicate);
                 // the engine's post-pass applies the fallback from the PositionTryRules channel,
