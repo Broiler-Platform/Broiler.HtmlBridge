@@ -20,28 +20,21 @@ public sealed partial class DomBridge
     private void ResolveAnchorFunctions(DomElement element, Dictionary<string, AnchorInfo> anchorRegistry,
         Dictionary<string, IReadOnlyDictionary<string, string>>? positionTryRules = null)
     {
+        // What the box is declared with: its style attribute over the rules of the page. A menu that a script made has all
+        // of it there. That was left to the layout engine, which places no box with a gap, and none on a scrolled page.
         var cssProps = CollectMatchedRuleProperties(element);
-
-        bool hasAnchorRef = false;
-        bool hasAnchorSizeRef = false;
-        foreach (var kv in cssProps)
-        {
-            if (kv.Value.Contains("anchor(", StringComparison.OrdinalIgnoreCase))
-                hasAnchorRef = true;
-            if (kv.Value.Contains("anchor-size(", StringComparison.OrdinalIgnoreCase))
-                hasAnchorSizeRef = true;
-        }
-        // Also check inline styles for anchor-size()
         foreach (var kv in BakedInlineStyle(element))
-        {
-            if (kv.Value.Contains("anchor-size(", StringComparison.OrdinalIgnoreCase))
-                hasAnchorSizeRef = true;
-        }
+            cssProps[kv.Key] = kv.Value;
 
+        bool Uses(string function) => cssProps.Values.Any(value => value.Contains(function, StringComparison.OrdinalIgnoreCase));
+        var (hasAnchorRef, hasAnchorSizeRef) = (Uses("anchor("), Uses("anchor-size("));
         if (hasAnchorRef || hasAnchorSizeRef)
         {
-            SubstituteBoxVariables(element, cssProps);
+            ResolveBoxProperties(element, cssProps);
             DropFlowRelativeInsets(cssProps);
+
+            // An inset in the style attribute can have replaced the one with the anchor.
+            (hasAnchorRef, hasAnchorSizeRef) = (Uses("anchor("), Uses("anchor-size("));
         }
 
         // A box that uses both anchor-size() and anchor() insets is handed off as a unit — the
@@ -63,86 +56,43 @@ public sealed partial class DomBridge
         if (hasAnchorRef)
         {
             // Need CB dimensions for resolving anchor positions in right/bottom contexts.
-            double cbW = FindContainingBlockWidth(element);
-            double cbH = FindContainingBlockHeight(element);
+            var (cbW, cbH) = ContainingBlockSizeOf(element);
 
             // Get the implicit anchor name from position-anchor.
-            string? implicitAnchor = cssProps.GetValueOrDefault("position-anchor") ??
-                                     BakedInlineStyle(element).GetValueOrDefault("position-anchor");
-
-            // When the target element is fixed-positioned (e.g. top-layer dialog)
-            // and the anchor is NOT fixed-positioned, anchor positions must be
-            // adjusted by the document scroll offset so the anchor's viewport
-            // position is used instead of its document position.
-            bool targetIsFixed =
-                (cssProps.GetValueOrDefault("position") ?? BakedInlineStyle(element).GetValueOrDefault("position")) == "fixed" ||
-                (DialogStateFor(element).Modal.TryGet(out var tModal) && tModal is true);
-            double scrollAdjY = 0, scrollAdjX = 0;
-            if (targetIsFixed)
-            {
-                var docEl = AnchorPassRoot;
-                if (ScrollStateFor(docEl).Top.TryGet(out var stv) && stv is double scrollTop)
-                    scrollAdjY = scrollTop;
-                if (ScrollStateFor(docEl).Left.TryGet(out var slv) && slv is double scrollLeft)
-                    scrollAdjX = scrollLeft;
-            }
+            string? implicitAnchor = cssProps.GetValueOrDefault("position-anchor");
+            var defaultAnchor = ResolveAnchorForElement(implicitAnchor, element, anchorRegistry);
 
             foreach (var kv in cssProps)
             {
                 var propName = kv.Key.ToLowerInvariant();
+                var hasValue = true;
                 var resolved = AnchorFunction.Rewrite(kv.Value, r =>
                 {
                     var anchorName = string.IsNullOrEmpty(r.Name)
                         ? (implicitAnchor ?? string.Empty)
                         : r.Name!;
-                    var fallback = r.Fallback;
 
-                    if (!anchorRegistry.TryGetValue(anchorName, out var anchor) ||
+                    if (ResolveAnchorForElement(anchorName, element, anchorRegistry) is not { } anchor ||
                         !IsAnchorAccessible(anchor.SourceElement, element))
                     {
-                        // Anchor not found or not accessible — use fallback or 0px.
-                        return fallback ?? "0px";
+                        // Anchor not found or not accessible: without a fallback, the inset has no value.
+                        hasValue &= r.Fallback is not null;
+                        return r.Fallback ?? "0px";
                     }
 
-                    // Compute the raw edge position (from CB origin).
-                    // When the target is fixed and the anchor is not fixed,
-                    // adjust for document scroll to get viewport position.
-                    // Use only the CSS computed position to determine if the
-                    // anchor is fixed — modal dialogs with position:absolute
-                    // are still shifted by scroll simulation and need adjustment.
-                    bool anchorIsFixed = anchor.SourceElement != null &&
-                        GetComputedProps(anchor.SourceElement).GetValueOrDefault("position") == "fixed";
-
-                    // Scroll-driven positioning (CSS Anchor Positioning § scroll):
-                    // an anchored element must track its anchor's *scrolled* position.
-                    // When a scroll container is an ancestor of the anchor but NOT of
-                    // the target (the target lives outside that scroller, e.g. a fixed
-                    // or sibling-of-scroller abspos box), the anchor's edges shift by
-                    // that scroller's scroll offset while the target does not — so the
-                    // resolved inset must subtract it. Scrollers that contain the target
-                    // too move both together and are skipped. (The target-inside-scroller
-                    // case is handled separately by ApplyScrollSimulation, which shifts
-                    // the target's own subtree.)
-                    double nestedX = 0, nestedY = 0;
-                    if (!anchorIsFixed && anchor.SourceElement != null)
-                        ComputeInterveningScrollOffset(
-                            anchor.SourceElement, element, out nestedX, out nestedY);
-
-                    double adjY = anchorIsFixed ? 0 : scrollAdjY + nestedY;
-                    double adjX = anchorIsFixed ? 0 : scrollAdjX + nestedX;
-
-                    // Edge coordinate math (anchor edge − scroll adjustment, plus the
-                    // right/bottom opposite-edge flip) is the canonical
-                    // Broiler.Layout.AnchorGeometry model.
+                    // Edge coordinate math (the right/bottom opposite-edge flip) is the
+                    // canonical Broiler.Layout.AnchorGeometry model. What is scrolled is
+                    // in the anchor's box already.
+                    var seen = AnchorSeenFrom(element, anchor, defaultAnchor);
                     double value = AnchorGeometry.ResolveEdge(
-                        anchor.Left, anchor.Top, anchor.Right, anchor.Bottom,
-                        r.Side, adjX, adjY, MapAnchorInsetProperty(propName), cbW, cbH);
+                        seen.Left, seen.Top, seen.Right, seen.Bottom,
+                        r.Side, 0, 0, MapAnchorInsetProperty(propName), cbW, cbH);
 
                     return $"{value.ToString(CultureInfo.InvariantCulture)}px";
                 });
 
                 if (resolved != kv.Value)
-                    BakedInlineStyle(element)[kv.Key] = resolved;
+                    BakedInlineStyle(element)[kv.Key] = hasValue ? resolved : "auto";
             }
 
             // Apply non-anchor CSS properties (e.g. position, margin).
@@ -157,8 +107,10 @@ public sealed partial class DomBridge
                 }
             }
 
-            // Remove 'inset' shorthand.
+            // The sides have it all now, by their own names.
             BakedInlineStyle(element).Remove("inset");
+            foreach (var name in FlowRelativeInsets)
+                BakedInlineStyle(element).Remove(name);
             _placedByBridge?.Add(element);
         }
 
@@ -173,6 +125,8 @@ public sealed partial class DomBridge
             ResolveAnchorSizeFunctions(element, cssProps, anchorRegistry);
         }
 
+        CenterOnScrolledAnchor(element, cssProps, anchorRegistry);
+
         // Snapshot the child list: resolving anchor functions on a descendant can
         // mutate the live DOM (e.g. anchor-driven style/structure changes under
         // content-visibility), and iterating the live collection while it changes
@@ -180,6 +134,51 @@ public sealed partial class DomBridge
         // or overflows the ToList() copy. SnapshotChildren tolerates both.
         foreach (var child in SnapshotChildren(element))
             ResolveAnchorFunctions(child, anchorRegistry, positionTryRules);
+    }
+
+    /// <summary>
+    /// Centers a fixed box with an <c>anchor-center</c> on its anchor, on an axis on which that has been scrolled away
+    /// from where the layout engine has it, which centers any other (<see cref="IsScrolledPastFixedBox"/>).
+    /// </summary>
+    /// <remarks>
+    /// Chromium (measured): the box is centered with its margins, and is moved as far as it takes to stay within its
+    /// insets. A wide tooltip of a button at the edge of the window is all in that.
+    /// </remarks>
+    private void CenterOnScrolledAnchor(DomElement element, Dictionary<string, string> cssProps, Dictionary<string, AnchorInfo> anchorRegistry)
+    {
+        bool IsCentered(string property) =>
+            cssProps.GetValueOrDefault(property) is { } value && value.Trim().Equals("anchor-center", StringComparison.OrdinalIgnoreCase);
+
+        var (across, down) = (IsCentered("justify-self"), IsCentered("align-self"));
+        if (!across && !down || cssProps.GetValueOrDefault("position-area")?.Trim() is not (null or "" or "none") || !NeedsFixedAnchorProjection(element) ||
+            ResolveAnchorForElement(cssProps.GetValueOrDefault("position-anchor"), element, anchorRegistry) is not { SourceElement: { } source } anchor)
+        {
+            return;
+        }
+
+        var away = ScrolledAway(source, element);
+        (across, down) = (across && away.X != 0, down && away.Y != 0);
+        if (!across && !down || !UseSharedLayoutGeometry || !TryGetSharedLayoutGeometry(element, out var laidOut))
+            return;
+
+        var seen = AnchorSeenFrom(element, anchor, defaultAnchor: anchor);
+        var style = GetSyncedScopedEngine(element).GetCascadedStyle(element, includeInlineStyle: true);
+        var (width, height) = ContainingBlockSizeOf(element);
+        if (across)
+            Center("justify-self", "left", "right", (seen.Left + seen.Right) / 2, laidOut.BorderBox.Width, width);
+        if (down)
+            Center("align-self", "top", "bottom", (seen.Top + seen.Bottom) / 2, laidOut.BorderBox.Height, height);
+
+        void Center(string alignment, string start, string end, double center, double size, double available)
+        {
+            double Length(string property, double basis) => ResolvePctOrPx(style.GetValueOrDefault(property), basis);
+            var taken = size + Length("margin-" + start, width) + Length("margin-" + end, width);
+            var at = Math.Max(Length(start, available), Math.Min(center - taken / 2, available - Length(end, available) - taken));
+
+            BakedInlineStyle(element)[start] = $"{at.ToString(CultureInfo.InvariantCulture)}px";
+            BakedInlineStyle(element)[end] = "auto";
+            BakedInlineStyle(element)[alignment] = "auto";
+        }
     }
 
     private static readonly string[] FlowRelativeInsets =
@@ -208,29 +207,34 @@ public sealed partial class DomBridge
     ];
 
     /// <summary>
-    /// Replaces the <c>var()</c>s in the box properties of <paramref name="declared"/>, the values that rules
-    /// declare for <paramref name="element"/>, by what they come to. A declared value is as the page has written
-    /// it: there, <c>width: var(--w)</c> is no length, and <c>inset: var(--gap)</c> is there without the four
-    /// sides it sets, as what each gets shows only after the substitution. A box that is stretched between its
-    /// anchor and <c>bottom</c> then seemed to have that side free, and was left to the layout engine, which does
-    /// not stretch a box with content.
+    /// Puts into <paramref name="declared"/>, which has what the rules and the <c>style</c> attribute declare for
+    /// <paramref name="element"/>, what its box properties come to: by the longhand names, and without the
+    /// <c>var()</c>s. A declared value is as the page has written it: there, <c>width: var(--w)</c> is no length, and
+    /// <c>inset: var(--gap)</c> is there without the four sides it sets, as what each gets shows only after the
+    /// substitution. A box that is stretched between its anchor and <c>bottom</c> then seemed to have that side free,
+    /// and was left to the layout engine, which does not stretch a box with content.
     /// </summary>
     /// <remarks>
-    /// Nothing else changes: a value without a <c>var()</c> is left as it is written, and so is a property that
-    /// the inline style decides, as the passes read that themselves.
+    /// A value without a <c>var()</c> is left as it is written, but for a side that an <c>inset</c> in the
+    /// <c>style</c> attribute sets. What that has by the name of the side itself is not asked of the style engine
+    /// again: an earlier pass can have placed the box there, which the engine does not know yet.
     /// </remarks>
-    private void SubstituteBoxVariables(DomElement element, Dictionary<string, string> declared)
+    private void ResolveBoxProperties(DomElement element, Dictionary<string, string> declared)
     {
         var engine = GetSyncedScopedEngine(element);
         var fromRules = engine.GetCascadedStyle(element);
-        var withInlineStyle = engine.GetCascadedStyle(element, includeInlineStyle: true);
+        var cascaded = engine.GetCascadedStyle(element, includeInlineStyle: true);
+        var inline = BakedInlineStyle(element);
         foreach (var property in AnchoredBoxProperties)
         {
-            if (declared.TryGetValue(property, out var text) && !text.Contains("var(", StringComparison.OrdinalIgnoreCase))
+            if (!cascaded.TryGetValue(property, out var value))
                 continue;
 
-            if (fromRules.TryGetValue(property, out var value) && withInlineStyle.GetValueOrDefault(property) == value)
+            if (!declared.TryGetValue(property, out var text) || text.Contains("var(", StringComparison.OrdinalIgnoreCase) ||
+                !inline.ContainsKey(property) && fromRules.GetValueOrDefault(property) != value)
+            {
                 declared[property] = value;
+            }
         }
     }
 
@@ -292,19 +296,6 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// <paramref name="anchor"/> as <paramref name="target"/> finds it on a page that a host draws: as far on as the boxes
-    /// are scrolled that it is in and the target is not. On a page of the WPT runner it is where the layout has it.
-    /// </summary>
-    private AnchorInfo AsScrolledFor(DomElement target, AnchorInfo anchor)
-    {
-        if (_anchorPassRoot is null || anchor.SourceElement is not { } source)
-            return anchor;
-
-        ComputeInterveningScrollOffset(source, target, out var left, out var top);
-        return anchor with { Left = anchor.Left - left, Top = anchor.Top - top };
-    }
-
-    /// <summary>
     /// Resolves <c>anchor-size()</c> function calls in CSS properties and inline
     /// styles, replacing them with computed pixel values from the anchor element's
     /// dimensions.
@@ -315,8 +306,7 @@ public sealed partial class DomBridge
         Dictionary<string, AnchorInfo> anchorRegistry)
     {
         // Get implicit anchor name from position-anchor.
-        string? implicitAnchor = cssProps.GetValueOrDefault("position-anchor") ??
-                                 BakedInlineStyle(element).GetValueOrDefault("position-anchor");
+        string? implicitAnchor = cssProps.GetValueOrDefault("position-anchor");
 
         // The anchor's registered geometry is in used (already-zoomed) pixels when it comes from the
         // real layout box (TryGetAnchorLayoutBox / shared geometry). The resolved anchor-size() length
@@ -336,7 +326,7 @@ public sealed partial class DomBridge
                     ? (implicitAnchor ?? string.Empty)
                     : r.Name!;
 
-                if (!anchorRegistry.TryGetValue(anchorName, out var anchor))
+                if (ResolveAnchorForElement(anchorName, element, anchorRegistry) is not { } anchor)
                     return "0px";
 
                 double result = AnchorGeometry.ResolveSize(r.Dimension, anchor.Width, anchor.Height) / usedZoom;
@@ -384,17 +374,15 @@ public sealed partial class DomBridge
     /// <c>position-try</c> only as <see cref="NativePositionTryHandoffSupported"/> admits. The last three do not hold for
     /// what is drawn in the window (<see cref="ResolveTopLayerAndAnchorsForRender"/>).
     /// </summary>
+    /// <param name="element">The box.</param>
+    /// <param name="merged">What rules and its <c>style</c> attribute declare for it (<see cref="ResolveBoxProperties"/>).</param>
+    /// <param name="anchorRegistry">The anchors of the page.</param>
+    /// <param name="positionTryRules">The <c>@position-try</c> rules of the page.</param>
     private bool IsMvpNativeAnchorInsetBox(
-        DomElement element, Dictionary<string, string> cssProps,
+        DomElement element, Dictionary<string, string> merged,
         Dictionary<string, AnchorInfo> anchorRegistry,
         Dictionary<string, IReadOnlyDictionary<string, string>>? positionTryRules = null)
     {
-        // Merge inline styles over matched-rule props (inline wins), matching what the
-        // engine cascade projects onto the box.
-        var merged = new Dictionary<string, string>(cssProps, StringComparer.OrdinalIgnoreCase);
-        foreach (var kv in BakedInlineStyle(element))
-            merged[kv.Key] = kv.Value;
-
         // Whether the box has no in-flow content — the engine's opposing-inset sizing and the
         // position-try fallback resize are childless-only (a childful box would need a re-flow).
         bool childless = !ChildElements(element).Any()
@@ -418,11 +406,9 @@ public sealed partial class DomBridge
             return false;
 
         // A NON-modal fixed target gets a document-scroll adjustment the engine MVP does not
-        // apply — keep it baked. A MODAL dialog (top-layer, UA position:fixed) IS handed off:
-        // on an anchor page document scroll uses
-        // the bridge DOM-shift (DocumentHasAnchorContent scopes out the native scroll), so the
-        // anchor's box geometry the engine reads already reflects the scroll and no adjustment
-        // is needed. The engine has no top-layer accessibility model, but it does not need one:
+        // apply — keep it baked. A MODAL dialog (top-layer, UA position:fixed) IS handed off,
+        // unless something scrolls its anchor (the check of every anchor below).
+        // The engine has no top-layer accessibility model, but it does not need one:
         // the registered+`IsAnchorAccessible` check below keeps a modal target whose anchor is
         // inaccessible (a succeeding top-layer anchor, or a non-modal target seeing a top-layer
         // anchor) baked, so the engine only ever places a modal target against an accessible
@@ -483,23 +469,16 @@ public sealed partial class DomBridge
                 : reference.Name!;
             if (string.IsNullOrEmpty(name) || name == "auto")
                 return false;
-            if (!anchorRegistry.TryGetValue(name, out var anchor) ||
+            if (ResolveAnchorForElement(name, element, anchorRegistry) is not { } anchor ||
                 !IsAnchorAccessible(anchor.SourceElement, element))
                 return false;
-            // A non-fixed anchor separated from the target by a scroll container shifts by
-            // that scroller's offset (the bridge subtracts it); the engine MVP does not. What
-            // is drawn in the window has the engine scroll its boxes, and with them the anchor.
-            if (anchor.SourceElement != null)
-            {
-                bool anchorIsFixed =
-                    GetComputedProps(anchor.SourceElement).GetValueOrDefault("position") == "fixed";
-                if (!anchorIsFixed && !forWindow)
-                {
-                    ComputeInterveningScrollOffset(anchor.SourceElement, element, out var sx, out var sy);
-                    if (sx != 0 || sy != 0)
-                        return false;
-                }
-            }
+            if (forWindow && NeedsFixedAnchorProjection(element) &&
+                anchor.SourceElement is { } fixedSource &&
+                (IsScrolledPast(fixedSource, element) ||
+                    !IsInTopLayer(element) && FindContainingBlockElement(fixedSource) is not null))
+                return false;
+            if (!forWindow && anchor.SourceElement is { } source && IsScrolledPast(source, element))
+                return false;
         }
 
         return true;
@@ -576,13 +555,9 @@ public sealed partial class DomBridge
     /// laid-out origin); no CSS <c>zoom</c>; not a modal dialog; and no <c>position-try</c>.
     /// </summary>
     private bool IsMvpNativeAnchorSizeBox(
-        DomElement element, Dictionary<string, string> cssProps,
+        DomElement element, Dictionary<string, string> merged,
         Dictionary<string, AnchorInfo> anchorRegistry)
     {
-        var merged = new Dictionary<string, string>(cssProps, StringComparer.OrdinalIgnoreCase);
-        foreach (var kv in BakedInlineStyle(element))
-            merged[kv.Key] = kv.Value;
-
         // Absolutely positioned only (fixed gets a scroll adjustment the engine MVP omits).
         if (merged.GetValueOrDefault("position") != "absolute")
             return false;
@@ -639,7 +614,7 @@ public sealed partial class DomBridge
                     ? (implicitAnchor ?? string.Empty)
                     : r.Name!;
                 if (string.IsNullOrEmpty(name) || name == "auto" ||
-                    !anchorRegistry.TryGetValue(name, out var anchor) ||
+                    ResolveAnchorForElement(name, element, anchorRegistry) is not { } anchor ||
                     !IsAnchorAccessible(anchor.SourceElement, element))
                     ok = false;
                 return "0px";
@@ -668,13 +643,9 @@ public sealed partial class DomBridge
     /// moved by no intervening scroll (the engine resolves with a zero scroll adjustment).
     /// </summary>
     private bool IsMvpNativeAnchorCombinedBox(
-        DomElement element, Dictionary<string, string> cssProps,
+        DomElement element, Dictionary<string, string> merged,
         Dictionary<string, AnchorInfo> anchorRegistry)
     {
-        var merged = new Dictionary<string, string>(cssProps, StringComparer.OrdinalIgnoreCase);
-        foreach (var kv in BakedInlineStyle(element))
-            merged[kv.Key] = kv.Value;
-
         // Absolutely positioned only (fixed/modal targets get a document-scroll adjustment the
         // engine MVP does not apply — both pure gates exclude them for the same reason).
         if (merged.GetValueOrDefault("position") != "absolute")
@@ -764,7 +735,7 @@ public sealed partial class DomBridge
     /// <summary>
     /// Whether an <c>anchor()</c>/<c>anchor-size()</c> reference in a combined box names an
     /// anchor the engine can resolve to the same value the bridge would bake: registered,
-    /// accessible to <paramref name="element"/>, and (unless fixed) separated from it by no
+    /// accessible to <paramref name="element"/>, and separated from it by no
     /// intervening scroll offset (the engine's placement uses a zero scroll adjustment).
     /// </summary>
     private bool IsCombinedAnchorRefNative(
@@ -774,16 +745,9 @@ public sealed partial class DomBridge
         var name = string.IsNullOrEmpty(refName) ? (implicitAnchor ?? string.Empty) : refName!;
         if (string.IsNullOrEmpty(name) || name == "auto")
             return false;
-        if (!anchorRegistry.TryGetValue(name, out var anchor) ||
+        if (ResolveAnchorForElement(name, element, anchorRegistry) is not { } anchor ||
             !IsAnchorAccessible(anchor.SourceElement, element))
             return false;
-        if (anchor.SourceElement != null &&
-            GetComputedProps(anchor.SourceElement).GetValueOrDefault("position") != "fixed")
-        {
-            ComputeInterveningScrollOffset(anchor.SourceElement, element, out var sx, out var sy);
-            if (sx != 0 || sy != 0)
-                return false;
-        }
-        return true;
+        return anchor.SourceElement == null || !IsScrolledPast(anchor.SourceElement, element);
     }
 }

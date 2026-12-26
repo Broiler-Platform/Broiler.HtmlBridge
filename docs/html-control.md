@@ -127,6 +127,10 @@ and where the fix would go.
 - **Where an anchored box still goes otherwise**, measured. An anchor that is transformed counts where it is laid
   out, where Chromium goes by what is drawn. And a popover with an `anchor()` or an `anchor-center` that names no
   anchor goes by the button that showed it, where Chromium 159 asks for a `position-anchor: auto` besides.
+- **Fixed anchor placement resolved by the bridge.** When the bridge writes fixed insets into the render markup,
+  the host keeps drawing the menu at those insets during a viewport scroll. The bridge updates the placement
+  when it serializes the page again.
+
 - **Anchors in frames.** A frame's top layer is stamped into the markup the frame is rendered from, but
   nothing in a frame's document resolves `anchor()`, `position-area` or a popover's implicit anchor.
 - **Indexed option entries.** `delete options[i]` and `delete select[i]` answer `true` and take nothing

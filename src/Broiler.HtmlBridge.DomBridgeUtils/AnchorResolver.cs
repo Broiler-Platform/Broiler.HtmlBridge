@@ -6,6 +6,10 @@ using Broiler.Layout;
 
 namespace Broiler.HtmlBridge;
 
+/// <summary>
+/// The border box of an anchor. In the registry it counts from the padding box of the nearest positioned box around
+/// the anchor. A box that is laid out in something else has to see it from there (<c>DomBridge.AnchorSeenFrom</c>).
+/// </summary>
 internal sealed record AnchorInfo(double Top, double Left, double Width, double Height, DomElement? SourceElement = null)
 {
     public double Right => Left + Width;
@@ -114,16 +118,19 @@ public static partial class DomBridgeUtils
             : null;
 
     /// <summary>
-    /// Resolves a CSS value that may be a percentage or a pixel length.
+    /// Resolves a CSS value that may be a percentage or a length, an em and a rem being
+    /// of the default font size (<see cref="ParseCssLengthToPixels"/>).
     /// Percentages are resolved against <paramref name="reference"/>.
-    /// Returns 0 for values that cannot be parsed.
+    /// Returns 0 for values that cannot be parsed, and for none.
     /// </summary>
-    internal static double ResolvePctOrPx(string value, double reference)
+    internal static double ResolvePctOrPx(string? value, double reference)
     {
         var pct = TryParsePercent(value);
         if (pct.HasValue)
             return reference * pct.Value / 100.0;
-        return TryParsePx(value) ?? 0;
+
+        var length = value is null ? 0 : ParseCssLengthToPixels(value);
+        return double.IsFinite(length) ? length : 0;
     }
 
     /// <summary>
@@ -359,14 +366,14 @@ public static partial class DomBridgeUtils
 
 public static partial class DomBridgeUtils
 {
-    internal static string ResolveAnchorEdge(AnchorFunctionRef reference, Dictionary<string, AnchorInfo> registry,
+    internal static string ResolveAnchorEdge(AnchorFunctionRef reference, Func<string, AnchorInfo?> anchorNamed,
         string contextProp, double cbWidth, double cbHeight, string? implicitAnchor = null)
     {
         var anchorName = string.IsNullOrEmpty(reference.Name)
             ? (implicitAnchor ?? string.Empty)
             : reference.Name!;
 
-        if (!registry.TryGetValue(anchorName, out var anchor))
+        if (anchorNamed(anchorName) is not { } anchor)
             return "0px";
 
         // Edge coordinate math (no scroll adjustment on the fallback path) is the

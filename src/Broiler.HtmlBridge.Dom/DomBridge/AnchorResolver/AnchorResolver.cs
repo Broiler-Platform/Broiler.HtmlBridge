@@ -132,12 +132,9 @@ public sealed partial class DomBridge
         ApplyDialogUAPositioning(Elements);
         ApplyPopoverUAPositioning(Elements);
 
-        // 1. Build an anchor registry from CSS rules with anchor-name.
+        // 1. Build an anchor registry from CSS rules and style attributes with anchor-name.
         var anchorRegistry = new Dictionary<string, AnchorInfo>(StringComparer.Ordinal);
         BuildAnchorRegistry(anchorRegistry);
-
-        // Also register anchors from inline styles (e.g. set via JS).
-        BuildInlineAnchorRegistry(anchorRegistry);
 
         // 1b. Parse @position-try at-rules from stylesheets.
         var positionTryRules = ParsePositionTryRules();
@@ -502,12 +499,15 @@ public sealed partial class DomBridge
         if (_anchorPassAppliedToLiveTree)
             return;
 
+        var drawn = !_layoutGeometryPassActive;
+        if (drawn)
+            _placedByAnchor.Clear();
+
         var hasTopLayer = HasTopLayerElement(projectedRoot);
         var usesAnchors = UsesAnchorPositioning(projectedRoot);
         if (!hasTopLayer && !usesAnchors)
             return;
 
-        var drawn = !_layoutGeometryPassActive;
         var previousRoot = _anchorPassRoot;
         var previouslyPlaced = _placedByBridge;
         var snapshotBefore = _sharedGeometrySnapshot;
@@ -529,7 +529,6 @@ public sealed partial class DomBridge
             if (usesAnchors)
             {
                 BuildAnchorRegistry(anchorRegistry);
-                BuildInlineAnchorRegistry(anchorRegistry);
                 positionTryRules = ParsePositionTryRules();
                 ResolveAnchorFunctions(projectedRoot, anchorRegistry, positionTryRules);
 
@@ -581,6 +580,9 @@ public sealed partial class DomBridge
     /// </summary>
     private void LetGoWithAnchor(DomElement element)
     {
+        if (NeedsFixedAnchorProjection(element) && _placedByAnchor.ContainsKey(ResolveRenderSource(element)))
+            return;
+
         var declared = CollectMatchedRuleProperties(element);
         var style = BakedInlineStyle(element);
         if (style.GetValueOrDefault("position-anchor") is { } name)

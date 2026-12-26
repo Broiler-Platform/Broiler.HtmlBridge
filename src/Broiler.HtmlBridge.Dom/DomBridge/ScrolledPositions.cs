@@ -54,6 +54,9 @@ public sealed partial class DomBridge
         // Asked once: a hit test wants to know them for every element of a page.
         private readonly bool _boxesAreScrolled, _allIsWhereLaidOut;
 
+        // How far the boxes that the bridge places are drawn from where the layout has them. Few differ: most go with the page.
+        private readonly Shift[] _withAnchors;
+
         private readonly Dictionary<DomElement, Content> _contents = new(ReferenceEqualityComparer.Instance);
 
         // What is being placed next to its anchor: two can be the anchors of each other.
@@ -74,7 +77,8 @@ public sealed partial class DomBridge
             _bridge = bridge;
             _scrolledByUser = scrolledByUser;
             _boxesAreScrolled = !bridge._scrolledBoxes.IsEmpty;
-            _allIsWhereLaidOut = scrolledByUser == default(Shift) && !_boxesAreScrolled && bridge._anchoredPlaces.Count == 0;
+            _withAnchors = Drawn ? [.. bridge._placedByAnchor.Values.Where(static shift => shift != default).Distinct()] : [];
+            _allIsWhereLaidOut = scrolledByUser == default(Shift) && !_boxesAreScrolled && bridge._anchoredPlaces.Count == 0 && _withAnchors.Length == 0;
         }
 
         /// <summary>As a script is told.</summary>
@@ -117,6 +121,9 @@ public sealed partial class DomBridge
             var around = Around(element);
             return MovedBy(around, element) + OwnShiftOf(element, around, out _);
         }
+
+        /// <summary>How far what <paramref name="element"/> is laid out in moves it along.</summary>
+        public Shift ByWhatIsAround(DomElement element) => Around(element).Shift;
 
         /// <summary>How far what is around <paramref name="element"/> moves it.</summary>
         private Shift MovedBy(Content around, DomElement element)
@@ -190,19 +197,31 @@ public sealed partial class DomBridge
         private Shift WithAnchor(DomElement element, Content around)
         {
             var props = _bridge.GetComputedProps(element);
-            if (_bridge.ClipEscapeOf(element, props) == ClipEscape.None || _bridge.AnchorOf(element, props) is not { } anchor)
+            if (_bridge.ClipEscapeOf(element, props) == ClipEscape.None)
                 return default;
+
+            var across = _bridge.FollowedAnchorOf(element, props, vertical: false);
+            var down = _bridge.FollowedAnchorOf(element, props, vertical: true);
+            if (Drawn && _bridge._placedByAnchor.TryGetValue(element, out var drawn) && _bridge.NeedsFixedAnchorProjection(element))
+                return new Shift(across is null ? 0 : drawn.X, down is null ? 0 : drawn.Y);
 
             var anchored = _bridge.TryGetSharedLayoutGeometry(element, out var geometry) ? geometry.Anchored : null;
-            var (across, down) = anchored is null ? _bridge.AnchoredAxesOf(element, props) : (true, true);
-            if (!across && !down || !(_placed ??= new(ReferenceEqualityComparer.Instance)).Add(element))
+            if ((across is null && down is null && anchored is null) ||
+                !(_placed ??= new(ReferenceEqualityComparer.Instance)).Add(element))
                 return default;
 
-            // An anchor that is fixed in the window does not take along what is on the page (measured).
-            var with = around.IsOnPage && !Around(anchor).IsOnPage ? default : InViewport(anchor) + -MovedBy(around, element);
+            var with = anchored is null
+                ? new Shift(across is null ? 0 : ShiftWith(across).X, down is null ? 0 : ShiftWith(down).Y)
+                : _bridge.DefaultAnchorOf(element, props) is { } anchor && !(around.IsOnPage && !Around(anchor).IsOnPage)
+                    ? InViewport(anchor) + -MovedBy(around, element)
+                    : default;
             _placed.Remove(element);
             if (anchored is null)
-                return new Shift(across ? with.X : 0, down ? with.Y : 0);
+                return with;
+
+            Shift ShiftWith(DomElement anchor) =>
+                around.IsOnPage && !Around(anchor).IsOnPage ? default
+                : InViewport(anchor) + (_bridge.IsMovedWithout(element, anchor) ? default : -MovedBy(around, element));
 
             int? place = _bridge.AnchoredPlaceOf(element);
             var shift = anchored.ShiftWith(new System.Drawing.SizeF((float)with.X, (float)with.Y), ref place);
@@ -240,9 +259,24 @@ public sealed partial class DomBridge
         /// scrolled, for the user it is drawn there, or as much further on, which rules out nearly all of a page before
         /// <see cref="Of"/>. It does not hold for what is in a box that goes somewhere by itself (<see cref="MayGoByItself"/>).
         /// </summary>
-        public bool CanCover((double Left, double Top, double Width, double Height) rect, double x, double y) =>
-            _scrolledByUser is not { } scrolled || _boxesAreScrolled ||
-            Covers(rect, x, y) || Covers(rect, x - scrolled.X, y - scrolled.Y);
+        public bool CanCover((double Left, double Top, double Width, double Height) rect, double x, double y)
+        {
+            if (_scrolledByUser is not { } scrolled || _boxesAreScrolled ||
+                Covers(rect, x, y) || Covers(rect, x - scrolled.X, y - scrolled.Y))
+            {
+                return true;
+            }
+
+            foreach (var moved in _withAnchors)
+            {
+                // It can go along on one axis alone.
+                var (withX, withY) = (x - scrolled.X - moved.X, y - scrolled.Y - moved.Y);
+                if (Covers(rect, withX, withY) || Covers(rect, withX, y - scrolled.Y) || Covers(rect, x - scrolled.X, withY))
+                    return true;
+            }
+
+            return false;
+        }
 
         /// <summary>
         /// Where <paramref name="scroller"/>, a box or the root element of a document, is scrolled to, in the pixels of the
@@ -802,45 +836,67 @@ public sealed partial class DomBridge
 
     // ── What goes with an anchor ─────────────────────────────────────────────
 
+    // The boxes that the bridge places at their anchors on the page that a host draws, and not the layout engine, with how
+    // far each goes along with its anchor (AnchorSeenFrom).
+    private readonly Dictionary<DomElement, Shift> _placedByAnchor = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// Whether <paramref name="element"/> is laid out in something that does not have <paramref name="anchor"/> in it: next
+    /// to an anchor that is fixed, one that is absolute goes with the page (measured).
+    /// </summary>
+    private bool IsMovedWithout(DomElement element, DomElement anchor) =>
+        BoxesAround(element).Select(static box => box.Box).FirstOrDefault() is { } box &&
+        !ReferenceEquals(box, anchor) && !BoxesAround(anchor).Any(other => ReferenceEquals(other.Box, box));
+
+    /// <summary>
+    /// What <paramref name="element"/> goes along with on an axis, or null: the anchor that places it there, when that is
+    /// its default anchor or is scrolled by the same box as that is. Any other it leaves behind (measured).
+    /// </summary>
+    private DomElement? FollowedAnchorOf(DomElement element, Dictionary<string, string> props, bool vertical)
+    {
+        if (AnchorNameOn(props, vertical) is not { } name || DefaultAnchorOf(element, props) is not { } followed)
+            return null;
+
+        if (name.Length == 0 || name == props.GetValueOrDefault("position-anchor")?.Trim())
+            return followed;
+
+        return AnchorNamed(element, name) is { } other && ReferenceEquals(ScrollerOf(other), ScrollerOf(followed)) ? other : null;
+    }
+
     /// <summary>
     /// The anchor that takes <paramref name="element"/> along: the one that its <c>position-anchor</c> names, or the button
     /// that showed it, when it is a popover. Another one that an <c>anchor()</c> names does not (measured).
     /// </summary>
-    private DomElement? AnchorOf(DomElement element, Dictionary<string, string> props)
-    {
-        var name = props.GetValueOrDefault("position-anchor")?.Trim();
-        if (name?.StartsWith("--", StringComparison.Ordinal) != true)
-            return _popoverShowings.TryGetValue(element, out var showing) ? showing.Invoker : null;
+    private DomElement? AnchorOf(DomElement element, Dictionary<string, string> props, bool vertical) =>
+        AnchorNameOn(props, vertical) is not { } name ? null
+        : name.Length == 0 ? DefaultAnchorOf(element, props)
+        : AnchorNamed(element, name);
 
-        return element.OwnerDocument.Descendants().OfType<DomElement>().LastOrDefault(candidate => HasAnchorName(candidate, name));
+    /// <summary>The name of the anchor that places a box on an axis: empty for its default anchor, and null when none does.</summary>
+    private static string? AnchorNameOn(Dictionary<string, string> props, bool vertical)
+    {
+        var (start, end, alignment) = vertical ? ("top", "bottom", "align-self") : ("left", "right", "justify-self");
+        if (props.GetValueOrDefault("position-area")?.Trim() is not (null or "" or "none") ||
+            props.GetValueOrDefault(alignment)?.Trim().Equals("anchor-center", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            return "";
+        }
+
+        return AnchorFunction.TryGetFirst(props.GetValueOrDefault(start) ?? "", out var reference) ||
+               AnchorFunction.TryGetFirst(props.GetValueOrDefault(end) ?? "", out reference)
+            ? reference.Name ?? ""
+            : null;
     }
 
-    private bool HasAnchorName(DomElement element, string name) =>
-        GetComputedProps(element).GetValueOrDefault("anchor-name") is { } names &&
-        names.Split(',', StringSplitOptions.TrimEntries).Contains(name, StringComparer.Ordinal);
+    private DomElement? AnchorOf(DomElement element, Dictionary<string, string> props) => DefaultAnchorOf(element, props);
 
-    /// <summary>
-    /// On which axes <see cref="AnchorOf"/> places <paramref name="element"/>, by <c>position-area</c>, <c>anchor()</c> or
-    /// <c>anchor-center</c>, for a layout that does not say it. On the others it stays where it is (measured).
-    /// </summary>
-    private (bool Across, bool Down) AnchoredAxesOf(DomElement element, Dictionary<string, string> props)
-    {
-        if (HasPositionArea(props))
-            return (true, true);
-
-        return (
-            IsAnchorCenter(props, "justify-self") || RefersToAnchor("left") || RefersToAnchor("right"),
-            IsAnchorCenter(props, "align-self") || RefersToAnchor("top") || RefersToAnchor("bottom"));
-
-        bool RefersToAnchor(string side) =>
-            AnchorFunction.TryGetFirst(props.GetValueOrDefault(side) ?? "", out var reference) &&
-            (string.IsNullOrEmpty(reference.Name) || AnchorOf(element, props) is { } anchor && HasAnchorName(anchor, reference.Name));
-    }
+    private (bool Across, bool Down) AnchoredAxesOf(DomElement element, Dictionary<string, string> props) =>
+        (FollowedAnchorOf(element, props, vertical: false) is not null,
+         FollowedAnchorOf(element, props, vertical: true) is not null);
 
     private static bool HasPositionArea(Dictionary<string, string> props) =>
         props.GetValueOrDefault("position-area")?.Trim() is not (null or "" or "none");
 
-    /// <summary>Whether <c>justify-self</c> or <c>align-self</c> centres a box on its anchor.</summary>
     private static bool IsAnchorCenter(Dictionary<string, string> props, string alignment) =>
         props.GetValueOrDefault(alignment)?.Trim().Equals("anchor-center", StringComparison.OrdinalIgnoreCase) == true;
 
@@ -853,4 +909,14 @@ public sealed partial class DomBridge
 
         return [.. layout.Where(static box => box.Value.Anchored?.HasFallbacks == true).Select(static box => box.Key)];
     }
+
+    /// <summary>The element that <c>position-anchor</c> names, or the button that showed <paramref name="element"/>, when it is a popover.</summary>
+    private DomElement? DefaultAnchorOf(DomElement element, Dictionary<string, string> props) =>
+        props.GetValueOrDefault("position-anchor")?.Trim() is { } name && name.StartsWith("--", StringComparison.Ordinal) ? AnchorNamed(element, name)
+        : _popoverShowings.TryGetValue(element, out var showing) ? showing.Invoker : null;
+
+    private DomElement? AnchorNamed(DomElement element, string name) =>
+        element.OwnerDocument.Descendants().OfType<DomElement>().LastOrDefault(candidate =>
+            GetComputedProps(candidate).GetValueOrDefault("anchor-name") is { } names &&
+            names.Split(',', StringSplitOptions.TrimEntries).Contains(name, StringComparer.Ordinal) && HasBox(candidate));
 }

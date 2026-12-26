@@ -7,38 +7,6 @@ namespace Broiler.HtmlBridge;
 
 public sealed partial class DomBridge
 {
-    // -----------------------------------------------------------------
-    // Inline anchor registry (anchors set via JS style manipulation)
-    // -----------------------------------------------------------------
-
-    private void BuildInlineAnchorRegistry(Dictionary<string, AnchorInfo> registry)
-    {
-        foreach (var el in AnchorPassElements)
-        {
-            if (BakedInlineStyle(el).TryGetValue("anchor-name", out var anchorName) &&
-                !string.IsNullOrWhiteSpace(anchorName))
-            {
-                var box = ComputeElementBoxWithContainer(el);
-                if (box != null && !registry.ContainsKey(anchorName))
-                {
-                    var info = box with { SourceElement = el };
-                    registry[anchorName] = info;
-                    _layoutAnchors?.Register(anchorName, new AnchorRect(info.Left, info.Top, info.Width, info.Height), info);
-                }
-            }
-        }
-    }
-
-    /// <summary>
-    /// Computes an element's box position relative to its positioned
-    /// containing block, resolving <c>right</c> to <c>left</c> when needed.
-    /// </summary>
-    private AnchorInfo? ComputeElementBoxWithContainer(DomElement element) =>
-        // Delegate to the main ComputeElementBox which already handles
-        // both positioned and normal-flow elements with ancestor offset
-        // accumulation and block-width computation.
-        ComputeElementBox(element);
-
     /// <summary>
     /// Finds the width of the nearest positioned ancestor (containing block)
     /// for an absolutely positioned element.
@@ -138,35 +106,6 @@ public sealed partial class DomBridge
         }
         return _viewportHeight;
     }
-    /// <summary>
-    /// Returns the computed left margin of the <c>&lt;body&gt;</c> element
-    /// (defaults to 8px per CSS 2 § UA stylesheet).
-    /// </summary>
-    private double FindBodyMarginLeft()
-    {
-        var body = FindBodyElement();
-        if (body != null)
-        {
-            var props = GetComputedProps(body);
-            return TryParsePx(props.GetValueOrDefault("margin-left")) ?? 8;
-        }
-        return 8;
-    }
-    /// <summary>
-    /// Returns the computed top margin of the <c>&lt;body&gt;</c> element
-    /// (defaults to 8px per CSS 2 § UA stylesheet).
-    /// </summary>
-    private double FindBodyMarginTop()
-    {
-        var body = FindBodyElement();
-        if (body != null)
-        {
-            var props = GetComputedProps(body);
-            return TryParsePx(props.GetValueOrDefault("margin-top")) ?? 8;
-        }
-        return 8;
-    }
-    private DomElement? FindBodyElement() => _document.Body;
     /// <summary>
     /// Estimates the content width of an inline element (e.g. a positioned
     /// <c>&lt;span&gt;</c>) by examining its text content and child element widths.
@@ -359,13 +298,13 @@ public sealed partial class DomBridge
             var (offX, offY, blockAncestor) = ComputeInlineCBOffset(element);
             if (blockAncestor != null)
             {
-                // Collect absolutely positioned children.
+                // Collect absolutely positioned children. A fixed one counts from the viewport.
                 foreach (var child in SnapshotChildren(element))
                 {
                     if (IsText(child)) continue;
                     var childProps = GetComputedProps(child);
                     string? childPos = childProps.GetValueOrDefault("position");
-                    if (childPos == "absolute" || childPos == "fixed")
+                    if (childPos == "absolute")
                     {
                         promotions.Add((child, element, blockAncestor, offX, offY));
                     }
