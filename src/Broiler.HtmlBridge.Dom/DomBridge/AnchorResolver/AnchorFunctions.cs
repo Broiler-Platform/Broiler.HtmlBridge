@@ -28,7 +28,12 @@ public sealed partial class DomBridge
 
         bool Uses(string function) => cssProps.Values.Any(value => value.Contains(function, StringComparison.OrdinalIgnoreCase));
         var (hasAnchorRef, hasAnchorSizeRef) = (Uses("anchor("), Uses("anchor-size("));
-        if (hasAnchorRef || hasAnchorSizeRef)
+        if ((hasAnchorRef || hasAnchorSizeRef) && !HasBox(ResolveRenderSource(element)))
+        {
+            // A closed menu goes nowhere, and to ask where its button is takes a layout.
+            (hasAnchorRef, hasAnchorSizeRef) = (false, false);
+        }
+        else if (hasAnchorRef || hasAnchorSizeRef)
         {
             ResolveBoxProperties(element, cssProps);
             DropFlowRelativeInsets(cssProps);
@@ -111,7 +116,7 @@ public sealed partial class DomBridge
             BakedInlineStyle(element).Remove("inset");
             foreach (var name in FlowRelativeInsets)
                 BakedInlineStyle(element).Remove(name);
-            _placedByBridge?.Add(element);
+            NotePlaced(element);
         }
 
         // Resolve anchor-size() function calls in both CSS and inline styles.
@@ -123,6 +128,7 @@ public sealed partial class DomBridge
             !(combinedMvp || IsMvpNativeAnchorSizeBox(element, cssProps, anchorRegistry)))
         {
             ResolveAnchorSizeFunctions(element, cssProps, anchorRegistry);
+            NoteSized(element);
         }
 
         CenterOnScrolledAnchor(element, cssProps, anchorRegistry);
@@ -150,7 +156,8 @@ public sealed partial class DomBridge
             cssProps.GetValueOrDefault(property) is { } value && value.Trim().Equals("anchor-center", StringComparison.OrdinalIgnoreCase);
 
         var (across, down) = (IsCentered("justify-self"), IsCentered("align-self"));
-        if (!across && !down || cssProps.GetValueOrDefault("position-area")?.Trim() is not (null or "" or "none") || !NeedsFixedAnchorProjection(element) ||
+        if (!across && !down || cssProps.GetValueOrDefault("position-area")?.Trim() is not (null or "" or "none") ||
+            !HasBox(ResolveRenderSource(element)) || !NeedsFixedAnchorProjection(element) ||
             ResolveAnchorForElement(cssProps.GetValueOrDefault("position-anchor"), element, anchorRegistry) is not { SourceElement: { } source } anchor)
         {
             return;
@@ -158,16 +165,17 @@ public sealed partial class DomBridge
 
         var away = ScrolledAway(source, element);
         (across, down) = (across && away.X != 0, down && away.Y != 0);
-        if (!across && !down || !UseSharedLayoutGeometry || !TryGetSharedLayoutGeometry(element, out var laidOut))
+        if (!across && !down || SizeByItself(element) is not { } laidOut)
             return;
 
         var seen = AnchorSeenFrom(element, anchor, defaultAnchor: anchor);
         var style = GetSyncedScopedEngine(element).GetCascadedStyle(element, includeInlineStyle: true);
         var (width, height) = ContainingBlockSizeOf(element);
         if (across)
-            Center("justify-self", "left", "right", (seen.Left + seen.Right) / 2, laidOut.BorderBox.Width, width);
+            Center("justify-self", "left", "right", (seen.Left + seen.Right) / 2, laidOut.Width, width);
         if (down)
-            Center("align-self", "top", "bottom", (seen.Top + seen.Bottom) / 2, laidOut.BorderBox.Height, height);
+            Center("align-self", "top", "bottom", (seen.Top + seen.Bottom) / 2, laidOut.Height, height);
+        NotePlaced(element);
 
         void Center(string alignment, string start, string end, double center, double size, double available)
         {
@@ -308,32 +316,7 @@ public sealed partial class DomBridge
         // Get implicit anchor name from position-anchor.
         string? implicitAnchor = cssProps.GetValueOrDefault("position-anchor");
 
-        // The anchor's registered geometry is in used (already-zoomed) pixels when it comes from the
-        // real layout box (TryGetAnchorLayoutBox / shared geometry). The resolved anchor-size() length
-        // is written as an author length on this positioned element, which is then re-scaled by the
-        // element's own used zoom (the DOM `zoom` bake). Divide the used size by that zoom so the value
-        // lands in the element's pre-zoom (CSS-px) frame and is not zoom-counted twice — matching the
-        // reference where a zoom:2 anchor's 200px width covers a zoom:2 positioned box. A no-op for the
-        // common unzoomed case (used zoom == 1). See css-anchor-position/anchor-size-css-zoom.
-        double usedZoom = GetUsedZoomForElement(element);
-        if (usedZoom <= 0) usedZoom = 1;
-
-        string ResolveValue(string value)
-        {
-            return AnchorFunction.RewriteSize(value, r =>
-            {
-                var anchorName = string.IsNullOrEmpty(r.Name)
-                    ? (implicitAnchor ?? string.Empty)
-                    : r.Name!;
-
-                if (ResolveAnchorForElement(anchorName, element, anchorRegistry) is not { } anchor)
-                    return "0px";
-
-                double result = AnchorGeometry.ResolveSize(r.Dimension, anchor.Width, anchor.Height) / usedZoom;
-
-                return $"{result.ToString(CultureInfo.InvariantCulture)}px";
-            });
-        }
+        string ResolveValue(string value) => ResolveAnchorSizes(value, element, implicitAnchor, anchorRegistry);
 
         // Resolve in CSS properties and apply as inline styles.
         foreach (var kv in cssProps)
@@ -353,6 +336,34 @@ public sealed partial class DomBridge
                 BakedInlineStyle(element)[key] = ResolveValue(BakedInlineStyle(element)[key]);
             }
         }
+    }
+
+    /// <summary><paramref name="value"/>, one of <paramref name="element"/>, with each <c>anchor-size()</c> in it in pixels.</summary>
+    private string ResolveAnchorSizes(string value, DomElement element, string? implicitAnchor, Dictionary<string, AnchorInfo> anchorRegistry)
+    {
+        // The anchor's registered geometry is in used (already-zoomed) pixels when it comes from the
+        // real layout box (TryGetAnchorLayoutBox / shared geometry). The resolved anchor-size() length
+        // is written as an author length on this positioned element, which is then re-scaled by the
+        // element's own used zoom (the DOM `zoom` bake). Divide the used size by that zoom so the value
+        // lands in the element's pre-zoom (CSS-px) frame and is not zoom-counted twice — matching the
+        // reference where a zoom:2 anchor's 200px width covers a zoom:2 positioned box. A no-op for the
+        // common unzoomed case (used zoom == 1). See css-anchor-position/anchor-size-css-zoom.
+        double usedZoom = GetUsedZoomForElement(element);
+        if (usedZoom <= 0) usedZoom = 1;
+
+        return AnchorFunction.RewriteSize(value, r =>
+        {
+            var anchorName = string.IsNullOrEmpty(r.Name)
+                ? (implicitAnchor ?? string.Empty)
+                : r.Name!;
+
+            if (ResolveAnchorForElement(anchorName, element, anchorRegistry) is not { } anchor)
+                return "0px";
+
+            double result = AnchorGeometry.ResolveSize(r.Dimension, anchor.Width, anchor.Height) / usedZoom;
+
+            return $"{result.ToString(CultureInfo.InvariantCulture)}px";
+        });
     }
 
 }
@@ -400,9 +411,9 @@ public sealed partial class DomBridge
             return false;
 
         if ((merged.ContainsKey("position-try-fallbacks") || merged.ContainsKey("position-try"))
-            && !(forWindow
+            && (GoesOnWhereItScrolls(element) || !(forWindow
                 ? childless || !TriesAnotherSize(merged, positionTryRules)
-                : NativePositionTryHandoffSupported(merged, positionTryRules, childless)))
+                : NativePositionTryHandoffSupported(merged, positionTryRules, childless))))
             return false;
 
         // A NON-modal fixed target gets a document-scroll adjustment the engine MVP does not
@@ -531,8 +542,12 @@ public sealed partial class DomBridge
         if (names.Length == 0)
             return false;
         foreach (var name in names)
-            if (!positionTryRules.ContainsKey(name))
+        {
+            // The engine takes an inset and a size from a rule, and nothing else.
+            if (!positionTryRules.TryGetValue(name, out var rule) ||
+                rule.Keys.Any(static property => property is not ("inset" or "top" or "right" or "bottom" or "left" or "width" or "height")))
                 return false;
+        }
 
         // The base size on each axis must be one the engine can reproduce for its overflow
         // test (it reads the box's laid-out size). See AxisSizeHandoffSupported.

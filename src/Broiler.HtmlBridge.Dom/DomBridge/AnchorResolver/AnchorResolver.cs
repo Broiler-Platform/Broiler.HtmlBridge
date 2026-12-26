@@ -476,9 +476,10 @@ public sealed partial class DomBridge
     /// the engine cannot know: which elements are in the top layer, and a showing popover's implicit anchor
     /// (<see cref="NameImplicitAnchors"/>). Neither needs geometry, so both are written into every projection,
     /// the one a geometry snapshot lays out included -- a script reading a modal dialog's or an anchored
-    /// popover's box gets the box that is drawn. The bakes of the boxes the engine does not place, and the
-    /// backdrops, read geometry, so they are written only into a projection that is drawn: in a geometry
-    /// snapshot's (<see cref="_layoutGeometryPassActive"/>) they would ask for the snapshot being built.
+    /// popover's box gets the box that is drawn. The bakes of the boxes the engine does not place read
+    /// geometry: in a geometry snapshot's projection (<see cref="_layoutGeometryPassActive"/>) that of another
+    /// layout, for which <see cref="LayOutPage"/> sees to it. The backdrops are written only into a projection
+    /// that is drawn.
     /// </para>
     /// <para>
     /// <b>A box that the engine places goes with its anchor</b> when a host scrolls the page, and falls back to another
@@ -501,18 +502,23 @@ public sealed partial class DomBridge
 
         var drawn = !_layoutGeometryPassActive;
         if (drawn)
+        {
             _placedByAnchor.Clear();
+            _sizedByAnchor.Clear();
+            _sizesAtAnchor.Clear();
+        }
 
         var hasTopLayer = HasTopLayerElement(projectedRoot);
         var usesAnchors = UsesAnchorPositioning(projectedRoot);
         if (!hasTopLayer && !usesAnchors)
             return;
 
-        var previousRoot = _anchorPassRoot;
+        // To place a box can take a layout, whose projection has anchors of its own.
+        var (previousRoot, previousAnchors, previousShifts) = (_anchorPassRoot, _anchorsByName, _anchorShifts);
         var previouslyPlaced = _placedByBridge;
         var snapshotBefore = _sharedGeometrySnapshot;
         _anchorPassRoot = projectedRoot;
-        _placedByBridge = [];
+        _placedByBridge = drawn ? [] : null;
         try
         {
             var elements = AnchorPassElements;
@@ -521,7 +527,7 @@ public sealed partial class DomBridge
             if (usesAnchors)
                 NameImplicitAnchors(projectedRoot);
 
-            if (!drawn)
+            if (!drawn && (_placing is null || !usesAnchors))
                 return;
 
             var anchorRegistry = new Dictionary<string, AnchorInfo>(StringComparer.Ordinal);
@@ -532,8 +538,9 @@ public sealed partial class DomBridge
                 positionTryRules = ParsePositionTryRules();
                 ResolveAnchorFunctions(projectedRoot, anchorRegistry, positionTryRules);
 
-                var scrollContainersNeedingRelative = new HashSet<DomElement>();
+                // A scroll container that contains a box here is one that does so by itself.
                 var deferredDomMoves = new List<(DomElement element, DomElement oldParent, DomElement newParent)>();
+                var scrollContainersNeedingRelative = new HashSet<DomElement>();
                 ResolvePositionAreaValues(projectedRoot, anchorRegistry, scrollContainersNeedingRelative, deferredDomMoves, positionTryRules);
                 ResolvePositionTryFallbacks(projectedRoot, anchorRegistry, positionTryRules);
 
@@ -550,17 +557,23 @@ public sealed partial class DomBridge
                         BakedInlineStyle(sc)["position"] = "relative";
                 }
 
-                foreach (var box in _placedByBridge)
-                    LetGoWithAnchor(box);
-                StampAnchoredPlaces();
+                if (_placedByBridge is { } placed)
+                {
+                    foreach (var box in placed)
+                        LetGoWithAnchor(box);
+                    if (elements.Any(box => !placed.Contains(box) && HasBox(ResolveRenderSource(box)) &&
+                        GetComputedProps(box) is var props &&
+                        (props.ContainsKey("position-try-fallbacks") || props.ContainsKey("position-try"))))
+                        StampAnchoredPlaces();
+                }
             }
 
-            if (hasTopLayer)
+            if (drawn && hasTopLayer)
                 InsertDialogBackdrops(projectedRoot, _viewportWidth, _viewportHeight, anchorRegistry, positionTryRules);
         }
         finally
         {
-            _anchorPassRoot = previousRoot;
+            (_anchorPassRoot, _anchorsByName, _anchorShifts) = (previousRoot, previousAnchors, previousShifts);
             _placedByBridge = previouslyPlaced;
 
             // An anchor's box was read from a geometry snapshot of the page as it is; it is not kept,
@@ -580,8 +593,13 @@ public sealed partial class DomBridge
     /// </summary>
     private void LetGoWithAnchor(DomElement element)
     {
-        if (NeedsFixedAnchorProjection(element) && _placedByAnchor.ContainsKey(ResolveRenderSource(element)))
+        var source = ResolveRenderSource(element);
+        if (_placedByAnchor.ContainsKey(source) &&
+            TryGetSharedLayoutGeometry(source, out var geometry) && geometry.Anchored is null)
             return;
+
+        _placedByAnchor.Remove(source);
+        _sizesAtAnchor.Remove(source);
 
         var declared = CollectMatchedRuleProperties(element);
         var style = BakedInlineStyle(element);

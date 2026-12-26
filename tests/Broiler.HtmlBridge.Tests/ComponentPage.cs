@@ -66,21 +66,26 @@ internal sealed class ComponentPage : IDisposable
     /// <param name="laidOut">Called with each document that is laid out.</param>
     /// <param name="says">What the layout says of a box besides (<see cref="DeclaredFrameLayoutView.Says"/>).</param>
     /// <param name="doctype">Its doctype. Without one it is in quirks mode.</param>
+    /// <param name="byInsets">Whether what is out of the flow is laid out where the markup has its insets (<see cref="InsetLayoutView"/>).</param>
     internal ComponentPage(string body, string boxes = "", string script = "", string head = "", string? size = null,
         Action<Broiler.Dom.DomDocument>? laidOut = null, Func<string, Broiler.Layout.BoxGeometry, Broiler.Layout.BoxGeometry>? says = null,
-        string doctype = "<!DOCTYPE html>")
+        string doctype = "<!DOCTYPE html>", bool byInsets = false)
     {
         var declared = Boxes(size is null ? boxes : $"{boxes} root 0,0,{size}");
         var engine = new ScriptEngine(new DomBridgeFactory(new DomBridgeSessionOptions
         {
-            LayoutViewFactory = () => new DeclaredFrameLayoutView(declared)
+            LayoutViewFactory = () =>
             {
-                LaidOut = document =>
+                var asDeclared = new DeclaredFrameLayoutView(declared)
                 {
-                    Layouts++;
-                    laidOut?.Invoke(document);
-                },
-                Says = says,
+                    LaidOut = document =>
+                    {
+                        Layouts++;
+                        laidOut?.Invoke(document);
+                    },
+                    Says = says,
+                };
+                return byInsets ? new InsetLayoutView(asDeclared) : asDeclared;
             },
         }));
 

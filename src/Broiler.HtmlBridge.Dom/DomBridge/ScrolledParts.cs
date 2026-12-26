@@ -32,7 +32,7 @@ public sealed partial class DomBridge
         var frame = IsDocumentElement(scroller) ? GetOuterFrameElement(scroller) : null;
         var shown = frame ?? scroller;
         if (!ReferenceEquals(GetOwningDocument(shown), _document) || _sharedGeometrySnapshot is not { } layout ||
-            !layout.TryGetValue(shown, out var geometry) || !MovesAlike(scroller, frame is not null))
+            !layout.TryGetValue(shown, out var geometry) || IsInBoxOfAnotherSize(shown) || !MovesAlike(scroller, frame is not null))
         {
             return null;
         }
@@ -60,6 +60,21 @@ public sealed partial class DomBridge
             AreClose(box.PaddingBox.Right, part.Right) && AreClose(box.PaddingBox.Bottom, part.Bottom) &&
             !IsDocumentElement(element) && !IsOverflowOfViewport(element) &&
             OverflowClipAxes(element, GetComputedProps(element)) is not (false, false) && !IsAllThatIsIn(element, scroller);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="element"/>, or a box around it, is drawn in another size than the layout has: a menu that ends
+    /// at the edge of the window is higher the further up its button has been scrolled, and so is the list in it.
+    /// </summary>
+    private bool IsInBoxOfAnotherSize(DomElement element)
+    {
+        for (var box = element; box is not null; box = DrawnParentOf(box))
+        {
+            if (_sizesAtAnchor.ContainsKey(box))
+                return true;
+        }
+
+        return false;
     }
 
     /// <summary>Whether <paramref name="element"/> is placed by an anchor in <paramref name="scroller"/>, and goes with that.</summary>

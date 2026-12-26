@@ -83,8 +83,6 @@ public sealed partial class DomBridge
             return (anchor.Left, anchor.Top);
 
         var containerBox = ComputeElementBox(container);
-        if (containerBox == null)
-            return (anchor.Left, anchor.Top);
         return (anchor.Left - containerBox.Left, anchor.Top - containerBox.Top);
     }
 
@@ -334,22 +332,74 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// The size of what contains <paramref name="box"/>, an anchored box: what <c>right</c> and <c>bottom</c> count
-    /// from, and what the box has to fit in.
+    /// from, and what the box has to fit in. It is in the pixels of the box (<see cref="PixelOf"/>).
     /// </summary>
     private (double Width, double Height) ContainingBlockSizeOf(DomElement box)
     {
+        var pixel = PixelOf(box);
         if (FindContainingBlockElement(box) is not { } container)
-            return (_viewportWidth, _viewportHeight);
+            return (WindowInLayout.Width / pixel, WindowInLayout.Height / pixel);
 
-        return UseSharedLayoutGeometry && TryGetSharedLayoutGeometry(container, out var geometry)
-            ? (geometry.PaddingBox.Width, geometry.PaddingBox.Height)
+        return TryGetBoxToPlaceBy(container, out var geometry)
+            ? (geometry.PaddingBox.Width / pixel, geometry.PaddingBox.Height / pixel)
             : (FindContainingBlockWidth(box), FindContainingBlockHeight(box));
     }
 
     /// <summary>
-    /// <paramref name="anchor"/> as <paramref name="box"/> has to count it: from the box's containing block. The
-    /// registry has it from the positioned ancestor of the anchor, which is something else for a fixed box, and
-    /// for a box further out. Such a box was off by as much as the one is from the other.
+    /// How much room <paramref name="box"/>, an anchored box, has in its own pixels: what contains it, and where that scrolls,
+    /// as far as that goes (<see cref="RoomIn"/>). A menu at the lower edge of the window has room below its button when the
+    /// page goes on there, unless it is fixed.
+    /// </summary>
+    private (double Width, double Height) RoomOf(DomElement box) =>
+        GoesOnWhereItScrolls(box) && TryGetRoomToPlaceIn(FindContainingBlockElement(box) ?? AnchorPassRoot, out var room)
+            ? (room.Width / PixelOf(box), room.Height / PixelOf(box))
+            : ContainingBlockSizeOf(box);
+
+    /// <summary>Whether what contains <paramref name="box"/> scrolls, the page or a box, and the box with it.</summary>
+    private bool GoesOnWhereItScrolls(DomElement box) =>
+        !IsLaidOutAsFixed(box) && (FindContainingBlockElement(box) is not { } container || IsScrollContainer(container, GetComputedProps(container)));
+
+    /// <summary>
+    /// How large <paramref name="scroller"/> is in <paramref name="layout"/> with all that it scrolls, from the corner of its
+    /// padding box: the window for the root element. Only what is in the flow of the box itself counts, with its margins, and
+    /// not what is placed further out, or sticks out of that (Chromium, measured).
+    /// </summary>
+    private System.Drawing.SizeF? RoomIn(DomElement scroller, IReadOnlyDictionary<DomElement, Broiler.Layout.BoxGeometry> layout)
+    {
+        if (!layout.TryGetValue(scroller, out var geometry))
+            return null;
+
+        var isPage = IsDocumentElement(scroller);
+        var shown = isPage ? new System.Drawing.RectangleF(default, WindowInLayout) : geometry.PaddingBox;
+        var padding = isPage ? default : new System.Drawing.SizeF(shown.Right - geometry.ContentBox.Right, shown.Bottom - geometry.ContentBox.Bottom);
+        var (right, bottom) = (shown.Right, shown.Bottom);
+        foreach (var inside in isPage ? [scroller] : ChildElements(DrawnContentOf(scroller)))
+        {
+            var props = GetComputedProps(inside);
+            if (ClipEscapeOf(inside, props) != ClipEscape.None && !isPage || !layout.TryGetValue(inside, out var box))
+                continue;
+
+            float Margin(string side) => (float)(ResolvePctOrPx(props.GetValueOrDefault("margin-" + side), 0) * PixelOf(inside));
+            right = Math.Max(right, box.BorderBox.Right + Margin("right") + padding.Width);
+            bottom = Math.Max(bottom, box.BorderBox.Bottom + Margin("bottom") + padding.Height);
+        }
+
+        return new System.Drawing.SizeF(right - shown.Left, bottom - shown.Top);
+    }
+
+    /// <summary>How large the window is in the layout, which has all of the page larger while the user has pinched it so.</summary>
+    private System.Drawing.SizeF WindowInLayout => new System.Drawing.SizeF(_viewportWidth, _viewportHeight) * (float)RootUsedZoomBase();
+
+    /// <summary>
+    /// How large a pixel of <paramref name="box"/> is in the layout: a <c>zoom</c> makes it larger. An anchored box is
+    /// placed in its own, as its lengths are in these, and what is written for it is zoomed like those.
+    /// </summary>
+    private double PixelOf(DomElement box) => GetUsedZoomForElement(box) is > 0.0001 and var zoom ? zoom : 1;
+
+    /// <summary>
+    /// <paramref name="anchor"/> as <paramref name="box"/> has to count it: from the box's containing block, and in
+    /// the pixels of the box. The registry has it from the positioned ancestor of the anchor, which is something else for
+    /// a fixed box, and for a box further out. Such a box was off by as much as the one is from the other.
     /// </summary>
     /// <param name="box">The anchored box.</param>
     /// <param name="anchor">The anchor, as the registry has it.</param>
@@ -359,28 +409,21 @@ public sealed partial class DomBridge
     /// </param>
     private AnchorInfo AnchorSeenFrom(DomElement box, AnchorInfo anchor, AnchorInfo? defaultAnchor)
     {
-        if (anchor.SourceElement is not { } source)
-            return anchor;
-
-        // The box is placed from here. A press has to find it there (Shifts.AsDrawn), and what the engine moves it by
-        // otherwise than it should is made good, as for any other box (DeclarationsToPlace).
-        var placed = ResolveRenderSource(box);
-        _placedByAnchor.TryAdd(placed, default);
+        var source = anchor.SourceElement;
         if (defaultAnchor?.SourceElement is { } followed && ReferenceEquals(ScrollerOf(followed), ScrollerOf(source)))
         {
             var (x, y) = ScrolledAway(source, box);
-            anchor = anchor with { Left = anchor.Left - x, Top = anchor.Top - y };
-            _placedByAnchor[placed] = new Shift(-x, -y);
+            anchor = anchor.MovedBy(-x, -y);
         }
 
         var measuredFrom = FindGeometryContainingBlockAncestor(source);
         var containingBlock = FindContainingBlockElement(box);
         if (ReferenceEquals(measuredFrom, containingBlock))
-            return anchor;
+            return anchor.InPixelsOf(PixelOf(box));
 
         var from = PaddingBoxOriginOf(measuredFrom);
         var to = PaddingBoxOriginOf(containingBlock);
-        return anchor with { Left = anchor.Left + from.Left - to.Left, Top = anchor.Top + from.Top - to.Top };
+        return anchor.MovedBy(from.Left - to.Left, from.Top - to.Top).InPixelsOf(PixelOf(box));
     }
 
     /// <summary>The box that scrolls <paramref name="element"/>, the root element for the page, or null for one that is fixed in the window.</summary>
@@ -411,6 +454,10 @@ public sealed partial class DomBridge
     /// </remarks>
     private (double X, double Y) ScrolledAway(DomElement anchor, DomElement box)
     {
+        // The layout for scripts is of a page on which nothing is scrolled.
+        if (_placing is not null)
+            return default;
+
         if (_anchorPassAppliedToLiveTree && !IsLaidOutAsFixed(box))
         {
             ComputeInterveningScrollOffset(anchor, box, out var x, out var y);
@@ -432,7 +479,7 @@ public sealed partial class DomBridge
     /// </summary>
     private bool IsScrolledPast(DomElement anchor, DomElement box)
     {
-        if (IsLaidOutAsFixed(box))
+        if (_placing is not null || IsLaidOutAsFixed(box))
             return ScrolledAway(anchor, box) != default;
 
         ComputeInterveningScrollOffset(anchor, box, out var x, out var y);
@@ -445,12 +492,10 @@ public sealed partial class DomBridge
         if (container is null)
             return (0, 0);
 
-        if (UseSharedLayoutGeometry && TryGetSharedLayoutGeometry(container, out var geometry))
+        if (TryGetBoxToPlaceBy(container, out var geometry))
             return (geometry.PaddingBox.Left, geometry.PaddingBox.Top);
 
-        if (ComputeElementBox(container) is not { } box)
-            return (0, 0);
-
+        var box = ComputeElementBox(container);
         var props = GetComputedProps(container);
         var (left, top) = PaddingBoxOriginOf(FindGeometryContainingBlockAncestor(container));
         return (left + box.Left + (TryParsePx(props.GetValueOrDefault("border-left-width")) ?? 0),

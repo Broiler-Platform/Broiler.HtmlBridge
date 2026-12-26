@@ -203,6 +203,8 @@ public class ScrolledMarkupTests
     [InlineData("top: anchor(bottom)", "top: anchor(bottom); margin-left: calc(0px + 50px) !important; margin-right: calc(0px + -50px) !important")]
     [InlineData("top: 0; bottom: 0; align-self: anchor-center; left: 20px", "top: 0; bottom: 0; align-self: anchor-center; left: calc(20px + 50px) !important")]
     [InlineData("position-area: bottom", "position-area: bottom")]
+    [InlineData("top: 0; bottom: 0; align-self: anchor-center; left: 20px; width: calc(anchor-size(width) + 9px)",
+        "top: 0; bottom: 0; align-self: anchor-center; left: calc(20px + 50px) !important; width: calc(100px + 9px)")]
     public void WhatAnAnchorPlacesIsLeftAlone(string placed, string expected)
     {
         const string by = "position: absolute; position-anchor: --a; ";
@@ -223,7 +225,7 @@ public class ScrolledMarkupTests
     [InlineData(300, "top: anchor(bottom); left: anchor(left); right: anchor(right); width: auto", "320px 50px", "120px 20px")]
     [InlineData(300, "top: calc(anchor(bottom) + 5px); left: anchor(left); right: anchor(right); width: auto", "calc(320px + 5px) 50px", "calc(120px + 5px) 20px")]
     [InlineData(300, "top: calc(anchor(bottom) + 5px); left: anchor(left); position-try-fallbacks: flip-block", "calc(320px + 5px) 50px", "calc(120px + 5px) 20px")]
-    [InlineData(940, "top: anchor(bottom); left: anchor(left); right: anchor(right); width: auto; position-try-fallbacks: --above", "960px 50px", "680px 20px")]
+    [InlineData(940, "top: anchor(bottom); left: anchor(left); right: anchor(right); width: auto; position-try-fallbacks: --above", "880px 50px", "680px 20px")]
     public void WhatThePageHasPlacedByAnAnchorGoesWithIt(int anchorTop, string placed, string atRest, string scrolled)
     {
         using var page = AnchoredInAScrolledBox(anchorTop, placed, "<b>x</b>");

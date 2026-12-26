@@ -619,7 +619,8 @@ public sealed partial class DomBridge
         {
             foreach (var property in ZoomScaledSerializationProperties)
             {
-                if (!TryGetZoomSerializableValue(element, props, property, out var value))
+                if (!TryGetWrittenForAnchor(element, property, out var value) &&
+                    !TryGetZoomSerializableValue(element, props, property, out value))
                     continue;
 
                 if (CssLengthScaler.TryScaleValue(value, usedZoom, out var scaled))
