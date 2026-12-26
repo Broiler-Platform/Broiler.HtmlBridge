@@ -64,9 +64,11 @@ internal sealed class ComponentPage : IDisposable
     /// <param name="head">What is in its head.</param>
     /// <param name="size">How big the page is, when it is bigger than its window: <c>width,height</c>.</param>
     /// <param name="laidOut">Called with each document that is laid out.</param>
+    /// <param name="says">What the layout says of a box besides (<see cref="DeclaredFrameLayoutView.Says"/>).</param>
     /// <param name="doctype">Its doctype. Without one it is in quirks mode.</param>
     internal ComponentPage(string body, string boxes = "", string script = "", string head = "", string? size = null,
-        Action<Broiler.Dom.DomDocument>? laidOut = null, string doctype = "<!DOCTYPE html>")
+        Action<Broiler.Dom.DomDocument>? laidOut = null, Func<string, Broiler.Layout.BoxGeometry, Broiler.Layout.BoxGeometry>? says = null,
+        string doctype = "<!DOCTYPE html>")
     {
         var declared = Boxes(size is null ? boxes : $"{boxes} root 0,0,{size}");
         var engine = new ScriptEngine(new DomBridgeFactory(new DomBridgeSessionOptions
@@ -78,6 +80,7 @@ internal sealed class ComponentPage : IDisposable
                     Layouts++;
                     laidOut?.Invoke(document);
                 },
+                Says = says,
             },
         }));
 
@@ -118,6 +121,13 @@ internal sealed class ComponentPage : IDisposable
         return this;
     }
 
+    /// <summary>The user scrolls the page, and its host tells it with the next picture. Nothing else is done.</summary>
+    internal ComponentPage ScrollByUser(double x, double y)
+    {
+        _session.ScrollViewportTo(x, y);
+        return this;
+    }
+
     /// <summary>What the host was told of the last press, release or move.</summary>
     internal PointerInputResult Result { get; private set; }
 
@@ -134,13 +144,6 @@ internal sealed class ComponentPage : IDisposable
         Point(new PointerInput(PointerInputKind.Up, x, y) { Buttons = _buttons = 0, ClickCount = clicks });
 
     internal ComponentPage Click(double x, double y) => Press(x, y).Release(x, y);
-
-    /// <summary>The user scrolls the page. The host draws the markup that it has, scrolled.</summary>
-    internal ComponentPage ScrollByUser(double x, double y)
-    {
-        _session.ScrollViewportTo(x, y);
-        return this;
-    }
 
     /// <summary>Moves the pointer off the page.</summary>
     internal ComponentPage Leave() => Point(new PointerInput(PointerInputKind.Leave, 0, 0));

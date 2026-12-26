@@ -81,7 +81,7 @@ public sealed partial class DomBridge
         if (_document.DocumentType is { } documentType)
             projectedDocument.AppendChild(projectedDocument.ImportNode(documentType));
 
-        var sourceRoot = RenderedDocumentElement;
+        var sourceRoot = DocumentElement;
         if (sourceRoot is null)
             return new RenderProjection(projectedDocument, projectedToSource);
 
@@ -935,7 +935,7 @@ public sealed partial class DomBridge
     }
 
     private double ResolveOriginalRootSpecifiedFontSizePx() =>
-        TryGetSpecifiedFontSizePx(DocumentElement, out var fontSize) ? fontSize : 16;
+        DocumentElement is { } root && TryGetSpecifiedFontSizePx(root, out var fontSize) ? fontSize : 16;
 
     private bool TryGetSpecifiedFontSizePx(DomElement element, out double fontSize)
     {
@@ -991,9 +991,9 @@ public sealed partial class DomBridge
 
     private double GetRootFontSizeOwnerZoom()
     {
-        var props = GetComputedProps(DocumentElement);
-        if (props.TryGetValue("font-size", out var fontSize) && !string.IsNullOrWhiteSpace(fontSize))
-            return GetUsedZoomForElement(DocumentElement);
+        if (DocumentElement is { } root &&
+            GetComputedProps(root).TryGetValue("font-size", out var fontSize) && !string.IsNullOrWhiteSpace(fontSize))
+            return GetUsedZoomForElement(root);
 
         return 1.0;
     }

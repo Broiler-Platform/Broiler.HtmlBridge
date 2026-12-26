@@ -220,7 +220,6 @@ public sealed partial class DomBridge
         // An element in no document has none (measured). It had the page's body, and so had one of a frame's.
         if (!element.IsConnected ||
             ParentEl(element) == null ||
-            ReferenceEquals(element, DocumentElement) ||
             string.Equals(element.TagName, "html", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(element.TagName, "body", StringComparison.OrdinalIgnoreCase))
         {

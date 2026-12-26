@@ -89,16 +89,14 @@ public class NonFiniteLineHeightTests
     /// reads as the regression it is.
     /// </summary>
     /// <remarks>
-    /// <c>0</c> and <c>-2</c> are the pair that makes zero the wrong refusal: both are values a
-    /// page wrote, both resolve to a row shorter than the <c>16px</c> floor, and both answer
-    /// <c>96</c>. <c>1e400px</c> is the same overflow in the length spelling, which the earlier
-    /// round's exit already refuses — it answers <c>0</c> there and so takes the floor, and this
-    /// change leaves that alone rather than promoting it to <c>normal</c>.
+    /// A valid <c>0</c> still takes the <c>16px</c> row floor. The CSS grammar rejects negative
+    /// numbers and unknown keywords, so those use the normal line height. The length evaluator
+    /// returns zero for an overflowing length and the row takes the floor.
     /// </remarks>
     [Fact]
     public void ATowerOfPreservedAnswers() =>
         Assert.Equal(
-            $"normal={Normal} unset={Normal} two=192 px=144 zero=96 negative=96 garbage=96 overflowingPx=96",
+            $"normal={Normal} unset={Normal} two=192 px=144 zero=96 negative={Normal} garbage={Normal} overflowingPx=96",
             $"normal={ScrollHeightFor("normal")}" +
             $" unset={ScrollHeightFor("inherit")}" +
             $" two={ScrollHeightFor("2")}" +

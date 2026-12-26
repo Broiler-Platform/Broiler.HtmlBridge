@@ -37,9 +37,12 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// <c>;</c>, an unmatched brace and an unclosed string — none of which CSSOM accepts as a value either.
 /// </para>
 /// </remarks>
-internal sealed class ModelRuleDeclarationStore(StyleSheetRuleModel model, StyleSheetRuleModel.RuleCell cell)
+internal sealed class ModelRuleDeclarationStore(StyleSheetRuleModel model, CssStyleRule rule)
     : RuleDeclarationStore
 {
+    // The version of the rule that is in the sheet now. Each write puts another one there.
+    private CssStyleRule _rule = rule;
+
     /// <summary>A selector list to serialize a probe rule with; the model cannot build one itself.</summary>
     private static readonly CssSelectorList ProbeSelectors =
         ((CssStyleRule)new CssParser().ParseStyleSheet("a {}").Rules[0]).Selectors;
@@ -52,7 +55,7 @@ internal sealed class ModelRuleDeclarationStore(StyleSheetRuleModel model, Style
     {
         get
         {
-            var block = cell.Current.Declarations;
+            var block = _rule.Declarations;
             if (!ReferenceEquals(block, _viewSource))
             {
                 _view = DomBridgeUtils.ParseStyle(CssSerializer.Serialize(block));
@@ -70,14 +73,14 @@ internal sealed class ModelRuleDeclarationStore(StyleSheetRuleModel model, Style
         if (ParseOneDeclaration(RuleDeclarationEdits.CssomPropertyName(property), value) is not { } declaration)
             return false;
 
-        Commit(RuleDeclarationEdits.Set(cell.Current.Declarations.Declarations, declaration));
+        Commit(RuleDeclarationEdits.Set(_rule.Declarations.Declarations, declaration));
         return true;
     }
 
     /// <inheritdoc />
     public override void Remove(string property) =>
         Commit(RuleDeclarationEdits.Remove(
-            cell.Current.Declarations.Declarations, RuleDeclarationEdits.CssomPropertyName(property), ParseOneDeclaration));
+            _rule.Declarations.Declarations, RuleDeclarationEdits.CssomPropertyName(property), ParseOneDeclaration));
 
     /// <inheritdoc />
     /// <remarks>
@@ -91,8 +94,8 @@ internal sealed class ModelRuleDeclarationStore(StyleSheetRuleModel model, Style
 
     private void Commit(List<CssDeclaration> edited)
     {
-        if (!Same(cell.Current.Declarations.Declarations, edited))
-            model.Commit(cell, new CssDeclarationBlock(edited));
+        if (!Same(_rule.Declarations.Declarations, edited))
+            _rule = model.Commit(_rule, new CssDeclarationBlock(edited));
     }
 
     /// <summary>

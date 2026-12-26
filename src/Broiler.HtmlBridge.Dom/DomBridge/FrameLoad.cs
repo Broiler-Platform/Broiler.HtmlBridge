@@ -19,7 +19,7 @@ namespace Broiler.HtmlBridge;
 /// <para>
 /// <b>In Chromium's order, measured.</b> The frame's scripts run with the document <c>loading</c>. Then
 /// it goes <c>interactive</c> and gets <c>DOMContentLoaded</c> (which bubbles to the frame's window). The
-/// frames in it load (DomBridge/NestedFrames.cs), it goes <c>complete</c>, and the frame's window gets
+/// links and the frames in it load (DomBridge/LinkLoads.cs, NestedFrames.cs), it goes <c>complete</c>, and the frame's window gets
 /// <c>load</c>, whose target is the document, and its <c>onload</c>. The page's frame element gets
 /// <c>load</c> next (<see cref="FireSubDocumentOnload"/>), and the frame's window gets <c>pageshow</c>
 /// last. Each runs as the frame's script.
@@ -141,6 +141,10 @@ public sealed partial class DomBridge
             if (!load.Ended)
                 DispatchFrameDocumentEvent(document, FrameLoadEvent("DOMContentLoaded", bubbles: true));
         });
+        if (HasFrameDocumentLoadEnded(container, document))
+            return;
+
+        LoadLinksOf(document);
         if (HasFrameDocumentLoadEnded(container, document))
             return;
 

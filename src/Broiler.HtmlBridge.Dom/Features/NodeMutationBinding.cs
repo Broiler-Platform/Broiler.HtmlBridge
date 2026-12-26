@@ -5,14 +5,15 @@ namespace Broiler.HtmlBridge.Dom.Features;
 
 /// <summary>
 /// The <c>document</c>-node mutation methods — <c>document.childNodes</c> (getter),
-/// <c>document.removeChild</c>, <c>document.appendChild</c>, <c>document.insertBefore</c> — co-located
+/// <c>document.removeChild</c>, <c>document.appendChild</c>, <c>document.insertBefore</c>,
+/// <c>document.replaceChild</c> — co-located
 /// as an HtmlBridge feature module. Each resolves its argument node and performs the
 /// structural move on the document node via the bridge's neutral <c>internal static</c> tree helpers.
 /// The document node, wrapper factory and reverse lookup are reached through the
 /// <see cref="INodeMutationHost"/> contract.
 /// </summary>
 /// <remarks>
-/// The call frame is JSEAL's: <c>DomBridge/Registration/Document.cs</c> mints all seven members
+/// The call frame is JSEAL's: <c>DomBridge/Registration/Document.cs</c> mints all eight members
 /// through the realm. The DOM exceptions go through <c>JsCall.Realm</c>'s own <c>DomError</c>, which
 /// constructs against the same <c>DOMException</c> global the bridge's
 /// <c>ThrowDOMException</c> reaches — including its "no constructor yet" fallback, so the
@@ -271,5 +272,56 @@ internal static class NodeMutationBinding
         // A null or absent refChild means append — that IS the specified behaviour, not a fallback.
         doc.AppendChild(newEl);
         return call[0];
+    }
+
+    /// <summary>
+    /// <c>document.replaceChild(node, child)</c> (DOM §4.2.3, "replace"): puts <c>node</c> in the place of <c>child</c>,
+    /// which it answers. With the root element for <c>child</c> it gives the page another root.
+    /// </summary>
+    /// <remarks>
+    /// What may not be there, such as a second element or a text, is refused before anything is moved, and stays where it
+    /// was. What is no child of the document is refused before that, whatever the node is (measured).
+    /// </remarks>
+    public static JsValue ReplaceChild(INodeMutationHost host, in JsCall call)
+    {
+        if (call.Length < 2)
+        {
+            throw call.Realm.Error(JsErrorKind.TypeError,
+                $"Failed to execute 'replaceChild' on 'Node': 2 arguments required, but only {call.Length} present.");
+        }
+
+        if (host.FindDomNode(call[0]) is not { } node)
+            throw call.Realm.Error(JsErrorKind.TypeError, "Failed to execute 'replaceChild' on 'Node': parameter 1 is not of type 'Node'.");
+        if (host.FindDomNode(call[1]) is not { } child)
+            throw call.Realm.Error(JsErrorKind.TypeError, "Failed to execute 'replaceChild' on 'Node': parameter 2 is not of type 'Node'.");
+
+        var doc = host.DocumentNode;
+        if (!ReferenceEquals(child.ParentNode, doc))
+            throw NotFoundError(call.Realm, "replaceChild", "The node to be replaced is not a child of this node.");
+        if (RefusalInPlaceOf(child, node) is { } reason)
+            throw call.Realm.DomError("HierarchyRequestError", $"Failed to execute 'replaceChild' on 'Node': {reason}");
+
+        DomExceptionTranslation.Run(call.Realm, "replaceChild", "Node", () => doc.ReplaceChild(node, child));
+        return call[1];
+    }
+
+    /// <summary>
+    /// Why <paramref name="node"/> may not take the place of <paramref name="child"/> in its document, in Chromium's words
+    /// (measured); null when that is for Broiler.DOM to say, which knows of the order of a doctype and an element.
+    /// </summary>
+    /// <remarks>
+    /// The root element counts also when it is the node: it may not take the place of a comment next to it. Broiler.DOM
+    /// would let it.
+    /// </remarks>
+    private static string? RefusalInPlaceOf(DomNode child, DomNode node)
+    {
+        IReadOnlyList<DomNode> coming = node is DomDocumentFragment ? node.ChildNodes : [node];
+        if (coming.FirstOrDefault(static one => one is DomText or DomDocument) is { } misplaced)
+            return $"Nodes of type '{(misplaced is DomText ? "#text" : "#document")}' may not be inserted inside nodes of type '#document'.";
+
+        var all = child.ParentNode!.ChildNodes.Where(other => !ReferenceEquals(other, child)).Concat(coming).ToList();
+        return all.Count(static one => one is DomElement) > 1 ? "Only one element on document allowed."
+            : all.Count(static one => one is DomDocumentType) > 1 ? "Only one doctype on document allowed."
+            : null;
     }
 }

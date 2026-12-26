@@ -59,6 +59,7 @@ public sealed partial class DomBridge : IDisposable
         // the host's to dispose (see the realm partial below and IJsRealmAdoption).
         _realm?.Dispose();
         _realm = null;
+        _proxyBuiltIns = null;
         _jsContext = null;
 
 
@@ -316,7 +317,7 @@ public sealed partial class DomBridge
         {
             // Stylesheet links first: HTML blocks the document's load event on its render-blocking
             // sheets, so by the time anything below runs their `load` events have already fired.
-            FireDescendantStylesheetLinkLoads(htmlEl);
+            LoadLinksOf(_document);
             LoadFramesOf(_document);
             FireInlineSvgRootLoads(htmlEl);
         }

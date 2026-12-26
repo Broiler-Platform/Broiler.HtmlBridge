@@ -61,7 +61,6 @@ public sealed partial class DomBridge
     {
         DiscardFramesOf(document);
         _replacedDocumentBaseUrls.AddOrUpdate(document, FallbackBaseUrlOf(document));
-        RemoveElementsRecursive(document);
         RemoveFrameDocumentContext(document);
         _customElements?.Forget(document);
         _subDocumentSourceMarkup.Remove(document);

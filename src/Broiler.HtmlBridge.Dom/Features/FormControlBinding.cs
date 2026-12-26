@@ -220,8 +220,10 @@ internal sealed class FormControlBinding(IFormControlHost host)
     {
         var tag = element.TagName.ToLowerInvariant();
         // ToJsString, not the handle's rendering: `input.value = obj` runs the object's own
-        // toString, which is the coercion a page observes when it reads the value back.
-        var v = call.Length > 0 ? call.Realm.ToJsString(call[0]) : string.Empty;
+        // toString, which is the coercion a page observes when it reads the value back. Null clears a
+        // field, a file input too, and is a word like any other to everything else that has a value.
+        var v = tag is "input" or "textarea" ? DomBridgeUtils.StringNullAsEmpty(in call)
+            : call.Length > 0 ? call.Realm.ToJsString(call[0]) : string.Empty;
         // A textarea sets its dirty value flag exactly as an input does (HTML §4.10.11: "set the
         // element's raw value ... set its dirty value flag to true"), and specifically does NOT
         // touch its children — writing `value` does not rewrite the markup, which is what separates

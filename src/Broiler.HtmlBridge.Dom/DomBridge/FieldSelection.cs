@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using Broiler.Dom;
 using Broiler.JSeal;
 using static Broiler.HtmlBridge.DomBridgeUtils;
@@ -34,9 +35,10 @@ namespace Broiler.HtmlBridge;
 public sealed partial class DomBridge
 {
     /// <summary>A field's selection, in UTF-16 code units of its value.</summary>
-    private readonly record struct FieldSelectionRange(int Start, int End, string Direction);
+    private sealed record FieldSelectionRange(int Start, int End, string Direction);
 
-    private readonly Dictionary<DomElement, FieldSelectionRange> _fieldSelections = new(ReferenceEqualityComparer.Instance);
+    // Element-keyed, so an entry goes with its element.
+    private readonly ConditionalWeakTable<DomElement, FieldSelectionRange> _fieldSelections = [];
     private readonly HashSet<DomElement> _selectionChangeScheduled = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
@@ -222,7 +224,7 @@ public sealed partial class DomBridge
         if (SelectionOf(element) == next)
             return false;
 
-        _fieldSelections[element] = next;
+        _fieldSelections.AddOrUpdate(element, next);
         ScheduleSelectionChange(element);
         return true;
     }

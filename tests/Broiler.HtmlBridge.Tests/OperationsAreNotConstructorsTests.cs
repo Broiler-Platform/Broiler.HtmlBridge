@@ -86,7 +86,7 @@ public class OperationsAreNotConstructorsTests
     public void TheInterfaceObjectsStillConstruct()
     {
         Assert.Equal("[object Object]", Run("Object.prototype.toString.call(new Headers()) === '[object Object]' ? '[object Object]' : String(new Headers())"));
-        Assert.Equal("0", Run("String(new FormData().toString().length)"));
+        Assert.Equal("[object FormData]", Run("String(new FormData())"));
         Assert.Equal("object", Run("typeof new MessageChannel()"));
     }
 

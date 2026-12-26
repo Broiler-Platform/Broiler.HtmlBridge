@@ -47,7 +47,7 @@ public sealed partial class DomBridge
 
         // A frame a host knows by its place alone, as no two of them are at the same one.
         if (frame is null && layout.Any(box => !ReferenceEquals(box.Key, scroller) && ReferenceEquals(GetOwningDocument(box.Key), _document) &&
-                (IsMistakenFor(box.Key, box.Value) || IsPlacedByAnchorIn(scroller, box.Key))))
+                (IsMistakenFor(box.Key, box.Value) || IsPlacedByAnchorIn(scroller, box.Key, box.Value))))
         {
             return null;
         }
@@ -63,12 +63,11 @@ public sealed partial class DomBridge
     }
 
     /// <summary>Whether <paramref name="element"/> is placed by an anchor in <paramref name="scroller"/>, and goes with that.</summary>
-    private bool IsPlacedByAnchorIn(DomElement scroller, DomElement element)
+    private bool IsPlacedByAnchorIn(DomElement scroller, DomElement element, Broiler.Layout.BoxGeometry box)
     {
         var props = GetComputedProps(element);
-        return ClipEscapeOf(element, props) != ClipEscape.None && (IsInScroller(vertical: false) || IsInScroller(vertical: true));
-
-        bool IsInScroller(bool vertical) => AnchorOf(element, props, vertical) is { } anchor && IsInclusiveAncestor(scroller, anchor);
+        return ClipEscapeOf(element, props) != ClipEscape.None && AnchorOf(element, props) is { } anchor && IsInclusiveAncestor(scroller, anchor) &&
+            (box.Anchored is not null || AnchoredAxesOf(element, props) is not (false, false));
     }
 
     /// <summary>

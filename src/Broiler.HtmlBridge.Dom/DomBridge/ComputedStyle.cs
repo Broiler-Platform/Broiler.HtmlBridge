@@ -385,27 +385,14 @@ public sealed partial class DomBridge
             (in call) => { disabled = call.Length > 0 && call[0].AsBoolean; return JsValue.Undefined; });
 
         var liveCssRules = realm.NewObject();
-        var lastSyncedRuleCount = 0;
+        var listedRules = new List<CssRule>();
         realm.DefineAccessor(liveCssRules, "length",
             (in _) => Dom.Features.StyleSheetBinding.JsStyleSheetsGetLength002Core(CurrentRules), null);
         realm.DefineMethod(liveCssRules, "item", 1,
             (in call) => Dom.Features.StyleSheetBinding.JsStyleSheetsItem003Core(SyncLiveCssRulesIndices, liveCssRules, CurrentRules, in call));
 
-        void SyncLiveCssRulesIndices()
-        {
-            // The CSSOM view of the list: indices skip the rules a page does not see (see
-            // StyleSheetBinding.IsCssomVisible), which stay in the list the cascade reads.
-            var current = Dom.Features.StyleSheetBinding.CssomRules(CurrentRules());
-            for (var i = 0; i < current.Count; i++)
-                realm.DefineIndex(liveCssRules, (uint)i, Dom.Features.StyleSheetBinding.BuildCssRuleObject(realm, current[i], sheet, default, ruleModel));
-
-            // Retiring an index is the one CSSOM operation JSEAL cannot express; see
-            // StyleSheetBinding.RetireIndex, which is where the reasoning lives.
-            for (var i = current.Count; i < lastSyncedRuleCount; i++)
-                Dom.Features.StyleSheetBinding.RetireIndex(liveCssRules, (uint)i);
-
-            lastSyncedRuleCount = current.Count;
-        }
+        void SyncLiveCssRulesIndices() =>
+            Dom.Features.StyleSheetBinding.SyncRuleList(realm, liveCssRules, listedRules, CurrentRules(), sheet, ruleModel);
 
         realm.DefineAccessor(sheet, "cssRules",
             (in _) => Dom.Features.StyleSheetBinding.JsStyleSheetsGetCssRules004Core(SyncLiveCssRulesIndices, liveCssRules), null);

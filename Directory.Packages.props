@@ -15,14 +15,15 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- Broiler component packages -->
-    <PackageVersion Include="Broiler.CSS.Dom" Version="0.1.0-preview.20" />
+    <PackageVersion Include="Broiler.CSS.Dom" Version="0.1.0-preview.21" />
     <PackageVersion Include="Broiler.Dom.Html" Version="$(BroilerDomHtmlVersion)" />
     <PackageVersion Include="Broiler.JavaScript.Engine" Version="0.1.0-preview.10" />
     <PackageVersion Include="Broiler.JavaScript.Modules" Version="0.1.0-preview.10" />
     <PackageVersion Include="Broiler.JSeal" Version="0.1.0-preview.8" />
     <PackageVersion Include="Broiler.JSeal.BroilerJs" Version="0.1.0-preview.8" />
     <PackageVersion Include="Broiler.JSeal.Vm" Version="0.1.0-preview.8" />
-    <PackageVersion Include="Broiler.Layout" Version="0.1.0-preview.24" />
+    <!-- The first version that says how a box sticks to the window and where it goes with its anchor. It has to be published before this. -->
+    <PackageVersion Include="Broiler.Layout" Version="0.1.0-preview.29" />
     <PackageVersion Include="Broiler.Net" Version="0.1.0-preview.4" />
     <!-- Test dependencies -->
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.11.0" />

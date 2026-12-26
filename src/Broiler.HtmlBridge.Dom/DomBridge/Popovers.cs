@@ -155,7 +155,7 @@ public sealed partial class DomBridge
     private void InstallPopoverMembers(JsValue target, Dom.Features.JsElementSource element)
     {
         // popover reflects its attribute's state: absent null, empty or "auto" -> "auto", "hint", anything else
-        // -> "manual" (measured); null removes it.
+        // -> "manual" (measured); null and undefined remove it.
         Realm.DefineAccessor(target, "popover",
             (in call) => PopoverStateOf(element(in call, "popover")) switch
             {
@@ -167,7 +167,7 @@ public sealed partial class DomBridge
             (in call) =>
             {
                 var popover = element(in call, "popover");
-                if (call.Length == 0 || call[0].IsNull)
+                if (call.Length == 0 || call[0].IsNullish)
                     RemoveAttr(popover, "popover");
                 else
                     SetAttr(popover, "popover", call.Realm.ToJsString(call[0]));
@@ -510,6 +510,7 @@ public sealed partial class DomBridge
             _autoPopovers.Remove(element);
             _hintPopovers.Remove(element);
             _popoverShowings.Remove(element, out var showing);
+            _anchoredPlaces.Remove(element);
 
             // CSS Position §overlay: a popover whose `overlay` is transitioned with allow-discrete stays in the
             // top layer while it animates out, which a still render catches mid-transition -- unless it is
@@ -793,6 +794,8 @@ public sealed partial class DomBridge
         _autoPopovers.Clear();
         _hintPopovers.Clear();
         _popoverShowings.Clear();
+        _anchoredPlaces.Clear();
+        _drawnAt.Clear();
         _hintStackParents.Clear();
         _documentsShowingPopover.Clear();
         _popoverHideNesting.Clear();

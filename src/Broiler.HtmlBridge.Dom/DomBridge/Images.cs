@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using Broiler.Dom;
 using Broiler.Graphics.Imaging;
@@ -66,14 +67,28 @@ public sealed partial class DomBridge
         Realm.DefineAccessor(wrapper, "complete", (in _) => JsValue.Boolean(state.Complete), null);
         Realm.DefineAccessor(wrapper, "naturalWidth", (in _) => JsValue.Number(state.Bitmap?.Width ?? 0), null);
         Realm.DefineAccessor(wrapper, "naturalHeight", (in _) => JsValue.Number(state.Bitmap?.Height ?? 0), null);
+        DefineCrossOrigin(wrapper, element);
+    }
+
+    /// <summary>
+    /// <c>crossOrigin</c>, which an image and a script have. It is a nullable <c>DOMString</c>: <c>null</c> stands for no
+    /// attribute, and takes it away. An attribute that says "null" would have the resource fetched with CORS.
+    /// </summary>
+    private void DefineCrossOrigin(JsValue wrapper, DomElement element) =>
         Realm.DefineAccessor(wrapper, "crossOrigin",
-            (in _) => GetAttr(element, "crossorigin") is { } value ? JsValue.String(value) : JsValue.Null,
+            (in _) => JsValue.String(GetAttr(element, "crossorigin")),
             (in call) =>
             {
-                if (call[0].IsNullish) element.RemoveAttribute("crossorigin");
+                if (call.Length == 0 || call[0].IsNullish) RemoveAttr(element, "crossorigin");
                 else SetAttr(element, "crossorigin", call.Realm.ToJsString(call[0]));
                 return JsValue.Undefined;
             });
+
+    // An unsigned long: null is 0, and so is what is no number.
+    private static JsValue SetImageDimension(DomElement element, string dimension, in JsCall call)
+    {
+        SetAttr(element, dimension, ToImageDimension(call.Length > 0 ? call.Realm.ToNumber(call[0]) : 0).ToString(CultureInfo.InvariantCulture));
+        return JsValue.Undefined;
     }
 
     private JsValue ImageDimension(DomElement element, string dimension)

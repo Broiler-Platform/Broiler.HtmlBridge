@@ -106,7 +106,7 @@ public sealed partial class DomBridge
     private List<DomElement> HitTest(DomElement root, double x, double y, Shifts shifts)
     {
         var hits = new List<DomElement>();
-        CollectHitTestMatches(root, Shown.Visible, x, y, shifts, hits);
+        CollectHitTestMatches(root, Shown.Visible, goesByItself: false, x, y, shifts, hits);
 
         // The root is hit where nothing else is, also when it is hidden or takes no pointer events (measured).
         if (!hits.Contains(root))
@@ -120,22 +120,24 @@ public sealed partial class DomBridge
     }
 
     /// <param name="around">How the element that <paramref name="element"/> is drawn in is shown.</param>
-    private void CollectHitTestMatches(DomElement element, Shown around, double x, double y, Shifts shifts, List<DomElement> hits)
+    /// <param name="goesByItself">Whether that is in anything that goes somewhere by itself (<see cref="Shifts.MayGoByItself"/>).</param>
+    private void CollectHitTestMatches(DomElement element, Shown around, bool goesByItself, double x, double y, Shifts shifts, List<DomElement> hits)
     {
         var shown = ShownIn(around, element);
+        goesByItself |= shifts.MayGoByItself(element);
         var content = DrawnContentOf(element);
         for (var i = content.ChildNodes.Count - 1; i >= 0; i--)
         {
             // Only element children are hit-test candidates (skip text/comment).
             if (ChildAt(content, i) is DomElement child && !child.TagName.StartsWith('#'))
-                CollectHitTestMatches(child, shown, x, y, shifts, hits);
+                CollectHitTestMatches(child, shown, goesByItself, x, y, shifts, hits);
         }
 
-        if (IsElementHitTestCandidate(element, shown, x, y, shifts))
+        if (IsElementHitTestCandidate(element, shown, goesByItself, x, y, shifts))
             hits.Add(element);
     }
 
-    private bool IsElementHitTestCandidate(DomElement element, Shown shown, double x, double y, Shifts shifts)
+    private bool IsElementHitTestCandidate(DomElement element, Shown shown, bool goesByItself, double x, double y, Shifts shifts)
     {
         if (shown != Shown.Visible)
             return false;
@@ -149,7 +151,7 @@ public sealed partial class DomBridge
 
         // Every element of the page comes this far with every move of the pointer, and few of them can be at the point.
         var rect = GetHitTestRectForElement(element);
-        if (rect.Width <= 0 || rect.Height <= 0 || !shifts.CanCover(rect, x, y))
+        if (rect.Width <= 0 || rect.Height <= 0 || !goesByItself && !shifts.CanCover(rect, x, y))
             return false;
 
         // The two that climb come last, for those that are.

@@ -21,7 +21,8 @@ public sealed partial class DomBridge
     /// </summary>
     private void ResolvePositionAreaValues(DomElement element, Dictionary<string, AnchorInfo> anchorRegistry,
         HashSet<DomElement> scrollContainersNeedingRelative,
-        List<(DomElement element, DomElement oldParent, DomElement newParent)> deferredDomMoves)
+        List<(DomElement element, DomElement oldParent, DomElement newParent)> deferredDomMoves,
+        Dictionary<string, IReadOnlyDictionary<string, string>> positionTryRules)
     {
         if (!IsText(element))
         {
@@ -64,7 +65,10 @@ public sealed partial class DomBridge
                 // unconditional but for a scroll that the engine does not know of; only
                 // that and the not-yet-native residue is baked below.
                 var rect =
-                    IsMvpNativeAnchorBox(element, positionAnchor, cssProps) && !IsScrolledPastFixedBox(anchor, element)
+                    IsMvpNativeAnchorBox(element, positionAnchor, cssProps) &&
+                    !HasCalculatedAnchorFallback(cssProps, positionTryRules) &&
+                    !(NeedsFixedAnchorProjection(element) &&
+                        (IsScrolledPastFixedBox(anchor, element) || TriesAnotherSize(cssProps, positionTryRules)))
                         ? null
                         : ComputePositionAreaRect(
                             element, anchor, positionArea, scrollContainer);
@@ -247,6 +251,7 @@ public sealed partial class DomBridge
                     // neutralize position-area on it (inline wins the cascade) to stop the engine's
                     // placement post-pass from repositioning an already-placed box.
                     BakedInlineStyle(element)["position-area"] = "none";
+                    _placedByBridge?.Add(element);
                 }
             }
         }
@@ -263,7 +268,7 @@ public sealed partial class DomBridge
         // InlineContainingBlocks.
         foreach (var child in SnapshotChildren(element))
             ResolvePositionAreaValues(child, anchorRegistry, scrollContainersNeedingRelative,
-                deferredDomMoves);
+                deferredDomMoves, positionTryRules);
     }
 
     private static readonly string[] BoxEdgeProperties =
@@ -412,6 +417,10 @@ public sealed partial class DomBridge
         // the correct containing-block rect, so the anchored boxes place identically to a
         // relative inline CB. No bridge/engine disagreement remains; both inline-CB cases go
         // native.
+
+        // In the window the engine places all of them, and tries their fallbacks.
+        if (_placedByBridge is not null)
+            return true;
 
         // position-try and anchor()/anchor-size() are out of the MVP subset.
         if (cssProps.ContainsKey("position-try-fallbacks") || cssProps.ContainsKey("position-try"))

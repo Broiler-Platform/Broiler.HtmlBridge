@@ -81,6 +81,7 @@ public class ScrolledPartTests
     [InlineData("<div id=\"c\" style=\"overflow: auto\"><div style=\"position: sticky; top: 0\"></div></div>")]
     [InlineData("<div id=\"c\" style=\"position: absolute\"></div>")]
     [InlineData("<iframe style=\"display: none\"></iframe>")]
+    [InlineData("<div id=\"c\" style=\"anchor-name: --a\"></div>", "document.body.insertAdjacentHTML('beforeend', '<div id=\"a\" style=\"position: fixed; top: anchor(--a top)\"></div>')")]
     [InlineData("", "$('b').addEventListener('wheel', function () { window.x = 1; }); $('b').onscroll = function () { this.title = 'x'; }")]
     [InlineData("", "", "<div id=\"w\" style=\"overflow: hidden\"> @ <p style=\"display: none\">x</p></div>")]
     public void WhenItIsThatSimpleAfterAll(string content, string script = "", string around = "@")

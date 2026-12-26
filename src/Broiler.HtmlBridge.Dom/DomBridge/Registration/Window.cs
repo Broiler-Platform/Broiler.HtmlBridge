@@ -391,7 +391,7 @@ public sealed partial class DomBridge
         {
             realm.DefineAccessor(window, name, (in c) => TryGetFrameWindowForGlobalCall(in c, out var frame)
                 ? c.Realm.GetProperty(frame, name)
-                : JsValue.Number(GetElementScrollOffset(DocumentElement, vertical)), null);
+                : JsValue.Number(GetPageScrollAfterLayout(vertical)), null);
         }
 
         // The window's position on the screen (CSSOM View §4). Zero, and not as a placeholder: the

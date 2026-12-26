@@ -23,6 +23,14 @@ public static partial class DomBridgeUtils
     internal static IEnumerable<DomElement> FlatDescendantsOf(DomElement element) =>
         ElementsUnder(FlatChildrenOf(element), FlatChildrenOf);
 
+    /// <summary>
+    /// The elements of <paramref name="tree"/>, itself included, and of the shadow trees in it, each of which comes before the
+    /// children of its host (DOM §4.8, "shadow-including tree order").
+    /// </summary>
+    internal static IEnumerable<DomElement> ShadowIncludingElementsOf(DomNode tree) =>
+        ElementsUnder(tree is DomElement top ? [top] : tree.ChildNodes, static element =>
+            element.InternalShadowRoot is { } shadowTree ? [.. shadowTree.ChildNodes, .. element.ChildNodes] : element.ChildNodes);
+
     private static IReadOnlyList<DomNode> FlatChildrenOf(DomElement element) =>
         element.InternalShadowRoot is { } tree ? tree.ChildNodes
         : IsSlot(element) && DomSlotting.GetAssignedNodes(element) is { Count: > 0 } assigned ? assigned

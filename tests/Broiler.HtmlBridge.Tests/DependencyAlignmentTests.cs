@@ -721,7 +721,7 @@ public class DependencyAlignmentCssNumericParseTests
     [Theory]
     [InlineData("1e2px")]
     [InlineData("1E2px")]
-    [InlineData("10e1")]
+    [InlineData("10e1px")]
     public void AnExponentLengthStillParses(string fontSize) =>
         Assert.Equal("200", SerializedRectWidthFor(fontSize));
 
@@ -744,22 +744,20 @@ public class DependencyAlignmentCssNumericParseTests
         Assert.Equal("32", SerializedRectWidthFor(fontSize));
 
     /// <summary>
-    /// PRESERVED: the contract the call sites depend on. A plain <c>px</c> length and a bare number
-    /// both parse (the unit check admits <c>CssUnit.Px</c> and <c>CssUnit.None</c>); a percentage
-    /// does not, which the old body enforced with a hand-written <c>'%'</c> guard and the unit check
-    /// now enforces by construction; nor does any other unit; nor does a keyword.
+    /// The bridge uses a cascaded pixel font size to resolve the SVG length. A nonzero
+    /// unitless font size is invalid in standards mode and falls through to the root default.
     /// </summary>
     [Theory]
     [InlineData("10px", "20")]
     [InlineData("10PX", "20")]
-    [InlineData("10", "20")]
+    [InlineData("10", "32")]
     [InlineData(".5px", "1")]
     [InlineData("+10px", "20")]
     [InlineData("50%", "32")]
     [InlineData("10pt", "32")]
     [InlineData("2em", "32")]
     [InlineData("inherit", "32")]
-    public void APixelOrUnitlessValueParsesAndNothingElseDoes(string fontSize, string expectedWidth) =>
+    public void OnlyAPixelFontSizeSuppliesTheLengthBasis(string fontSize, string expectedWidth) =>
         Assert.Equal(expectedWidth, SerializedRectWidthFor(fontSize));
 
     /// <summary>The <c>width</c> attribute of the first <c>&lt;rect&gt;</c> in <paramref name="html"/>.</summary>

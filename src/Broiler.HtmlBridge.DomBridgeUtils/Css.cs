@@ -258,6 +258,12 @@ public static partial class DomBridgeUtils
     internal static bool LinkRelIsAlternate(DomElement element) =>
         string.Equals(element.TagName, "link", StringComparison.OrdinalIgnoreCase) && LinkRelIncludes(element, "alternate");
 
+    /// <summary>Whether <paramref name="element"/>, a <c>&lt;link&gt;</c>, only loads a style sheet, for later:
+    /// <c>rel="preload" as="style"</c>. Not if it is of a type that is none (HTML, "match preload type").</summary>
+    internal static bool LinkPreloadsStyleSheet(DomElement element) =>
+        LinkRelIncludes(element, "preload") && string.Equals(GetAttr(element, "as"), "style", StringComparison.OrdinalIgnoreCase) &&
+        (GetAttr(element, "type") is not { Length: > 0 } type || type.Equals("text/css", StringComparison.OrdinalIgnoreCase));
+
     private static bool LinkRelIncludes(DomElement element, string keyword)
     {
         if (!TryGetAttribute(element, "rel", out var rel) || string.IsNullOrWhiteSpace(rel))
