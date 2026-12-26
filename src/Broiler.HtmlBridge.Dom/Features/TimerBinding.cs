@@ -51,14 +51,16 @@ internal static class TimerBinding
     {
         var realm = call.Realm;
         var frameWindow = call[0].IsFunction ? windows.ResolveCurrentSubWindow() : null;
-        var callback = frameWindow is { } frame ? BindToFrame(realm, windows, frame, call[0]) : call[0];
+        var id = 0;
+        var callback = frameWindow is { } frame ? BindToFrame(realm, windows, frame, call[0], () => loop.ClearInterval(id)) : call[0];
         var thisArg = frameWindow ?? realm.Global;
         JsValue[]? arguments = call.Length > 2 ? call.Arguments[2..].ToArray() : null;
         var delay = ReadDelayMs(in call);
 
-        return JsValue.Number(repeat
+        id = repeat
             ? loop.SetInterval(callback, delay, thisArg, arguments)
-            : loop.SetTimeout(callback, delay, thisArg, arguments));
+            : loop.SetTimeout(callback, delay, thisArg, arguments);
+        return JsValue.Number(id);
     }
 
     // The delay argument (call[1]) in ms; absent / NaN / negative are treated as 0 (the event loop
@@ -141,13 +143,17 @@ internal static class TimerBinding
     /// <paramref name="callback"/>, run in <paramref name="frameWindow"/>'s browsing context while the
     /// document that registered it is still the frame's. See <see cref="BindToRegisteringContext"/>.
     /// </summary>
-    private static JsValue BindToFrame(IJsRealm realm, WindowContextManager windows, JsValue frameWindow, JsValue callback)
+    /// <param name="cancel">Called when it is not: an interval would go on ticking for nobody, and keep the page from settling.</param>
+    private static JsValue BindToFrame(IJsRealm realm, WindowContextManager windows, JsValue frameWindow, JsValue callback, Action? cancel = null)
     {
         var isLive = windows.LivenessOf(frameWindow);
         return realm.NewMethod("callback", (in call) =>
         {
             if (isLive is not null && !isLive())
+            {
+                cancel?.Invoke();
                 return JsValue.Undefined;
+            }
 
             // The queue invokes the callback with its receiver and its arguments -- a timer's own, a rAF
             // timestamp, an IdleDeadline -- and a call frame cannot be captured by the closure below, so the

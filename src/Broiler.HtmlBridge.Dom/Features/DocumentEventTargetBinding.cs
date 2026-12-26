@@ -23,7 +23,7 @@ internal static class DocumentEventTargetBinding
     // Guard before the store, as <see cref="EventTargetBinding"/> does: the document's store is
     // created on demand and a one-argument call must not file an empty one.
     public static JsValue AddEventListener(IDocumentEventTargetHost host, in JsCall call) =>
-        call.Length < 2 ? JsValue.Undefined : EventListenerBinding.AddTo(host.GetEventListeners(host.DocumentNode), in call);
+        call.Length < 2 ? JsValue.Undefined : EventListenerBinding.AddTo(host.GetEventListeners(host.DocumentNode), host.DocumentNode, in call);
 
     public static JsValue RemoveEventListener(IDocumentEventTargetHost host, in JsCall call) =>
         call.Length < 2 ? JsValue.Undefined : EventListenerBinding.RemoveFrom(host.GetEventListeners(host.DocumentNode), in call);

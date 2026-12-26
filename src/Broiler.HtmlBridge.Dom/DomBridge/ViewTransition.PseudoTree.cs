@@ -462,13 +462,13 @@ public sealed partial class DomBridge
     /// into the live document, duplicating author rules (including the <c>::view-transition</c> rules
     /// driving the transition) and re-fetching external resources.
     /// </summary>
-    private DomElement BuildRootViewTransitionSnapshotContent(Dictionary<string, string> rootStyle)
+    private DomElement BuildRootViewTransitionSnapshotContent(DomElement root, Dictionary<string, string> rootStyle)
     {
-        var content = BuildViewTransitionSnapshotContent(DocumentElement, asRootSnapshot: true);
+        var content = BuildViewTransitionSnapshotContent(root, asRootSnapshot: true);
         // The root snapshot captures the viewport, so it paints the canvas background rather than
         // the root box's own — which is usually `transparent`, and would let the ::view-transition
         // background behind the snapshot show through the captured page.
-        InlineStyle(content)["background-color"] = ResolveCapturedCanvasBackground(rootStyle);
+        InlineStyle(content)["background-color"] = ResolveCapturedCanvasBackground(root, rootStyle);
         return content;
     }
 
@@ -477,12 +477,12 @@ public sealed partial class DomBridge
     /// background when it paints one, else the body's (which propagates to the canvas), else the
     /// UA default. A root snapshot must be opaque — it stands in for the whole viewport.
     /// </summary>
-    private string ResolveCapturedCanvasBackground(Dictionary<string, string> rootStyle)
+    private string ResolveCapturedCanvasBackground(DomElement root, Dictionary<string, string> rootStyle)
     {
         if (PaintsBackground(rootStyle.GetValueOrDefault("background-color")) is { } rootBackground)
             return rootBackground;
 
-        foreach (var element in DocumentElement.Descendants().OfType<DomElement>())
+        foreach (var element in root.Descendants().OfType<DomElement>())
         {
             if (!string.Equals(element.TagName, "body", System.StringComparison.OrdinalIgnoreCase))
                 continue;
@@ -534,13 +534,13 @@ public sealed partial class DomBridge
         var rootName = ResolveRootViewTransitionName(rootStyle);
         if (rootName is not null)
         {
-            var (l, t, w, h) = GetBoundingClientRectForDomElement(root, isRoot: true);
+            var (l, t, w, h) = ViewportRectOf(root);
             // Content-less unless the live page provably cannot stand in for this snapshot — see
             // RootSnapshotNeedsContent for the two ways that happens and why cloning it
             // unconditionally was reverted.
             AddNew(rootName, new NamedSnapshot(l, t, w, h,
                 rootStyle.GetValueOrDefault("background-color") ?? "transparent",
-                newRootNeedsContent ? BuildRootViewTransitionSnapshotContent(rootStyle) : null));
+                newRootNeedsContent ? BuildRootViewTransitionSnapshotContent(ResolveRenderSource(root), rootStyle) : null));
             classesByName[rootName] = rootStyle.GetValueOrDefault("view-transition-class") ?? string.Empty;
         }
 
@@ -551,7 +551,7 @@ public sealed partial class DomBridge
             if (name is null || string.Equals(name, rootName, System.StringComparison.Ordinal))
                 continue;
 
-            var (l, t, w, h) = GetBoundingClientRectForDomElement(element, isRoot: false);
+            var (l, t, w, h) = SnapshotRectOf(element);
             AddNew(name, new NamedSnapshot(l, t, w, h,
                 style.GetValueOrDefault("background-color") ?? "transparent",
                 BuildViewTransitionSnapshotContent(element)));

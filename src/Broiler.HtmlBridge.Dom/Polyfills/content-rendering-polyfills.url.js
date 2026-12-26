@@ -1,3 +1,6 @@
+// The helpers in here are this file's own. As globals they were the page's too: a function of its own by the
+// name of one of them, urlFormEncode say, took its place.
+(function() {
 // URL / URLSearchParams — WHATWG URL Standard (https://url.spec.whatwg.org/)
 //
 // Both constructor arguments are USVStrings, so a browser stringifies whatever it is handed:
@@ -294,66 +297,99 @@ function urlSerialize(record) {
         (record.fragment !== null ? '#' + record.fragment : '');
 }
 
-// application/x-www-form-urlencoded: '+' is a space, and a malformed escape is kept verbatim
-// rather than thrown — decodeURIComponent rejects a stray '%', a page's query string does not.
+// A USVString, which is what every name and value here is: half of a surrogate pair, as a field's
+// maxlength leaves of an emoji, is U+FFFD. encodeURIComponent would throw for it. A Symbol is no text
+// and throws, which String() would not.
+function urlText(value) {
+    return `${value}`.toWellFormed();
+}
+
+// application/x-www-form-urlencoded: '+' is a space, a '%' that starts no escape is kept, and bytes
+// that are no UTF-8 are U+FFFD — decodeURIComponent throws for both, a page's query string does not.
+// The regular expressions are kept: a literal is compiled each time that it is evaluated, which took
+// longer than all the rest.
+var URL_ESCAPES = /(?:%[0-9A-Fa-f]{2})+/g;
+var URL_FORM_MARK = /[!'()~]/;
+var URL_FORM_MARKS = /[!'()~]/g;
+
 function urlFormDecode(s) {
-    s = s.replace(/\+/g, ' ');
+    s = s.replaceAll('+', ' ');
     if (s.indexOf('%') === -1) return s;
     try {
         return decodeURIComponent(s);
     } catch (e) {
-        return s;
+        return s.replace(URL_ESCAPES, function(escapes) {
+            return new TextDecoder().decode(new Uint8Array(escapes.substring(1).split('%').map(function(hex) {
+                return parseInt(hex, 16);
+            })));
+        });
     }
 }
 
 function urlFormEncode(s) {
-    return encodeURIComponent(String(s)).replace(/%20/g, '+').replace(/[!'()~*]/g, function(c) {
+    s = encodeURIComponent(s).replaceAll('%20', '+');
+    return !URL_FORM_MARK.test(s) ? s : s.replace(URL_FORM_MARKS, function(c) {
         return '%' + c.charCodeAt(0).toString(16).toUpperCase();
     });
 }
 
-function urlMakeIterator(items) {
+// An iterator over the parameters as they are when it gets to them, not as they were when it was made.
+//
+// Nothing in here makes an array's iterator, which for...of does and a spread does not. Of whichever page
+// makes one the engine keeps all there is until the process ends (JSGenerator.IteratorPrototypes).
+var urlIteratorPrototype = Object.create(Iterator.prototype);
+Object.defineProperty(urlIteratorPrototype, Symbol.toStringTag, { value: 'URLSearchParams Iterator', configurable: true });
+function urlMakeIterator(params, select) {
     var i = 0;
-    var iterator = {
-        next: function() {
-            return i < items.length ? { value: items[i++], done: false } : { value: undefined, done: true };
-        }
+    var iterator = Object.create(urlIteratorPrototype);
+    iterator.next = function() {
+        return i < params._params.length ? { value: select(params._params[i++]), done: false } : { value: undefined, done: true };
     };
-    if (typeof Symbol !== 'undefined' && Symbol.iterator) {
-        iterator[Symbol.iterator] = function() { return this; };
-    }
     return iterator;
 }
 
-function URLSearchParams(init) {
-    this._params = [];
-    this._url = this._url || null;
-    if (init === undefined || init === null) return;
-    if (init instanceof URLSearchParams) {
-        for (var k = 0; k < init._params.length; k++) {
-            this._params.push([init._params[k][0], init._params[k][1]]);
-        }
-        return;
+// What a list of pairs has for one: itself something to iterate over, with a name and a value.
+function urlPairOf(entry) {
+    if (entry === null || typeof entry !== 'object' && typeof entry !== 'function') {
+        throw new TypeError('Failed to construct \'URLSearchParams\': The provided value cannot be converted to a sequence.');
     }
-    if (typeof init === 'object') {
-        if (typeof init.length === 'number') {
-            // A sequence of [name, value] pairs.
-            for (var n = 0; n < init.length; n++) {
-                var pair = init[n];
-                if (!pair || pair.length !== 2) {
-                    throw new TypeError('Failed to construct \'URLSearchParams\': Each entry must have two elements');
-                }
-                this._params.push([String(pair[0]), String(pair[1])]);
-            }
+    var pair = [...entry].map(urlText);
+    if (pair.length !== 2) {
+        throw new TypeError('Failed to construct \'URLSearchParams\': Sequence initializer must only contain pair elements');
+    }
+    return pair;
+}
+
+// The argument is converted as Web IDL has it for "a sequence of pairs, or a record, or a string". An
+// object that can be iterated over is the first: a FormData, a Map, an array, another URLSearchParams.
+// Any other one is a record of its own properties, also when one of those is called `length`. That
+// used to be how a sequence was told, so new URLSearchParams(new FormData(form)) had the FormData's
+// methods for parameters.
+function URLSearchParams(init) {
+    if (!new.target && !(this instanceof URLSearchParams)) {
+        throw new TypeError('Failed to construct \'URLSearchParams\': Please use the \'new\' operator, this DOM object constructor cannot be called as a function.');
+    }
+    // Not to be seen by Object.keys or JSON.stringify, which find nothing in a browser's.
+    Object.defineProperty(this, '_params', { value: [], writable: true });
+    Object.defineProperty(this, '_url', { value: this._url || null, writable: true });
+    if (init === undefined) return;
+    if (init !== null && (typeof init === 'object' || typeof init === 'function')) {
+        var iterate = init[Symbol.iterator];
+        if (init instanceof URLSearchParams && iterate === urlEntries) {
+            this._params = init._params.map(urlCopyPair);
+            return;
+        }
+        if (iterate !== undefined && iterate !== null) {
+            this._params = [...init].map(urlPairOf);
             return;
         }
         var keys = Object.keys(init);
         for (var j = 0; j < keys.length; j++) {
-            this._params.push([keys[j], String(init[keys[j]])]);
+            this._params.push([urlText(keys[j]), urlText(init[keys[j]])]);
         }
         return;
     }
-    var s = String(init);
+    var s = urlText(init);
     if (s.charAt(0) === '?') s = s.substring(1);
     if (s === '') return;
     var pairs = s.split('&');
@@ -368,47 +404,53 @@ function URLSearchParams(init) {
 
 // A URL's searchParams is the same object across reads, and writing through it rewrites the
 // URL's query — `u.searchParams.set('a', 1); String(u)` has to show the change.
-URLSearchParams.prototype._notify = function() {
-    if (!this._url) return;
-    var serialized = this.toString();
-    this._url._record.query = serialized === '' ? null : serialized;
-};
+function urlNotify(params) {
+    if (!params._url) return;
+    var serialized = params.toString();
+    params._url._record.query = serialized === '' ? null : serialized;
+}
+
+// The test for the parameters that has() and delete() mean: a name, and a value if one is given.
+function urlMatcher(name, value) {
+    name = urlText(name);
+    if (value !== undefined) value = urlText(value);
+    return function(p) { return p[0] === name && (value === undefined || p[1] === value); };
+}
+
 URLSearchParams.prototype.get = function(name) {
-    name = String(name);
+    name = urlText(name);
     for (var i = 0; i < this._params.length; i++) {
         if (this._params[i][0] === name) return this._params[i][1];
     }
     return null;
 };
 URLSearchParams.prototype.getAll = function(name) {
-    name = String(name);
-    var r = [];
-    for (var i = 0; i < this._params.length; i++) {
-        if (this._params[i][0] === name) r.push(this._params[i][1]);
-    }
-    return r;
+    return this._params.filter(urlMatcher(name)).map(function(p) { return p[1]; });
 };
-URLSearchParams.prototype.has = function(name) { return this.get(name) !== null; };
+URLSearchParams.prototype.has = function(name, value) {
+    return this._params.some(urlMatcher(name, value));
+};
 URLSearchParams.prototype.set = function(name, value) {
-    name = String(name);
+    name = urlText(name);
+    value = urlText(value);
     var found = false;
     for (var i = 0; i < this._params.length; i++) {
         if (this._params[i][0] === name) {
-            if (!found) { this._params[i][1] = String(value); found = true; }
+            if (!found) { this._params[i][1] = value; found = true; }
             else { this._params.splice(i, 1); i--; }
         }
     }
-    if (!found) this._params.push([name, String(value)]);
-    this._notify();
+    if (!found) this._params.push([name, value]);
+    urlNotify(this);
 };
 URLSearchParams.prototype.append = function(name, value) {
-    this._params.push([String(name), String(value)]);
-    this._notify();
+    this._params.push([urlText(name), urlText(value)]);
+    urlNotify(this);
 };
-URLSearchParams.prototype['delete'] = function(name) {
-    name = String(name);
-    this._params = this._params.filter(function(p) { return p[0] !== name; });
-    this._notify();
+URLSearchParams.prototype['delete'] = function(name, value) {
+    var matches = urlMatcher(name, value);
+    this._params = this._params.filter(function(p) { return !matches(p); });
+    urlNotify(this);
 };
 URLSearchParams.prototype.sort = function() {
     // Stable, by name, comparing code units.
@@ -419,7 +461,7 @@ URLSearchParams.prototype.sort = function() {
         return a[1] - b[1];
     });
     this._params = indexed.map(function(e) { return e[0]; });
-    this._notify();
+    urlNotify(this);
 };
 URLSearchParams.prototype.toString = function() {
     return this._params.map(function(p) {
@@ -431,23 +473,26 @@ URLSearchParams.prototype.forEach = function(cb, thisArg) {
         cb.call(thisArg, this._params[i][1], this._params[i][0], this);
     }
 };
-URLSearchParams.prototype.entries = function() {
-    return urlMakeIterator(this._params.map(function(p) { return [p[0], p[1]]; }));
-};
+function urlCopyPair(p) { return [p[0], p[1]]; }
+function urlEntries() { return urlMakeIterator(this, urlCopyPair); }
+Object.defineProperty(urlEntries, 'name', { value: 'entries', configurable: true });
+URLSearchParams.prototype.entries = urlEntries;
 URLSearchParams.prototype.keys = function() {
-    return urlMakeIterator(this._params.map(function(p) { return p[0]; }));
+    return urlMakeIterator(this, function(p) { return p[0]; });
 };
 URLSearchParams.prototype.values = function() {
-    return urlMakeIterator(this._params.map(function(p) { return p[1]; }));
+    return urlMakeIterator(this, function(p) { return p[1]; });
 };
 Object.defineProperty(URLSearchParams.prototype, 'size', {
     get: function() { return this._params.length; },
     enumerable: true,
     configurable: true
 });
-if (typeof Symbol !== 'undefined' && Symbol.iterator) {
-    URLSearchParams.prototype[Symbol.iterator] = URLSearchParams.prototype.entries;
-}
+Object.defineProperty(URLSearchParams.prototype, Symbol.iterator, {
+    value: urlEntries, writable: true, configurable: true
+});
+// By this name libraries such as axios tell what they are to send.
+Object.defineProperty(URLSearchParams.prototype, Symbol.toStringTag, { value: 'URLSearchParams', configurable: true });
 
 function URL(url, base) {
     if (!(this instanceof URL)) {
@@ -610,3 +655,12 @@ urlDefineAccessor('searchParams', function() {
 
 URL.prototype.toString = function() { return this.href; };
 URL.prototype.toJSON = function() { return this.href; };
+
+// As in a browser, a page can declare either name again, and finds neither among the keys of its window.
+function urlExpose(constructor, length) {
+    Object.defineProperty(constructor, 'length', { value: length, configurable: true });
+    Object.defineProperty(globalThis, constructor.name, { value: constructor, writable: true, configurable: true });
+}
+urlExpose(URL, 1);
+urlExpose(URLSearchParams, 0);
+})();

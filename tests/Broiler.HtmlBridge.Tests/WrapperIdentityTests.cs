@@ -6,8 +6,8 @@ namespace Broiler.HtmlBridge.Tests;
 /// Wrapper identity — that one DOM node has exactly one script object for the life of a document —
 /// asserted from page script, written ahead of the commit that re-typed the registry (45607c6).
 /// <para>
-/// <c>Runtime/JsObjectRegistry.cs</c> is two handle-valued dictionaries keyed on a node's reference
-/// identity plus a reverse <c>ConditionalWeakTable</c> keyed on the wrapper's
+/// <c>Runtime/JsObjectRegistry.cs</c> is two handle-valued weak tables keyed on a node's reference
+/// identity plus a reverse one keyed on the wrapper's
 /// <c>JsValue.ObjectIdentity</c>. (This said the re-type was still to come, and, citing the registry's
 /// own remarks, that the reverse table could not follow it; it did.) Nothing else in this suite notices
 /// when they stop agreeing:
@@ -17,10 +17,9 @@ namespace Broiler.HtmlBridge.Tests;
 /// </para>
 /// <para>
 /// <b>The last two tests are the pair that matters.</b> A wrapper the page still holds must keep naming
-/// its node after the node leaves the tree, which is the only reason the reverse table deliberately
-/// outlives <c>JsObjectRegistry.Remove</c>. The other half of that invariant is that putting the node
-/// back hands the page the object it kept — broken today by one of the two removal routes and not the
-/// other, which is what the skipped test and the one before it say between them.
+/// its node after the node leaves the tree. The other half of that invariant is that putting the node
+/// back hands the page the object it kept, by whichever route the node was removed: <c>innerHTML</c> broke it, and
+/// <c>removeChild</c> did not. <c>RemovedNodeTests</c> has the other routes, and who is told of a removal.
 /// </para>
 /// </summary>
 public class WrapperIdentityTests
@@ -159,8 +158,7 @@ public class WrapperIdentityTests
     public void ANodeTakenOutWithRemoveChildIsTheSameObjectWhenItGoesBack()
     {
         // Detaching a node and re-inserting it is one node throughout, so it is one wrapper throughout;
-        // a clone is a different node and must therefore be a different object. This route leaves the
-        // registry entry alone, which is the whole difference between it and the skipped test below.
+        // a clone is a different node and must therefore be a different object.
         Assert.Equal(
             "detached=true back=true byId=true clone=false",
             Run("""
@@ -178,12 +176,7 @@ public class WrapperIdentityTests
                 """));
     }
 
-    [Fact(Skip = "Known defect: an innerHTML rewrite drops the forward registry entry for every node it " +
-                 "removes (DomBridge/Traversal.cs: SetElementInnerHtml calls " +
-                 "RemoveElementsRecursive, which calls JsObjectRegistry.Remove), so re-inserting a node " +
-                 "the page still holds mints a SECOND wrapper: back/byId answer false while isSameNode " +
-                 "answers true — one node, two wrappers, both named by the reverse table. removeChild " +
-                 "leaves the entry alone, which is why the test above passes and this one does not.")]
+    [Fact]
     public void ANodeTakenOutByAnInnerHtmlRewriteIsTheSameObjectWhenItGoesBack()
     {
         // The other half of the invariant the reverse table exists for. Emptying a container and putting

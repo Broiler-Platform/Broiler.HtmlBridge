@@ -60,7 +60,7 @@ public static partial class DomBridgeUtils
     /// caught.
     /// Retry a bounded number of times, then fall back to a tolerant index walk.
     /// </remarks>
-    internal static List<DomElement> SnapshotChildren(DomElement root)
+    internal static List<DomElement> SnapshotChildren(DomNode root)
     {
         for (var attempt = 0; attempt < 4; attempt++)
         {
@@ -251,13 +251,26 @@ public static partial class DomBridgeUtils
 {
     /// <summary>Whether a <c>&lt;link&gt;</c>'s space-separated <c>rel</c> token list includes
     /// <c>stylesheet</c> (case-insensitive), so only sheet links have their href re-based.</summary>
-    internal static bool LinkRelIsStyleSheet(DomElement element)
+    internal static bool LinkRelIsStyleSheet(DomElement element) => LinkRelIncludes(element, "stylesheet");
+
+    /// <summary>Whether <paramref name="element"/> is a <c>&lt;link&gt;</c> to an alternate: its <c>rel</c> includes
+    /// <c>alternate</c>.</summary>
+    internal static bool LinkRelIsAlternate(DomElement element) =>
+        string.Equals(element.TagName, "link", StringComparison.OrdinalIgnoreCase) && LinkRelIncludes(element, "alternate");
+
+    /// <summary>Whether <paramref name="element"/>, a <c>&lt;link&gt;</c>, only loads a style sheet, for later:
+    /// <c>rel="preload" as="style"</c>. Not if it is of a type that is none (HTML, "match preload type").</summary>
+    internal static bool LinkPreloadsStyleSheet(DomElement element) =>
+        LinkRelIncludes(element, "preload") && string.Equals(GetAttr(element, "as"), "style", StringComparison.OrdinalIgnoreCase) &&
+        (GetAttr(element, "type") is not { Length: > 0 } type || type.Equals("text/css", StringComparison.OrdinalIgnoreCase));
+
+    private static bool LinkRelIncludes(DomElement element, string keyword)
     {
         if (!TryGetAttribute(element, "rel", out var rel) || string.IsNullOrWhiteSpace(rel))
             return false;
 
         foreach (var token in rel.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
-            if (token.Equals("stylesheet", StringComparison.OrdinalIgnoreCase))
+            if (token.Equals(keyword, StringComparison.OrdinalIgnoreCase))
                 return true;
 
         return false;

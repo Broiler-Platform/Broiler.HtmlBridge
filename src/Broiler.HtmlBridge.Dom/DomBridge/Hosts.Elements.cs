@@ -65,19 +65,19 @@ public sealed partial class DomBridge : Dom.Features.IFormAssociationHost
 public sealed partial class DomBridge : Dom.Features.IFormControlHost
 {
     /// <summary>One <c>FileList</c> per file input, cached so <c>input.files === input.files</c>, live over
-    /// the files the user chose for it (DomBridge/FileInputs.cs).</summary>
-    private readonly Dictionary<DomElement, JsValue> _fileLists = [];
+    /// the files the user chose for it (DomBridge/FileInputs.cs). An entry goes with its element.</summary>
+    private readonly ConditionalWeakTable<DomElement, StrongBox<JsValue>> _fileLists = [];
 
     JsValue Dom.Features.IFormControlHost.GetFileList(DomElement element)
     {
         if (_fileLists.TryGetValue(element, out var existing))
-            return existing;
+            return existing.Value;
 
         // DomCollectionBinding.FileList's only overload, which takes the realm and answers a JsValue.
         // A file input never asks the bridge for a script context, so it cannot throw "asked for
         // before the bridge was attached" when there is a realm but no context to hand it.
         var files = Dom.Features.DomCollectionBinding.FileList(Realm, () => ChosenFilesOf(element).Select(static file => file.Object).ToList());
-        _fileLists[element] = files;
+        _fileLists.Add(element, new StrongBox<JsValue>(files));
         return files;
     }
 
@@ -124,6 +124,10 @@ public sealed partial class DomBridge : Dom.Features.IFormControlHost
     bool Dom.Features.IFormControlHost.IsIndeterminate(DomElement input) => IsIndeterminate(input);
 
     void Dom.Features.IFormControlHost.SetIndeterminate(DomElement input, bool value) => SetIndeterminate(input, value);
+
+    bool Dom.Features.IFormControlHost.IsStyleSheetDisabled(DomElement style) => IsStyleSheetDisabled(style);
+
+    void Dom.Features.IFormControlHost.SetStyleSheetDisabled(DomElement style, bool value) => SetStyleSheetDisabledFlag(style, value);
 }
 
 // Explicit IFormSubmitHost implementation for the FormSubmitBinding feature module: form.submit() is an
@@ -547,6 +551,9 @@ public sealed partial class DomBridge : Dom.Features.IInlineStyleHost
     Dictionary<string, string> Dom.Features.IInlineStyleHost.InlineStyle(DomElement element)
         => InlineStyle(element);
 
+    IReadOnlyDictionary<string, string> Dom.Features.IInlineStyleHost.InlineStyleForRead(DomElement element)
+        => InlineStyleForRead(element);
+
     void Dom.Features.IInlineStyleHost.MarkInlineStylePropSetByJs(DomElement element, string property)
         => MarkInlineStylePropSetByJs(element, property);
 
@@ -584,7 +591,7 @@ public sealed partial class DomBridge : Dom.Features.IElementGeometryHost
     double Dom.Features.IElementGeometryHost.GetOffsetTopForDomElement(DomElement element) => GetOffsetTopForDomElement(element);
     double Dom.Features.IElementGeometryHost.GetOffsetLeftForDomElement(DomElement element) => GetOffsetLeftForDomElement(element);
 
-    double? Dom.Features.IElementGeometryHost.GetElementScrollOffset(DomElement element, bool vertical) => GetElementScrollOffset(element, vertical);
+    double? Dom.Features.IElementGeometryHost.GetElementScrollOffset(DomElement element, bool vertical) => GetScrollOffsetAfterLayout(element, vertical);
 
     void Dom.Features.IElementGeometryHost.SetElementScrollOffsetsWithBehavior(DomElement element,
         double? left, double? top, bool relative, bool clamp, string? behavior)
@@ -593,11 +600,9 @@ public sealed partial class DomBridge : Dom.Features.IElementGeometryHost
     DomElement? Dom.Features.IElementGeometryHost.GetOffsetParentForDomElement(DomElement element) => GetOffsetParentForDomElement(element);
     DomElement? Dom.Features.IElementGeometryHost.GetScrollParentForDomElement(DomElement element) => GetScrollParentForDomElement(element);
 
-    (double Left, double Top, double Width, double Height) Dom.Features.IElementGeometryHost.GetBoundingClientRectForDomElement(DomElement element, bool isRoot)
-        => GetBoundingClientRectForDomElement(element, isRoot);
+    (double Left, double Top, double Width, double Height) Dom.Features.IElementGeometryHost.ClientRectOf(DomElement element) => ClientRectOf(element);
 
-    IReadOnlyList<(double Left, double Top, double Width, double Height)> Dom.Features.IElementGeometryHost.GetClientRectsForDomElement(DomElement element, bool isRoot)
-        => GetClientRectsForDomElement(element, isRoot);
+    IReadOnlyList<(double Left, double Top, double Width, double Height)> Dom.Features.IElementGeometryHost.ClientRectsOf(DomElement element) => ClientRectsOf(element);
 
     /// <summary>
     /// <c>scrollIntoView</c>'s argument, which is a dictionary, a boolean, or nothing at all: which is the

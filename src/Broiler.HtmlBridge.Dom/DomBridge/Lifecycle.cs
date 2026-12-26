@@ -59,6 +59,7 @@ public sealed partial class DomBridge : IDisposable
         // the host's to dispose (see the realm partial below and IJsRealmAdoption).
         _realm?.Dispose();
         _realm = null;
+        _proxyBuiltIns = null;
         _jsContext = null;
 
 
@@ -114,8 +115,11 @@ public sealed partial class DomBridge : IDisposable
         ResetPointerCapture();
         ResetPopovers();
         ResetInertness();
+        _changedSlots.Clear();
         ResetAutofocus();
+        _preferredSheetSets.Clear();
         ResetScrollSteps();
+        ForgetScrolledBoxes();
         ResetSessionHistories();
 
         _messaging.ClearPorts();
@@ -297,11 +301,6 @@ public sealed partial class DomBridge
         ThrowIfDisposed();
         if (_realm is not { } realm) return;
 
-        // Building a frame's window is what runs that frame's scripts, so every same-origin frame's
-        // is built eagerly here, before load fires, rather than left until a page happens to read
-        // `frames`.
-        _subWindows.BuildSameOriginFrameWindows(_document);
-
         // Parsing is over by the time this runs — every synchronous script has executed — so the
         // document is "interactive" before DOMContentLoaded is dispatched, and "complete" once the
         // sub-resources are accounted for and `load` is about to fire.
@@ -318,8 +317,8 @@ public sealed partial class DomBridge
         {
             // Stylesheet links first: HTML blocks the document's load event on its render-blocking
             // sheets, so by the time anything below runs their `load` events have already fired.
-            FireDescendantStylesheetLinkLoads(htmlEl);
-            FireDescendantOnloads(htmlEl);
+            LoadLinksOf(_document);
+            LoadFramesOf(_document);
             FireInlineSvgRootLoads(htmlEl);
         }
 

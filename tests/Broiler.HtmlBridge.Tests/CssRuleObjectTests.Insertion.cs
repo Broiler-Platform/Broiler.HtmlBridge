@@ -249,12 +249,12 @@ public partial class CssRuleObjectTests
     }
 
     [Fact]
-    public void Characterization_AClonedSheetHasTheInsertedRulesAndHidesTheNestedOnesToo()
+    public void AClonedSheetHasTheRulesOfItsTextOnly()
     {
-        // The clone's list holds the same rule objects. Chromium answers source=3 clone=2: a cloned <style>
-        // has the rules of its text only.
+        // As in Chromium. This used to answer source=3 clone=3: the clone's list was a copy of the source's, with
+        // the rule that the script has inserted there.
         Assert.Equal(
-            "source=3 clone=3",
+            "source=3 clone=2",
             RunNested("""
                 var s = sheetOf('mapped');
                 s.insertRule('.n { .inner { color: rgb(4, 5, 6); } }', 0);
@@ -355,12 +355,12 @@ public partial class CssRuleObjectTests
     [Fact]
     public void Characterization_ANestedInsertLivesOnlyOnTheRuleObjectItWasMadeThrough()
     {
-        // Unchanged by the builder swap. Rule objects are rebuilt each time sheet.cssRules is read, and a
-        // nested list insert changes only that object's list, not the parsed model the sheet rebuilds
-        // from (so it is never rendered either). Chromium answers held=2 reread=2 identity=true: a rule
-        // object is the same object on every read, and CSSGroupingRule.insertRule changes the rule.
+        // A nested list insert changes only that object's list, not the parsed model, so the rule does not
+        // apply and is not rendered. The page finds it again each time, as a rule has one object. Chromium
+        // answers the same with m.insertRule: CSSGroupingRule.insertRule changes the rule, and so applies.
+        // This used to answer reread=1 identity=false.
         Assert.Equal(
-            "held=2 reread=1 identity=false",
+            "held=2 reread=2 identity=true",
             Run("""
                 (function () {
                   var s = sheet('@media screen { .a { color: red; } }');

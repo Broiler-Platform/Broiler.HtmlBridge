@@ -59,7 +59,7 @@ internal static class IframeElementBinding
     private static JsValue GetContentDocument(IIframeElementHost host, DomElement element)
     {
         // Cross-origin iframes return null for contentDocument (same-origin policy)
-        if (host.IsCurrentIframeCrossOrigin(element))
+        if (host.IsInGoneDocument(element) || host.IsCurrentIframeCrossOrigin(element))
             return JsValue.Null;
         // Non-HTML resources get a minimal empty sub-document (no parsed fallback content)
         return host.GetOrCreateSubDocument(element);
@@ -69,7 +69,7 @@ internal static class IframeElementBinding
     // be posted to and navigated, and whose document cannot be read. It was null across origins, so a
     // page could not start a conversation with a frame of another origin, only answer one.
     private static JsValue GetContentWindow(IIframeElementHost host, DomElement element) =>
-        host.WindowAsSeen(element);
+        host.IsInGoneDocument(element) ? JsValue.Null : host.WindowAsSeen(element);
 
     // src / srcdoc setter — writes the content attribute and reloads the frame (invalidate cached
     // sub-document, clear the fired-onload latch, fire onload for the new resource).
@@ -78,6 +78,9 @@ internal static class IframeElementBinding
         // The realm's ToString, not the handle's: `frame.src = url` is the observable ECMAScript
         // coercion, and a page assigning a URL object or a template literal wrapper depends on it.
         DomBridgeUtils.SetAttr(element, attribute, call.Length > 0 ? call.Realm.ToJsString(call[0]) : string.Empty);
+        if (host.IsSourceFramedInItself(element))
+            return JsValue.Undefined;
+
         // Invalidate cached sub-document when the frame source changes
         host.InvalidateCachedSubDocument(element);
         host.ClearOnloadFired(element);

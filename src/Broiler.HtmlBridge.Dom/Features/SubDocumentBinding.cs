@@ -402,7 +402,7 @@ internal sealed partial class SubDocumentBinding(ISubDocumentHost host)
     private JsValue GetElementById(DomNode docRoot, in JsCall call)
     {
         var id = call.Length > 0 ? call.Realm.ToJsString(call[0]) : string.Empty;
-        var found = DomBridgeUtils.FindInSubTree(docRoot, el => el.Id == id);
+        var found = DomBridgeUtils.FindElementById(docRoot, id);
         return found != null ? _host.ToJsObject(found) : JsValue.Null;
     }
 

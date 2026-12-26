@@ -134,11 +134,15 @@ public sealed partial class DomBridge
         };
 
         if (changesSheets)
+        {
+            OnStyleSheetsChanged(record);
             ClearComputedPropsCache();
+            _scrollsInDoubt = true;
+        }
 
         static bool HoldsStyleSheetOwner(IReadOnlyList<DomNode>? nodes) =>
             nodes is not null &&
-            nodes.OfType<DomElement>().Any(node => IsStyleSheetOwner(node) || node.Descendants().OfType<DomElement>().Any(IsStyleSheetOwner));
+            nodes.OfType<DomElement>().Any(static node => ShadowIncludingElementsOf(node).Any(static element => IsStyleSheetOwner(element) || IsDefaultStyle(element)));
     }
 
     // ------------------------------------------------------------------
@@ -242,9 +246,9 @@ public sealed partial class DomBridge
     {
         foreach (var element in CollectStyleSheetCandidatesInTree(root))
         {
-            // A disabled sheet (CSSOM CSSStyleSheet.disabled, or a <link disabled> content
-            // attribute) does not contribute to the cascade — CSSOM §2.3.
-            if (IsStyleSheetDisabled(element))
+            // A sheet that is off, because it is disabled or in another set than the preferred one, does
+            // not contribute to the cascade — CSSOM §2.3.
+            if (!IsStyleSheetOn(element))
                 continue;
 
             styleElements.Add(element);
@@ -252,16 +256,16 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// The tree walk behind <see cref="CollectStyleElementsInTree"/>, without the disabled filter:
+    /// The tree walk behind <see cref="CollectStyleElementsInTree"/>, without the filter for those that are on:
     /// every <c>&lt;style&gt;</c> and external-stylesheet <c>&lt;link&gt;</c> in the tree, in
     /// document order.
     /// </summary>
     /// <remarks>
     /// Split out so the walk can be cached per document root (see
-    /// <c>DomBridge.GetStyleSheetCandidates</c>) while the disabled filter stays live. The split is
+    /// <c>DomBridge.GetStyleSheetCandidates</c>) while that filter stays live. The split is
     /// exactly where the cache can be keyed on <see cref="DomDocument.Version"/>: what this returns
     /// depends only on the tree and on element attributes, both of which bump that counter.
-    /// <c>disabled</c> does not — <see cref="IsStyleSheetDisabled"/> also honours the CSSOM
+    /// Whether a sheet is on does not — <see cref="IsStyleSheetDisabled"/> also honours the CSSOM
     /// <c>CSSStyleSheet.disabled</c> override, which is set on bridge-side state and never touches
     /// the DOM — so it must be re-evaluated on every call and cannot be baked into the cache.
     /// </remarks>
@@ -308,12 +312,17 @@ public sealed partial class DomBridge
         return candidates;
     }
 
+    // What a computed style is built with, taken from the realm before a script of the page can replace it.
+    private Dom.Features.ProxyBuiltIns? _proxyBuiltIns;
+
     // The getComputedStyle result object is built by the StyleDeclarationBinding
     // feature module; the bridge still produces the engine-cascaded computed map here. The name keeps
     // saying "object" because that is what it builds — the JSEAL handle is over the realm's own object,
     // and both host contracts that reach this (IComputedStyleHost, ISubWindowHost) name it that way.
     private JsValue BuildComputedStyleObject(DomElement? element, string? pseudoElement = null)
     {
+        // getComputedStyle(e, null) asks for the style of the element itself, and comes here with the text "null".
+        pseudoElement = CssStyleEngine.NormalizePseudoElement(pseudoElement);
         var map = BuildComputedStyleMap(element, pseudoElement);
         // `overlay` (CSS Position 4) is UA-controlled — it is not in the author cascade, so the
         // engine map never carries it. Surface its computed value for getComputedStyle here (copying
@@ -328,7 +337,7 @@ public sealed partial class DomBridge
             ApplyUserAgentDefaultsToComputedStyle(element, map);
         }
 
-        return Dom.Features.StyleDeclarationBinding.BuildComputedDeclaration(Realm, map);
+        return Dom.Features.StyleDeclarationBinding.BuildComputedDeclaration(Realm, _proxyBuiltIns!, map);
     }
 
     private Dictionary<string, string> BuildComputedStyleMap(DomElement? element, string? pseudoElement = null)
@@ -384,51 +393,55 @@ public sealed partial class DomBridge
         if (string.Equals(styleEl.TagName, "link", StringComparison.OrdinalIgnoreCase) &&
             cssText.Length == 0 &&
             TryGetAttribute(styleEl, "href", out var href) &&
-            !string.IsNullOrEmpty(href) &&
-            IsExternalStyleAllowedByCsp(styleEl, href))
-        {
-            if (StyleSheetStateFor(styleEl).FetchedCss.TryGet(out var cachedCss) && cachedCss is string cachedStr)
-            {
-                cssText.Append(cachedStr);
-            }
-            else
-            {
-                try
-                {
-                    // Resolved against the document base URL first, then through the data:-aware
-                    // seam rather than the loader directly.
-                    //
-                    // The resolution is what makes a linked sheet reach the CSSOM at all. The
-                    // loader takes absolute URLs only (ResourceLoader.LoadTextDirect returns null
-                    // for anything else), so passing the raw content attribute meant every
-                    // *relative* href — the ordinary case — fetched nothing: the sheet's rules
-                    // reached neither cssRules nor getComputedStyle, on file: and http(s) alike,
-                    // while the renderer, which resolves the link itself, painted them. Paint and
-                    // CSSOM had two different stylesheet sets and only paint had the linked one.
-                    //
-                    // The data: seam matters separately: a <link rel="stylesheet"
-                    // href="data:text/css,…"> carries its own sheet and never goes on the wire.
-                    // The loader only dispatches file/http(s), so a data: href fetched as an
-                    // ordinary URL came back empty and the sheet — the whole sheet, for a link a
-                    // script builds at run time — silently did not apply.
-                    var sheetUrl = LinkedStyleSheetUrl(styleEl, href);
-                    var fetchedCss = FetchStyleSheetText(sheetUrl, LinkStyleSheetRequest(styleEl));
-                    if (!string.IsNullOrEmpty(fetchedCss))
-                    {
-                        var state = StyleSheetStateFor(styleEl);
-                        state.FetchedCssIsCrossOrigin = !IsLinkedStyleSheetOriginClean(styleEl, sheetUrl);
-                        state.FetchedCss.Set(fetchedCss);
-                        cssText.Append(fetchedCss);
-                    }
-                }
-                catch
-                {
-                    // Ignore stylesheet fetch failures in computed-style building.
-                }
-            }
-        }
+            !string.IsNullOrEmpty(href))
+            return LinkedStyleSheetText(styleEl, href, StyleSheetStateFor(styleEl));
 
         return cssText.ToString();
+    }
+
+    /// <summary>
+    /// The text of the sheet that <paramref name="link"/> has, or has had, from <paramref name="href"/>. It is loaded when it is
+    /// first asked for. <paramref name="state"/> is that of the sheet, and keeps the text and whether the page may read it.
+    /// </summary>
+    private string LinkedStyleSheetText(DomElement link, string href, StyleSheetRuntimeState state)
+    {
+        if (!IsExternalStyleAllowedByCsp(link, href))
+            return string.Empty;
+        if (state.FetchedCss.TryGet(out var cachedCss) && cachedCss is string cachedStr)
+            return cachedStr;
+
+        try
+        {
+            // Resolved against the document base URL first, then through the data:-aware
+            // seam rather than the loader directly.
+            //
+            // The resolution is what makes a linked sheet reach the CSSOM at all. The
+            // loader takes absolute URLs only (ResourceLoader.LoadTextDirect returns null
+            // for anything else), so passing the raw content attribute meant every
+            // *relative* href — the ordinary case — fetched nothing: the sheet's rules
+            // reached neither cssRules nor getComputedStyle, on file: and http(s) alike,
+            // while the renderer, which resolves the link itself, painted them. Paint and
+            // CSSOM had two different stylesheet sets and only paint had the linked one.
+            //
+            // The data: seam matters separately: a <link rel="stylesheet"
+            // href="data:text/css,…"> carries its own sheet and never goes on the wire.
+            // The loader only dispatches file/http(s), so a data: href fetched as an
+            // ordinary URL came back empty and the sheet — the whole sheet, for a link a
+            // script builds at run time — silently did not apply.
+            var sheetUrl = LinkedStyleSheetUrl(link, href);
+            var fetchedCss = FetchStyleSheetText(sheetUrl, LinkStyleSheetRequest(link));
+            if (string.IsNullOrEmpty(fetchedCss))
+                return string.Empty;
+
+            state.FetchedCssIsCrossOrigin = !IsLinkedStyleSheetOriginClean(link, sheetUrl);
+            state.FetchedCss.Set(fetchedCss);
+            return fetchedCss;
+        }
+        catch
+        {
+            // Ignore stylesheet fetch failures in computed-style building.
+            return string.Empty;
+        }
     }
 
     /// <summary>
@@ -474,9 +487,10 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Puts the user-agent stylesheet's <c>display</c> into a <c>getComputedStyle</c> map, and the
+    /// Puts the user-agent stylesheet's <c>display</c> into a <c>getComputedStyle</c> map, the
     /// <c>direction</c> the element has from its <c>dir</c> attribute or from what it is in
-    /// (<see cref="IsRightToLeft"/>).
+    /// (<see cref="IsRightToLeft"/>), its <c>overflow</c> (<see cref="UsedOverflowOf"/>) and the limits of the size
+    /// of a modal dialog.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -496,6 +510,12 @@ public sealed partial class DomBridge
     /// with the explicit-<c>inherit</c> fold and the UA seed already applied, and it is memoised per
     /// element. So an author or inline <c>display</c> still wins — the seed is non-clobbering — and
     /// the two paths cannot answer differently about what an element's display is.
+    /// </para>
+    /// <para>
+    /// <b>Scripts look for the box that scrolls an element by <c>overflow-x</c> and <c>overflow-y</c></b>, and went past
+    /// it. The engine's map knows of no modal dialog, popover, text area, list box or table, and that of Broiler.CSS
+    /// 0.1.0-preview.20 has <c>visible</c> on both axes of a box with <c>overflow: auto</c>. They are answered with
+    /// what the box does, by all five names.
     /// </para>
     /// </remarks>
     private void ApplyUserAgentDefaultsToComputedStyle(DomElement element, Dictionary<string, string> map)
@@ -520,7 +540,33 @@ public sealed partial class DomBridge
                 }
             }
         }
+
+        var (overflowX, overflowY) = UsedOverflowOf(element, computedProps);
+        map["overflow"] = OverflowOfBoth(overflowX, overflowY);
+        SetOnAxes("overflow-x", overflowX, "overflow-y", overflowY, "overflow-inline", "overflow-block");
+
+        // dialog:modal { max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em) }
+        if (IsModalDialog(element))
+        {
+            var limit = FormattableString.Invariant($"calc(100% - {6 + 2 * ResolveFontSizeForElement(element):G6}px)");
+            SetOnAxes(
+                "max-width", computedProps.ContainsKey("max-width") ? map["max-width"] : limit,
+                "max-height", computedProps.ContainsKey("max-height") ? map["max-height"] : limit,
+                "max-inline-size", "max-block-size");
+        }
+
+        void SetOnAxes(string x, string valueX, string y, string valueY, string inline, string block)
+        {
+            var isVertical = CssWritingMode.IsVertical(map.GetValueOrDefault("writing-mode"));
+            map[x] = valueX;
+            map[y] = valueY;
+            map[inline] = isVertical ? valueY : valueX;
+            map[block] = isVertical ? valueX : valueY;
+        }
     }
+
+    /// <summary>The value of the <c>overflow</c> shorthand for a box with <paramref name="x"/> and <paramref name="y"/> on its axes.</summary>
+    private static string OverflowOfBoth(string x, string y) => x == y ? x : $"{x} {y}";
 
     /// <summary>
     /// Whether the <c>direction</c> <paramref name="element"/> computes to is <c>rtl</c>: what it declares, else
@@ -570,7 +616,7 @@ public sealed partial class DomBridge
         // taken for an unknown document's, whose viewport is 0x0.
         docRoot = ResolveRenderSource(docRoot);
 
-        if (ReferenceEquals(docRoot, DocumentElement) ||
+        if (IsRootOfPage(docRoot) ||
             string.Equals(docRoot.TagName, "#document", StringComparison.OrdinalIgnoreCase))
             return (_viewportWidth, _viewportHeight);
 
@@ -663,14 +709,14 @@ public sealed partial class DomBridge
     /// <c>view-transition-group</c> values — which are read from the raw author rules here rather than
     /// through computed style — routinely live in a linked stylesheet (the WPT
     /// <c>css-view-transitions-2 nested</c> tests keep the entire pseudo tree styling in
-    /// <c>resources/*.css</c>). A disabled sheet contributes nothing (CSSOM §2.3).</summary>
+    /// <c>resources/*.css</c>). A sheet that is off contributes nothing (CSSOM §2.3).</summary>
     private IEnumerable<(string SelectorText, CssDeclarationBlock Declarations)> EnumerateAuthorStyleRules(DomElement root)
     {
         foreach (var styleEl in root.Descendants().OfType<DomElement>())
         {
             if (!(styleEl.TagName.Equals("style", System.StringComparison.OrdinalIgnoreCase)
                     || IsExternalStylesheet(styleEl))
-                || IsStyleSheetDisabled(styleEl))
+                || !IsStyleSheetOn(styleEl))
                 continue;
 
             var source = GetStyleElementSourceText(styleEl);

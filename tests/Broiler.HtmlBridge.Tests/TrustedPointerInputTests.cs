@@ -250,13 +250,21 @@ public class TrustedPointerInputTests
 /// A layout view that places each element with an <c>id</c> where a test declares it, in the page's
 /// coordinates -- a frame's elements too: it walks into a frame's document through the content-document
 /// resolver, as the engine lays a frame's document out in place inside its element. An element with a border
-/// has what is inside that declared as well, as <c>id:inside</c>.
+/// has what is inside that declared as well, as <c>id:inside</c>. One with a <c>hidden</c> attribute has the box that the
+/// engine gives it: at the corner of the page, without a width, and as high as the page is before it; and what is in it
+/// has an empty one there.
 /// </summary>
 internal sealed class DeclaredFrameLayoutView(IReadOnlyDictionary<string, System.Drawing.RectangleF> borderBoxesById)
     : Broiler.Layout.ILayoutView
 {
-    /// <summary>Called for each layout, by a test that counts them.</summary>
-    internal Action? LaidOut { get; init; }
+    /// <summary>Called for each layout with the document, by a test that counts them.</summary>
+    internal Action<Broiler.Dom.DomDocument>? LaidOut { get; init; }
+
+    /// <summary>
+    /// Adds to the box of an element, by its id, what the engine says of it besides: how it sticks to the window, and where
+    /// it goes with its anchor.
+    /// </summary>
+    internal Func<string, Broiler.Layout.BoxGeometry, Broiler.Layout.BoxGeometry>? Says { get; init; }
 
     public IReadOnlyDictionary<Broiler.Dom.DomElement, Broiler.Layout.BoxGeometry> GetGeometry(
         Broiler.Dom.DomDocument document,
@@ -264,9 +272,9 @@ internal sealed class DeclaredFrameLayoutView(IReadOnlyDictionary<string, System
         string baseUrl,
         Func<Broiler.Dom.DomElement, Broiler.Dom.DomDocument?>? contentDocumentResolver = null)
     {
-        LaidOut?.Invoke();
+        LaidOut?.Invoke(document);
         var geometry = new Dictionary<Broiler.Dom.DomElement, Broiler.Layout.BoxGeometry>(ReferenceEqualityComparer.Instance);
-        Collect(document, geometry, contentDocumentResolver, depth: 0);
+        Collect(document, geometry, contentDocumentResolver, depth: 0, displayed: true);
         return geometry;
     }
 
@@ -278,20 +286,25 @@ internal sealed class DeclaredFrameLayoutView(IReadOnlyDictionary<string, System
         Broiler.Dom.DomNode node,
         Dictionary<Broiler.Dom.DomElement, Broiler.Layout.BoxGeometry> geometry,
         Func<Broiler.Dom.DomElement, Broiler.Dom.DomDocument?>? contentDocumentResolver,
-        int depth)
+        int depth,
+        bool displayed)
     {
         foreach (var element in node.ChildElements)
         {
+            var hidden = element.GetAttributeByQualifiedName("hidden") is not null;
             if (element.GetAttributeByQualifiedName("id") is { } id && borderBoxesById.TryGetValue(id, out var box))
             {
                 var inside = borderBoxesById.GetValueOrDefault(id + ":inside", box);
-                geometry[element] = new Broiler.Layout.BoxGeometry(box, inside, inside);
+                if (hidden || !displayed)
+                    box = inside = new System.Drawing.RectangleF(0, 0, 0, displayed ? box.Y : 0);
+                var said = new Broiler.Layout.BoxGeometry(box, inside, inside);
+                geometry[element] = Says?.Invoke(id, said) ?? said;
             }
 
             if (depth < 4 && contentDocumentResolver?.Invoke(element) is { } content)
-                Collect(content, geometry, contentDocumentResolver, depth + 1);
+                Collect(content, geometry, contentDocumentResolver, depth + 1, displayed && !hidden);
 
-            Collect(element, geometry, contentDocumentResolver, depth);
+            Collect(element, geometry, contentDocumentResolver, depth, displayed && !hidden);
         }
     }
 }

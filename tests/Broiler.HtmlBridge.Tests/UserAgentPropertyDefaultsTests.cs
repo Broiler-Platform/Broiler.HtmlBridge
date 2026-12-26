@@ -44,6 +44,22 @@ public class UserAgentPropertyDefaultsTests
         Assert.Equal("pre-wrap", ws);
     }
 
+    /// <summary>
+    /// Many pages ask for the style of the element itself with a <c>null</c> for the pseudo-element. They got it
+    /// without what the user agent's sheet and the <c>dir</c> attribute give the element.
+    /// </summary>
+    [Theory]
+    [InlineData("null")]
+    [InlineData("undefined")]
+    [InlineData("''")]
+    public void GetComputedStyle_TakesNullForTheElementItself(string pseudoElement)
+    {
+        var page = "<!DOCTYPE html><html><body><div id=\"target\" dir=\"rtl\">test</div><div id=\"out\"></div></body></html>";
+        var style = $"getComputedStyle(document.getElementById('target'), {pseudoElement})";
+
+        Assert.Equal("block rtl", RunScript(page, $"{style}.display + ' ' + {style}.direction"));
+    }
+
     [Fact]
     public void GetComputedStyle_AuthorStyleOverridesDefaults()
     {

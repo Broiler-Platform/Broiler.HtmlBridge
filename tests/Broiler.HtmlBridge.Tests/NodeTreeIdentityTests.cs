@@ -8,8 +8,8 @@ namespace Broiler.HtmlBridge.Tests;
 /// four are read through, asserted from page script.
 /// <para>
 /// One DOM node has exactly one JavaScript object for the life of a document, and the tables that
-/// guarantee it are <c>JsObjectRegistry</c>'s: a node→wrapper dictionary of handles and a wrapper→node
-/// table weakly keyed on <c>JsValue.ObjectIdentity</c>. Every operation here reaches one or both —
+/// guarantee it are <c>JsObjectRegistry</c>'s: a node→wrapper table of handles and a wrapper→node
+/// table keyed on <c>JsValue.ObjectIdentity</c>, both weak. Every operation here reaches one or both —
 /// <c>contains</c> and <c>compareDocumentPosition</c> resolve their argument through the reverse map,
 /// <c>parentNode</c> mints its answer through the forward one, as <c>getRootNode</c> does for every root but
 /// the main document, whose handle it answers directly. These tests were

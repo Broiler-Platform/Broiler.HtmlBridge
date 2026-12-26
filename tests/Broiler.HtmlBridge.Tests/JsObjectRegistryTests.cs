@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Broiler.Dom;
 using Broiler.HtmlBridge.Dom.Runtime;
 using Broiler.JSeal;
@@ -40,17 +41,60 @@ public class JsObjectRegistryTests
         Assert.False(registry.TryGet(b, out _));
     }
 
+    /// <summary>A wrapper that no script holds is still the node's when it is asked for again: what the page has stored there is not lost.</summary>
     [Fact]
-    public void RemoveDropsTheWrapper()
+    public void AWrapperLivesAsLongAsItsNode()
     {
         using var realm = TestRealm.Create();
         var node = new DomDocument().CreateElement("div");
         var registry = new JsObjectRegistry();
-        registry.Set(node, realm.NewObject());
+        SetMarked(registry, realm, node);
 
-        Assert.True(registry.Remove(node));
-        Assert.False(registry.TryGet(node, out _));
-        Assert.False(registry.Remove(node)); // idempotent
+        Collect();
+
+        Assert.True(registry.TryGet(node, out var found));
+        Assert.Equal("kept", realm.GetProperty(found, "mark").AsString);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void SetMarked(JsObjectRegistry registry, IJsRealm realm, DomNode node)
+        {
+            var wrapper = realm.NewObject();
+            realm.SetProperty(wrapper, "mark", JsValue.String("kept"));
+            registry.Set(node, wrapper);
+        }
+    }
+
+    /// <summary>The two know each other, and that holds neither: when nobody else has one of them, both go.</summary>
+    [Fact]
+    public void ANodeAndItsWrapperGoTogether()
+    {
+        using var realm = TestRealm.Create();
+        var registry = new JsObjectRegistry();
+        var nodes = Enumerable.Range(0, 10).Select(_ => SetOne(registry, realm)).ToArray();
+
+        Collect();
+
+        Assert.InRange(nodes.Count(static node => node.IsAlive), 0, 1);
+        Assert.InRange(registry.Entries.Count(), 0, 1);
+        GC.KeepAlive(registry);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static WeakReference SetOne(JsObjectRegistry registry, IJsRealm realm)
+        {
+            var node = new DomDocument().CreateElement("div");
+            registry.Set(node, realm.NewObject());
+            registry.SetDocument(node, realm.NewObject());
+            return new WeakReference(node);
+        }
+    }
+
+    private static void Collect()
+    {
+        for (var i = 0; i < 3; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
     }
 
     [Fact]

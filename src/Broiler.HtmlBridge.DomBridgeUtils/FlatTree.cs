@@ -23,6 +23,14 @@ public static partial class DomBridgeUtils
     internal static IEnumerable<DomElement> FlatDescendantsOf(DomElement element) =>
         ElementsUnder(FlatChildrenOf(element), FlatChildrenOf);
 
+    /// <summary>
+    /// The elements of <paramref name="tree"/>, itself included, and of the shadow trees in it, each of which comes before the
+    /// children of its host (DOM §4.8, "shadow-including tree order").
+    /// </summary>
+    internal static IEnumerable<DomElement> ShadowIncludingElementsOf(DomNode tree) =>
+        ElementsUnder(tree is DomElement top ? [top] : tree.ChildNodes, static element =>
+            element.InternalShadowRoot is { } shadowTree ? [.. shadowTree.ChildNodes, .. element.ChildNodes] : element.ChildNodes);
+
     private static IReadOnlyList<DomNode> FlatChildrenOf(DomElement element) =>
         element.InternalShadowRoot is { } tree ? tree.ChildNodes
         : IsSlot(element) && DomSlotting.GetAssignedNodes(element) is { Count: > 0 } assigned ? assigned
@@ -95,6 +103,48 @@ public static partial class DomBridgeUtils
     /// <summary>Whether <paramref name="element"/> is a <c>&lt;slot&gt;</c>.</summary>
     internal static bool IsSlot(DomElement element) => element.LocalName.Equals("slot", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Whether <paramref name="node"/> can be in a slot: an element or a text (DOM §4.2.2.2, "slottable").</summary>
+    internal static bool IsSlottable(DomNode node) => node is DomElement or DomText;
+
+    /// <summary>The name of the slot that <paramref name="node"/> is to be in. A text is to be in the one without a name.</summary>
+    internal static string SlotNameOf(DomNode node) =>
+        node is DomElement element && TryGetAttribute(element, "slot", out var name) ? name : string.Empty;
+
+    /// <summary>The slots of <paramref name="tree"/> with their names, in tree order.</summary>
+    internal static IEnumerable<(string Name, DomElement Slot)> SlotsOf(DomShadowRoot tree) =>
+        tree.Descendants().OfType<DomElement>().Where(IsSlot).Select(static slot => (TryGetAttribute(slot, "name", out var name) ? name : string.Empty, slot));
+
+    /// <summary>
+    /// The slot of <paramref name="tree"/> that gets what is to be in <paramref name="name"/>: the first one with that
+    /// name, or null. A tree whose slots a script fills itself (<c>slotAssignment: "manual"</c>) has none.
+    /// </summary>
+    internal static DomElement? SlotNamed(DomShadowRoot tree, string name) =>
+        tree.SlotAssignment == DomSlotAssignmentMode.Manual ? null : SlotsOf(tree).FirstOrDefault(slot => slot.Name == name).Slot;
+
+    /// <summary>The slot that <paramref name="node"/> is assigned to (DOM §4.2.2.3, "find a slot"), or null.</summary>
+    internal static DomElement? AssignedSlotOf(DomNode node) =>
+        IsSlottable(node) && node.ParentNode is DomElement { InternalShadowRoot: { } tree } ? SlotNamed(tree, SlotNameOf(node)) : null;
+
+    /// <summary>
+    /// What is assigned to <paramref name="slot"/> (DOM §4.2.2.3, "find slottables"); or, <paramref name="flatten"/>ed, what
+    /// it shows: its own children when nothing is assigned, and for a slot of a shadow tree among them what that shows.
+    /// </summary>
+    internal static IReadOnlyList<DomNode> AssignedNodesOf(DomElement slot, bool flatten = false)
+    {
+        if (slot.GetRootNode() is not DomShadowRoot tree)
+            return [];
+
+        var name = TryGetAttribute(slot, "name", out var given) ? given : string.Empty;
+        List<DomNode> assigned = ReferenceEquals(SlotNamed(tree, name), slot)
+            ? [.. tree.Host.ChildNodes.Where(node => IsSlottable(node) && SlotNameOf(node) == name)]
+            : [];
+        if (!flatten)
+            return assigned;
+
+        return [.. (assigned.Count > 0 ? assigned : slot.ChildNodes.Where(IsSlottable)).SelectMany(static node =>
+            node is DomElement inner && IsSlot(inner) && inner.GetRootNode() is DomShadowRoot ? AssignedNodesOf(inner, flatten: true) : [node])];
+    }
+
     /// <summary>
     /// The slot that shows the text right in <paramref name="host"/>, or null when it shows none. The text is
     /// drawn in the box of the host.
@@ -136,4 +186,16 @@ public static partial class DomBridgeUtils
 
         return false;
     }
+
+    /// <summary>
+    /// Whether <paramref name="node"/> is <paramref name="parent"/>, or that is in it, in a shadow tree in it or in the
+    /// content of a template in it (DOM §4.2.3, "host-including inclusive ancestor"), and so can't become its child.
+    /// </summary>
+    internal static bool IsHostIncludingAncestor(DomNode node, DomNode parent) =>
+        IsInTreeOf(parent, node) ||
+        // The content of a template does not know its template, which is looked for from above.
+        parent.GetRootNode(composed: true) is DomDocumentFragment top &&
+        node.InclusiveDescendants().OfType<DomElement>().Any(element =>
+            element.TemplateContents is { } content && IsHostIncludingAncestor(content, top) ||
+            element.InternalShadowRoot is { } tree && IsHostIncludingAncestor(tree, top));
 }

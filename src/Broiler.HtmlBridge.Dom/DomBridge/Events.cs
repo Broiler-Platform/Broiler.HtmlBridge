@@ -231,7 +231,7 @@ public sealed partial class DomBridge
         if (_realm is not { } realm || string.IsNullOrEmpty(code) || attrName.Length <= 2) return;
         var eventName = attrName[2..].ToLowerInvariant();
         var windowsHandler = IsWindowReflectingBodyHandler(element, eventName);
-        if (Csp != null && !Csp.AllowsInlineEventHandler(code))
+        if (Csp != null && !Csp.AllowsInlineEventHandler(code) || RunsNoScript(element))
         {
             if (!windowsHandler)
                 GetInlineEventHandlers(element).Remove(eventName);
@@ -265,13 +265,28 @@ public sealed partial class DomBridge
             if (fn.IsFunction && windowsHandler)
                 SetPageWindowHandler("on" + eventName, fn);
             else if (fn.IsFunction)
-                GetInlineEventHandlers(element)[eventName] = fn;
+                SetInlineEventHandler(element, eventName, fn, passive: false);
         }
         catch (Exception ex)
         {
             RenderLogger.LogWarning(LogCategory.JavaScript, "DomBridge.CompileInlineEventAttribute",
                 $"Failed to compile on{eventName} handler: {ex.Message}", ex);
         }
+    }
+
+    /// <summary>
+    /// Stores the <c>on<paramref name="eventName"/></c> handler of <paramref name="node"/>. The body has its own for the
+    /// wheel, and one that is written in the markup cancels it, as the parser makes that before it is the body; one that a
+    /// script sets there is passive (measured).
+    /// </summary>
+    private void SetInlineEventHandler(DomNode node, string eventName, JsValue handler, bool passive)
+    {
+        var state = InlineStyleStateFor(node);
+        state.InlineEventHandlers[eventName] = handler;
+        if (passive)
+            (state.PassiveEventHandlers ??= new(StringComparer.OrdinalIgnoreCase)).Add(eventName);
+        else
+            state.PassiveEventHandlers?.Remove(eventName);
     }
 
     /// <summary>

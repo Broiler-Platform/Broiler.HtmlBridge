@@ -21,9 +21,9 @@ namespace Broiler.HtmlBridge.Tests;
 /// </remarks>
 public class AnchoredBoxVariableTests
 {
-    // Next to the anchor, in an area of 220x170. The fallback is what the bridge places such a box itself for.
+    // Next to the anchor, in an area of 220x170. The calculated fallback keeps placement on the bridge.
     private const string Area =
-        "position-anchor: --a; position-area: bottom right; place-self: stretch; position-try-fallbacks: --f; ";
+        "position-anchor: --a; position-area: bottom right; place-self: stretch; position-try-fallbacks: --i; ";
 
     [Theory]
     [InlineData("inset: var(--gap); top: anchor(--a bottom)", "top: 130px; right: 7px; bottom: 7px; left: 7px")]

@@ -33,14 +33,16 @@ internal static class WindowScrollBinding
         // css/css-view-transitions/reset-state-after-scrolled-view-transition (issue #1538
         // problem 28) is that and nothing else: its own reference performs the same scroll, so
         // both rendered identically here and both disagreed with Chromium.
-        host.SetElementScrollOffsetsWithBehavior(host.DocumentElement, left, top, relative: false, clamp: true, behavior: behavior);
+        if (host.DocumentElement is { } root)
+            host.SetElementScrollOffsetsWithBehavior(root, left, top, relative: false, clamp: true, behavior: behavior);
         return JsValue.Undefined;
     }
 
     public static JsValue ScrollBy(IWindowScrollHost host, in JsCall call)
     {
         var (left, top, behavior) = host.GetScrollArguments(call.Arguments);
-        host.SetElementScrollOffsetsWithBehavior(host.DocumentElement, left, top, relative: true, clamp: true, behavior: behavior);
+        if (host.DocumentElement is { } root)
+            host.SetElementScrollOffsetsWithBehavior(root, left, top, relative: true, clamp: true, behavior: behavior);
         return JsValue.Undefined;
     }
 }

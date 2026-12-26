@@ -76,10 +76,10 @@ internal interface IMessagingHost : IRealmHost
     string? FrameWindowOrigin(JsValue window);
 
     /// <summary>
-    /// Whether the documents two windows show -- the top window's or frames' -- have different
-    /// origins, judged from their request contexts.
+    /// Whether the document <paramref name="window"/> shows -- the top window's or a frame's -- has another
+    /// origin for the script of the one <paramref name="reader"/> shows, judged from their request contexts.
     /// </summary>
-    bool AreWindowsCrossOrigin(JsValue first, JsValue second);
+    bool IsWindowCrossOriginTo(JsValue window, JsValue reader);
 
     /// <summary>
     /// The cross-origin view of a frame's <paramref name="window"/>: the object a script of another

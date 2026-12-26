@@ -36,6 +36,11 @@ internal interface ITreeMutationHost : INodeInsertionHost, IStyleInvalidationHos
     /// </summary>
     List<DomNode> BuildChildNodeArgumentNodes(ReadOnlySpan<JsValue> arguments);
 
+    /// <summary>
+    /// Takes every child out of <paramref name="parent"/> and puts <paramref name="nodes"/> in, as one change of the tree.
+    /// </summary>
+    void ReplaceChildren(DomNode parent, List<DomNode> nodes);
+
     /// <summary>The state-preserving reposition behind <c>moveBefore</c> — unlike
     /// <see cref="INodeInsertionHost.InsertNodeAt"/> it never disconnects the node, so a moved iframe
     /// does not reload and a render-blocking element keeps blocking.</summary>

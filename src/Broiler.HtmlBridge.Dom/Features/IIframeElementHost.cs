@@ -30,6 +30,12 @@ internal interface IIframeElementHost : IRealmHost, ISubDocumentFactoryHost
     /// </summary>
     JsValue WindowAsSeen(DomElement element);
     void InvalidateCachedSubDocument(DomElement element);
+
+    /// <summary>Whether the element is in a document that its own frame no longer shows, where it has no window.</summary>
+    bool IsInGoneDocument(DomElement element);
+
+    /// <summary>Whether the frame's <c>src</c> names a document that would be framed in itself, which it is not sent to.</summary>
+    bool IsSourceFramedInItself(DomElement element);
     void ClearOnloadFired(DomElement element);
     void FireSubDocumentOnload(DomElement element);
     void QueueSubDocumentOnload(DomElement element);

@@ -587,8 +587,8 @@ public class CssRuleStyleWriteThroughTests
     {
         // Unchanged: @font-face and @page blocks are descriptors, not properties, and a keyframe's
         // declarations feed animation sampling rather than the cascade; writes to them stay on the object
-        // they were made through, and the renderer keeps the authored text. Chromium answers
-        // Other|2in|0.5 on the re-read as well.
+        // they were made through, and the renderer keeps the authored text. The page reads them back, as a
+        // rule has one object: this used to answer reread=Probe|1in|1.
         var html = RunHtml("""
             (function () {
               var s = sheetOf('descriptors');
@@ -604,7 +604,7 @@ public class CssRuleStyleWriteThroughTests
             })()
             """);
 
-        Assert.Equal("held=Other|2in|0.5 reread=Probe|1in|1", OutOf(html));
+        Assert.Equal("held=Other|2in|0.5 reread=Other|2in|0.5", OutOf(html));
         Assert.Equal(
             "@font-face { font-family: Probe; src: local(Arial); } @page { margin-top: 1in; } " +
             "@keyframes spin { from { opacity: 1; } }",

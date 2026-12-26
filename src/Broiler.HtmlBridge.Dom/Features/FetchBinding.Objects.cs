@@ -152,209 +152,6 @@ internal sealed partial class FetchBinding
         return builder.ToString();
     }
 
-    // Makes a FormData iterable; installed with the fetch surface, so it belongs to the realm in use.
-    private JsValue _formDataIterable;
-
-    /// <summary>
-    /// A <c>FormData</c> holding <paramref name="entries"/>, reporting every <c>append</c>, <c>set</c> and
-    /// <c>delete</c> made to it through <paramref name="onEdit"/> -- what a form's submission hands its
-    /// <c>formdata</c> listeners, so what they change can reach the host's entry list.
-    /// </summary>
-    internal JsValue CreateFormData(IJsRealm realm, IEnumerable<FormEntry> entries, Action<FormDataEdit>? onEdit) =>
-        CreateFormDataObject(realm, default,
-            entries.Select(entry => new KeyValuePair<string, JsValue>(entry.Name,
-                !entry.IsFile ? JsValue.String(entry.Value)
-                : entry.FileObject.IsObject ? entry.FileObject
-                : _host.EmptyEntryFile(realm))),
-            onEdit);
-
-    // A FormData built from a <form> reads that form's entry list through the host, which is what
-    // `new FormData(form)` means. It used to enumerate the wrapper's own string properties
-    // instead, so it produced the element object's members — tagName, innerHTML and the rest —
-    // rather than the form's fields.
-    // Each entry's value is a string or a file (a blob a page appended, or a file input's), as a browser's is.
-    private JsValue CreateFormDataObject(IJsRealm realm, JsValue initValue = default,
-        IEnumerable<KeyValuePair<string, JsValue>>? initialEntries = null, Action<FormDataEdit>? onEdit = null)
-    {
-        var formDataObject = realm.NewObject();
-        var entries = new List<KeyValuePair<string, JsValue>>(initialEntries ?? []);
-
-        // What a FormData body is made of: the live list, so what the page appends later is sent.
-        _formDataEntries.AddOrUpdate(IdentityOf(formDataObject), entries);
-
-        void AppendEntry(string name, JsValue value)
-            => entries.Add(new KeyValuePair<string, JsValue>(name, value));
-
-        // What a host replaying a listener's change submits for the value: a string, or a file's name,
-        // which is what a URL-encoded submission sends for a file.
-        string EditValue(JsValue value) => value.IsString ? value.AsString! : _host.FileNameOf(value) ?? string.Empty;
-
-        JsValue EntryValue(in JsCall call) =>
-            _host.FormDataEntryValue(call.Realm, call[1], call.Length > 2 && !call[2].IsUndefined ? call.Realm.ToJsString(call[2]) : null);
-
-        void SetEntry(string name, JsValue value)
-        {
-            var firstIndex = -1;
-            for (var i = 0; i < entries.Count; i++)
-            {
-                if (!string.Equals(entries[i].Key, name, StringComparison.Ordinal))
-                    continue;
-
-                if (firstIndex < 0)
-                {
-                    firstIndex = i;
-                    entries[i] = new KeyValuePair<string, JsValue>(name, value);
-                }
-                else
-                {
-                    entries.RemoveAt(i);
-                    i--;
-                }
-            }
-
-            if (firstIndex < 0)
-                entries.Add(new KeyValuePair<string, JsValue>(name, value));
-        }
-
-        if (!initValue.IsNullish)
-        {
-            if (initValue.IsObject)
-            {
-                foreach (var (key, value) in EnumerateObjectStringEntries(realm, initValue))
-                    AppendEntry(key, JsValue.String(value));
-            }
-            else
-            {
-                var initText = realm.ToJsString(initValue);
-                if (!string.IsNullOrEmpty(initText))
-                {
-                    foreach (var segment in initText.Split('&', StringSplitOptions.RemoveEmptyEntries))
-                    {
-                        var separatorIndex = segment.IndexOf('=');
-                        var rawName = separatorIndex >= 0 ? segment[..separatorIndex] : segment;
-                        var rawValue = separatorIndex >= 0 ? segment[(separatorIndex + 1)..] : string.Empty;
-                        AppendEntry(DecodeFormComponent(rawName), JsValue.String(DecodeFormComponent(rawValue)));
-                    }
-                }
-            }
-        }
-        JsValue JsRegistrationAppend084(in JsCall call)
-        {
-            if (call.Length >= 2)
-            {
-                var (name, value) = (call.Realm.ToJsString(call[0]), EntryValue(in call));
-                AppendEntry(name, value);
-                onEdit?.Invoke(new FormDataEdit(FormDataEditKind.Append, name, EditValue(value)));
-            }
-
-            return JsValue.Undefined;
-        }
-
-        realm.DefineMethod(formDataObject, "append", 2, JsRegistrationAppend084);
-        JsValue JsRegistrationDelete085(in JsCall call)
-        {
-            if (call.Length > 0)
-            {
-                var name = call.Realm.ToJsString(call[0]);
-                entries.RemoveAll(entry => string.Equals(entry.Key, name, StringComparison.Ordinal));
-                onEdit?.Invoke(new FormDataEdit(FormDataEditKind.Delete, name));
-            }
-
-            return JsValue.Undefined;
-        }
-        realm.DefineMethod(formDataObject, "delete", 1, JsRegistrationDelete085);
-        JsValue JsRegistrationForEach086(in JsCall call)
-        {
-            if (call.Length > 0 && call[0].IsFunction)
-            {
-                var callback = call[0];
-                foreach (var entry in entries)
-                {
-                    realm.Invoke(callback, callback,
-                        [entry.Value, JsValue.String(entry.Key), formDataObject]);
-                }
-            }
-
-            return JsValue.Undefined;
-        }
-        realm.DefineMethod(formDataObject, "forEach", 1, JsRegistrationForEach086);
-        JsValue JsRegistrationGet087(in JsCall call)
-        {
-            if (call.Length == 0)
-                return JsValue.Null;
-            var name = call.Realm.ToJsString(call[0]);
-            foreach (var entry in entries)
-            {
-                if (string.Equals(entry.Key, name, StringComparison.Ordinal))
-                    return entry.Value;
-            }
-
-            return JsValue.Null;
-        }
-        realm.DefineMethod(formDataObject, "get", 1, JsRegistrationGet087);
-        JsValue JsRegistrationGetAll088(in JsCall call)
-        {
-            if (call.Length == 0)
-                return call.Realm.NewArray();
-            var name = call.Realm.ToJsString(call[0]);
-            var result = new List<JsValue>();
-            foreach (var entry in entries)
-            {
-                if (string.Equals(entry.Key, name, StringComparison.Ordinal))
-                    result.Add(entry.Value);
-            }
-
-            return call.Realm.NewArray([.. result]);
-        }
-        realm.DefineMethod(formDataObject, "getAll", 1, JsRegistrationGetAll088);
-        JsValue JsRegistrationHas089(in JsCall call)
-        {
-            if (call.Length == 0)
-                return JsValue.False;
-            var name = call.Realm.ToJsString(call[0]);
-            return JsValue.Boolean(entries.Any(entry => string.Equals(entry.Key, name, StringComparison.Ordinal)));
-        }
-        realm.DefineMethod(formDataObject, "has", 1, JsRegistrationHas089);
-        JsValue JsRegistrationSet090(in JsCall call)
-        {
-            if (call.Length >= 2)
-            {
-                var (name, value) = (call.Realm.ToJsString(call[0]), EntryValue(in call));
-                SetEntry(name, value);
-                onEdit?.Invoke(new FormDataEdit(FormDataEditKind.Set, name, EditValue(value)));
-            }
-
-            return JsValue.Undefined;
-        }
-        realm.DefineMethod(formDataObject, "set", 2, JsRegistrationSet090);
-
-        // entries(), keys(), values() and the iterator: what `for (const [name, value] of formData)`,
-        // Object.fromEntries(formData) and new URLSearchParams(formData) read. They did not exist, so
-        // each of those threw or saw nothing.
-        JsValue Iterate(IJsRealm callRealm, Func<KeyValuePair<string, JsValue>, JsValue> select)
-        {
-            var array = callRealm.NewArray([.. entries.Select(select)]);
-            return callRealm.Invoke(callRealm.GetProperty(array, "values"), array);
-        }
-
-        realm.DefineMethod(formDataObject, "entries", 0, (in call) =>
-        {
-            var callRealm = call.Realm;
-            return Iterate(callRealm, entry => callRealm.NewArray([JsValue.String(entry.Key), entry.Value]));
-        });
-        realm.DefineMethod(formDataObject, "keys", 0, (in call) => Iterate(call.Realm, static entry => JsValue.String(entry.Key)));
-        realm.DefineMethod(formDataObject, "values", 0, (in call) => Iterate(call.Realm, static entry => entry.Value));
-        if (_formDataIterable.IsFunction)
-            realm.Invoke(_formDataIterable, JsValue.Undefined, [formDataObject]);
-        realm.DefineMethod(
-            formDataObject,
-            "toString",
-            0,
-            (in _) => JsValue.String(string.Join("&", entries.Select(entry => $"{EncodeFormComponent(entry.Key)}={EncodeFormComponent(EditValue(entry.Value))}"))));
-
-        return formDataObject;
-    }
-
     // A real Blob. This used to build a plain object carrying size/type/text/arrayBuffer and
     // nothing else, so `(await response.blob()) instanceof Blob` was false, `constructor.name`
     // was "Object" and there was no `slice` — a shape-only stub that was invisible only because
@@ -535,7 +332,7 @@ internal sealed partial class FetchBinding
         DefineBodyReader(realm, requestObject, "Request", "json", () => ParseJsonText(realm, DecodeUtf8(content)));
         DefineBodyReader(realm, requestObject, "Request", "arrayBuffer", () => realm.NewArrayBuffer(content));
         DefineBodyReader(realm, requestObject, "Request", "blob", () => CreateBlobBody(realm, content, headersObject));
-        DefineBodyReader(realm, requestObject, "Request", "formData", () => CreateFormDataObject(realm, JsValue.String(DecodeUtf8(content))));
+        DefineBodyReader(realm, requestObject, "Request", "formData", () => ParseFormData(realm, content));
 
         return requestObject;
     }
@@ -656,7 +453,7 @@ internal sealed partial class FetchBinding
         DefineReader("json", bytes => ParseResponseJsonText(realm, DecodeUtf8(bytes)));
         DefineReader("arrayBuffer", bytes => realm.NewArrayBuffer(bytes));
         DefineReader("blob", bytes => CreateBlobBody(realm, bytes, headersObject));
-        DefineReader("formData", bytes => CreateFormDataObject(realm, JsValue.String(DecodeUtf8(bytes))));
+        DefineReader("formData", bytes => ParseFormData(realm, bytes));
     }
 
     private JsValue CreateResponse(IJsRealm realm, byte[] body, int statusCode, string statusText, string responseUrl, string type, bool redirected, Dictionary<string, string> headers) =>
@@ -702,7 +499,7 @@ internal sealed partial class FetchBinding
             DefineStreamingBodyReader(realm, responseObject, "Response", "json", bytes => ParseResponseJsonText(realm, DecodeUtf8(bytes)), body);
             DefineStreamingBodyReader(realm, responseObject, "Response", "arrayBuffer", bytes => realm.NewArrayBuffer(bytes), body);
             DefineStreamingBodyReader(realm, responseObject, "Response", "blob", bytes => CreateBlobBody(realm, bytes, headersObject), body);
-            DefineStreamingBodyReader(realm, responseObject, "Response", "formData", bytes => CreateFormDataObject(realm, JsValue.String(DecodeUtf8(bytes))), body);
+            DefineStreamingBodyReader(realm, responseObject, "Response", "formData", bytes => ParseFormData(realm, bytes), body);
         }
         else
         {
@@ -712,7 +509,7 @@ internal sealed partial class FetchBinding
             DefineStreamingBodyReader(realm, responseObject, "Response", "json", bytes => ParseResponseJsonText(realm, DecodeUtf8(bytes)), body);
             DefineStreamingBodyReader(realm, responseObject, "Response", "arrayBuffer", bytes => realm.NewArrayBuffer(bytes), body);
             DefineStreamingBodyReader(realm, responseObject, "Response", "blob", bytes => CreateBlobBody(realm, bytes, headersObject), body);
-            DefineStreamingBodyReader(realm, responseObject, "Response", "formData", bytes => CreateFormDataObject(realm, JsValue.String(DecodeUtf8(bytes))), body);
+            DefineStreamingBodyReader(realm, responseObject, "Response", "formData", bytes => ParseFormData(realm, bytes), body);
         }
 
         JsValue JsRegistrationClone(in JsCall call)

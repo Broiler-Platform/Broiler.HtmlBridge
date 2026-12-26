@@ -74,10 +74,11 @@ public class Acid3RegressionTests
                 """));
     }
 
+    // What the frame's script left on its window, which is the frame's own.
     private const string ReadNotifications =
         "(function () {" +
-        "  var d = document.getElementById('f').contentDocument;" +
-        "  return d ? (window.__ran || 'none') : 'no-frame';" +
+        "  var f = document.getElementById('f');" +
+        "  return f.contentDocument ? (f.contentWindow.__ran || 'none') : 'no-frame';" +
         "})()";
 
     private static string FramePage(string contentType, string frame) =>

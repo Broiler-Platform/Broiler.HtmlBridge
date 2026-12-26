@@ -33,6 +33,7 @@ TYPE Broiler.HtmlBridge.InteractiveSession : System.IDisposable
   method Broiler.HtmlBridge.KeyboardInputResult DispatchSelection(Broiler.HtmlBridge.FieldSelectionInput)
   method Broiler.HtmlBridge.KeyboardInputResult DispatchText(Broiler.HtmlBridge.TextInput)
   method Broiler.HtmlBridge.PointerInputResult DispatchPointer(Broiler.HtmlBridge.PointerInput)
+  method Broiler.HtmlBridge.WheelInputResult DispatchWheel(Broiler.HtmlBridge.WheelInput)
   method System.Boolean CancelFilePickByUser(System.Int32)
   method System.Boolean NavigateToFragment(System.String)
   method System.Boolean RunJavaScriptUrl(System.String)

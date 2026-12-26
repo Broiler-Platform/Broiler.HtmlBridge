@@ -44,6 +44,9 @@ public sealed partial class DomBridge
         // SelectBinding feature module).
         _select.Install(handle, element, tag);
 
+        // HTMLSlotElement.assignedNodes() and assignedElements().
+        Dom.Features.SlotBinding.Install(this, handle, element, tag);
+
         // HTMLMediaElement.canPlayType() on <video>/<audio> — the capability question a media player
         // asks before it commits to a source (co-located MediaCapabilityBinding module,
         // shared with the MediaSource.isTypeSupported that answers it statically).
@@ -69,6 +72,11 @@ public sealed partial class DomBridge
                 (in _) => ReflectedAttribute(element, "http-equiv"),
                 (in call) => Dom.Features.ElementReflectionBinding.SetHttpEquiv(element, in call));
         }
+
+        // HTMLStyleElement and HTMLLinkElement — sheet, the element's entry in document.styleSheets. Libraries that keep
+        // styles in scripts insert their rules through it, and threw or gave up without it.
+        if (tag is "style" or "link")
+            Realm.DefineAccessor(handle, "sheet", (in _) => SheetOf(element), null);
 
         // HTMLObjectElement — data property with URI resolution + contentDocument + getSVGDocument + type
         if (tag == "object")
@@ -132,38 +140,20 @@ public sealed partial class DomBridge
         // (WPT issue #1497 problem 24, dom/nodes/moveBefore/preserve-render-blocking-style).
         if (tag is "link" or "base")
         {
-            // Writing a live <link>'s href points it at a new sheet, which is a fresh fetch and so a
-            // fresh load event (HTML §4.2.4) — the shape UIEvent.load.stylesheet waits on.
-            var isLink = tag == "link";
             Realm.DefineAccessor(handle, "href",
                 (in _) => Dom.Features.ElementReflectionBinding.GetHref(this, element),
-                (in call) =>
-                {
-                    var result = Dom.Features.ElementReflectionBinding.SetHref(element, in call);
-                    if (isLink)
-                        FireStylesheetLinkLoad(element);
-                    return result;
-                });
+                (in call) => Dom.Features.ElementReflectionBinding.SetHref(element, in call));
         }
 
-        // The rest of HTMLLinkElement's plain reflected DOMStrings. `rel` also fires the load event:
-        // a link only becomes a stylesheet once rel says so, so `link.href = …; link.rel = …` has to
-        // work as well as the other order.
+        // The rest of HTMLLinkElement's plain reflected DOMStrings.
         if (tag == "link")
         {
             foreach (var (idlName, attrName) in LinkReflectedAttributes)
             {
                 var captured = attrName; // capture for closure
-                var firesLoad = captured == "rel";
                 Realm.DefineAccessor(handle, idlName,
                     (in _) => ReflectedAttribute(element, captured),
-                    (in call) =>
-                    {
-                        var result = Dom.Features.ElementReflectionBinding.SetReflectedAttribute(captured, element, in call);
-                        if (firesLoad)
-                            FireStylesheetLinkLoad(element);
-                        return result;
-                    });
+                    (in call) => Dom.Features.ElementReflectionBinding.SetReflectedAttribute(captured, element, in call));
             }
         }
 
@@ -179,6 +169,7 @@ public sealed partial class DomBridge
             Realm.DefineAccessor(handle, "src",
                 (in _) => Dom.Features.ElementReflectionBinding.GetSrc(this, element),
                 (in call) => Dom.Features.ElementReflectionBinding.SetSrc(element, in call));
+            DefineCrossOrigin(handle, element);
 
             foreach (var (idlName, attrName) in ScriptReflectedAttributes)
             {
@@ -227,7 +218,7 @@ public sealed partial class DomBridge
                 // over the handle the wrapper arrived as, and `obj` is not involved.
                 Realm.DefineAccessor(handle, dimName,
                     (in call) => ImageDimension(element, dimName),
-                    (in call) => Dom.Features.ElementReflectionBinding.SetReflectedDimension(dimName, element, in call));
+                    (in call) => SetImageDimension(element, dimName, in call));
             }
 
             // .src — a reflected URL, resolved against the page URL exactly as on <script>/<a>/<link>.
@@ -410,6 +401,9 @@ public sealed partial class DomBridge
         Realm.DefineMethod(textProto, "splitText", 1,
             (in call) => Dom.Features.CharacterDataBinding.SplitText(
                 this, RequireNode(in call, "Text", "splitText"), in call));
+        // Nor is a comment ever in a slot.
+        Realm.DefineAccessor(textProto, "assignedSlot",
+            (in call) => Dom.Features.SlotBinding.AssignedSlot(this, RequireNode(in call, "Text", "assignedSlot")), null);
 
         _nodeInterfacePrototypesReady = true;
 

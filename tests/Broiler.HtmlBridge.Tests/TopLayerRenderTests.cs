@@ -102,12 +102,13 @@ public class TopLayerRenderTests
     }
 
     /// <summary>
-    /// A box placed by <c>anchor()</c> is baked against its anchor -- here a declared 80x30 box at (100, 100) --
-    /// and a popover with <c>position-area</c> and a named anchor is left, its CSS intact, to the renderer, which
-    /// places it (Broiler.HTML's <c>PlacesAnchoredBoxes</c>; Broiler.Layout's anchor placement).
+    /// A box placed by <c>anchor()</c> and a popover with <c>position-area</c> and a named anchor are left, their CSS
+    /// intact, to the renderer. That places them (Broiler.HTML's <c>PlacesAnchoredBoxes</c>; Broiler.Layout's anchor
+    /// placement), and moves them with their anchor when the page is scrolled. The first was baked here when it is fixed in
+    /// the window, and stayed where that had it.
     /// </summary>
     [Fact]
-    public void AnAnchoredBoxIsPlacedByItsAnchor()
+    public void AnAnchoredBoxIsLeftToTheRenderer()
     {
         using var session = Start(
             "document.getElementById('p').showPopover();",
@@ -125,8 +126,8 @@ public class TopLayerRenderTests
         var html = session.CurrentHtml();
 
         var q = Attribute(Tag(html, "q"), "style") ?? string.Empty;
-        Assert.True(q.Contains("top: 130px", StringComparison.Ordinal), html);
-        Assert.Contains("left: 100px", q, StringComparison.Ordinal);
+        Assert.False(q.Contains("top:", StringComparison.Ordinal) || q.Contains("left:", StringComparison.Ordinal), html);
+        Assert.Contains("top: anchor(--a bottom)", html, StringComparison.Ordinal);
 
         var p = Attribute(Tag(html, "p"), "style") ?? string.Empty;
         Assert.False(p.Contains("top:", StringComparison.Ordinal), html);

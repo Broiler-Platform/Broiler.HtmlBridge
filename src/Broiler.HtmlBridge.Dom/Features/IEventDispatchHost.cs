@@ -61,6 +61,9 @@ internal interface IEventDispatchHost : IDocumentNodeHost, INodeWrapperHost, IRe
     /// </remarks>
     JsValue InlineEventHandler(DomNode node, string eventType);
 
+    /// <summary>Whether that handler is passive, and cancels nothing.</summary>
+    bool IsInlineEventHandlerPassive(DomNode node, string eventType);
+
     /// <summary>
     /// The JS object of <paramref name="document"/> -- the top document or a frame's -- and of the
     /// window it is shown in, which end an event's path through a node of that document.

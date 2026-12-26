@@ -93,10 +93,12 @@ internal sealed class FormControlBinding(IFormControlHost host)
             (in _) => JsValue.String(GetName(element)),
             (in call) => SetName(element, in call));
 
-        // disabled (read/write) — for form controls.
+        // disabled (read/write) — for form controls and links, which it reflects the attribute of. That of a
+        // <style> is its sheet's (HTML §4.2.6), and an attribute of that name means nothing there.
+        var isStyle = string.Equals(element.TagName, "style", StringComparison.OrdinalIgnoreCase);
         realm.DefineAccessor(obj, "disabled",
-            (in _) => JsValue.Boolean(DomBridgeUtils.HasAttr(element, "disabled")),
-            (in call) => SetDisabled(element, in call));
+            (in _) => JsValue.Boolean(isStyle ? _host.IsStyleSheetDisabled(element) : DomBridgeUtils.HasAttr(element, "disabled")),
+            (in call) => SetDisabled(element, isStyle, in call));
 
         // required (read/write) — form validation.
         realm.DefineAccessor(obj, "required",
@@ -218,8 +220,10 @@ internal sealed class FormControlBinding(IFormControlHost host)
     {
         var tag = element.TagName.ToLowerInvariant();
         // ToJsString, not the handle's rendering: `input.value = obj` runs the object's own
-        // toString, which is the coercion a page observes when it reads the value back.
-        var v = call.Length > 0 ? call.Realm.ToJsString(call[0]) : string.Empty;
+        // toString, which is the coercion a page observes when it reads the value back. Null clears a
+        // field, a file input too, and is a word like any other to everything else that has a value.
+        var v = tag is "input" or "textarea" ? DomBridgeUtils.StringNullAsEmpty(in call)
+            : call.Length > 0 ? call.Realm.ToJsString(call[0]) : string.Empty;
         // A textarea sets its dirty value flag exactly as an input does (HTML §4.10.11: "set the
         // element's raw value ... set its dirty value flag to true"), and specifically does NOT
         // touch its children — writing `value` does not rewrite the markup, which is what separates
@@ -282,8 +286,14 @@ internal sealed class FormControlBinding(IFormControlHost host)
         return JsValue.Undefined;
     }
 
-    private JsValue SetDisabled(DomElement element, in JsCall call)
+    private JsValue SetDisabled(DomElement element, bool isStyle, in JsCall call)
     {
+        if (isStyle)
+        {
+            _host.SetStyleSheetDisabled(element, call[0].AsBoolean);
+            return JsValue.Undefined;
+        }
+
         if (call[0].AsBoolean)
             DomBridgeUtils.SetAttr(element, "disabled", "disabled");
         else

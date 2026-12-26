@@ -177,6 +177,9 @@ public sealed partial class DomBridge : Dom.Features.ITreeMutationHost
     List<DomNode> Dom.Features.ITreeMutationHost.BuildChildNodeArgumentNodes(ReadOnlySpan<JsValue> arguments)
         => ((Dom.Features.ISubDocumentHost)this).BuildChildNodeArgumentNodes(arguments);
 
+    void Dom.Features.ITreeMutationHost.ReplaceChildren(DomNode parent, List<DomNode> nodes)
+        => ReplaceChildren(parent, nodes);
+
     void Dom.Features.ITreeMutationHost.MoveNodeBefore(DomNode parent, DomNode node, DomNode? reference)
         => MoveNodeBefore(parent, node, reference);
 }

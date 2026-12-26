@@ -513,8 +513,8 @@ public class FrameNodeOwnershipTests
 
     /// <summary>
     /// A document its frame has replaced keeps its origin and gives up its window: an iframe the frame's next document
-    /// puts in it cannot read the page, and an image in it stays empty, as in Chromium, which loads none there. It was
-    /// loaded, and its handler ran as the page's script.
+    /// puts in it has none, and loads nothing that could read the page, and an image in it stays empty, as in Chromium,
+    /// which loads neither there. The image was loaded, and its handler ran as the page's script.
     /// </summary>
     [Fact]
     public void ADocumentItsFrameHasReplacedIsNotThePages()
@@ -524,11 +524,11 @@ public class FrameNodeOwnershipTests
             "var kept = globalThis.kept; kept.image.onload = kept.image.onerror = function () { say('an image ' + as()); };" +
             "kept.image.src = 'data:image/test,%01';" +
             "var inner = own.createElement('iframe'); inner.srcdoc = '<script>var t; try { t = parent.document.getElementById(\"secret\").textContent; } catch (e) { t = \"threw \" + e.name; } top.postMessage(t, \"*\")<\\/script>';" +
-            "kept.body.appendChild(inner); inner.contentWindow; globalThis.measure = function () { say(kept.image.naturalWidth); };");
+            "kept.body.appendChild(inner); say(inner.contentWindow); globalThis.measure = function () { say(kept.image.naturalWidth); };");
         session.SettleLoadWindow();
         RunInPage(session, "globalThis.measure();");
 
-        Assert.Equal("threw SecurityError|0", Heard(session));
+        Assert.Equal("null|0", Heard(session));
     }
 
     /// <summary>

@@ -460,6 +460,11 @@ internal sealed partial class AttributesBinding(IAttributesHost host)
             element.Id = null;
         else if (string.Equals(attrName, "class", StringComparison.OrdinalIgnoreCase))
             element.ClassName = null;
+        else if (string.Equals(attrName, "style", StringComparison.OrdinalIgnoreCase))
+        {
+            // What a script has set on el.style goes with the attribute that shows it.
+            _host.ApplyStyleAttribute(element, string.Empty);
+        }
 
         _host.InvalidateStyleScope(element);
     }
@@ -504,6 +509,11 @@ internal sealed partial class AttributesBinding(IAttributesHost host)
             element.Id = null;
         else if (string.Equals(attrName, "class", StringComparison.OrdinalIgnoreCase))
             element.ClassName = null;
+        else if (string.Equals(attrName, "style", StringComparison.OrdinalIgnoreCase))
+        {
+            // What a script has set on el.style goes with the attribute that shows it.
+            _host.ApplyStyleAttribute(element, string.Empty);
+        }
 
         _host.InvalidateStyleScope(element);
     }

@@ -443,6 +443,9 @@ public static partial class DomBridgeUtils
         return matrix.IsFinite ? matrix : Affine.Identity;
     }
 
+    // The entries of a matrix3d(), column by column, that are 0 in one that keeps what is in the plane there.
+    private static readonly int[] OutOfPlane = [2, 3, 6, 7, 8, 9, 11];
+
     private static Affine ParseTransformFunctionCore(string name, string args, double boxWidth, double boxHeight)
     {
         var values = args.Split(',');
@@ -505,8 +508,23 @@ public static partial class DomBridgeUtils
                 return new Affine(1, 0, Math.Tan(ParseAngleRadians(values.Length > 0 ? values[0].Trim() : "0")), 1, 0, 0);
             case "skewy":
                 return new Affine(1, Math.Tan(ParseAngleRadians(values.Length > 0 ? values[0].Trim() : "0")), 0, 1, 0, 0);
+
+            // The 3D functions, as far as they stay in the plane: without a perspective, how deep something is makes no
+            // difference to where it is drawn. A carousel moves its slides with translate3d(), the renderer draws them
+            // moved, and they were measured and hit where they had been.
+            case "translate3d":
+                return new Affine(1, 0, 0, 1, Length(0, boxWidth), Length(1, boxHeight));
+            case "scale3d":
+                return new Affine(Ratio(0), 0, 0, Ratio(1), 0, 0);
+            case "rotate3d" when values.Length == 4 && Number(0) == 0 && Number(1) == 0 && Number(2) != 0:
+            {
+                var radians = ParseAngleRadians(values[3].Trim()) * Math.Sign(Number(2));
+                return new Affine(Math.Cos(radians), Math.Sin(radians), -Math.Sin(radians), Math.Cos(radians), 0, 0);
+            }
+            case "matrix3d" when values.Length == 16 && Number(15) == 1 && Array.TrueForAll(OutOfPlane, i => Number(i) == 0):
+                return new Affine(Number(0), Number(1), Number(4), Number(5), Number(12), Number(13));
             default:
-                // translate3d/scale3d/matrix3d/perspective/etc. — not modelled here; leave identity.
+                // rotateX/rotateY/perspective/etc. — not modelled here, nor drawn; leave identity.
                 return Affine.Identity;
         }
     }
@@ -594,6 +612,15 @@ internal readonly record struct Affine(double A, double B, double C, double D, d
     public bool IsFinite =>
         double.IsFinite(A) && double.IsFinite(B) && double.IsFinite(C) &&
         double.IsFinite(D) && double.IsFinite(E) && double.IsFinite(F);
+
+    /// <summary>
+    /// Where the point (<paramref name="x"/>, <paramref name="y"/>) goes, rounded when it is not only moved: what is
+    /// left of the arithmetic would put it beside the pixel it is on.
+    /// </summary>
+    public (double X, double Y) Map(double x, double y) =>
+        A == 1 && B == 0 && C == 0 && D == 1
+            ? (x + E, y + F)
+            : (Math.Round(A * x + C * y + E, 6), Math.Round(B * x + D * y + F, 6));
 
     /// <summary>The matrix that applies <c>this</c> first and then <paramref name="next"/>.</summary>
     public Affine Then(Affine next) => new(

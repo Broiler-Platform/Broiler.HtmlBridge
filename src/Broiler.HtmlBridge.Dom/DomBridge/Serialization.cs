@@ -76,23 +76,6 @@ public sealed partial class DomBridge
         && !HtmlDocumentQueries.IsQuirksDoctype(doctype.Name, doctype.PublicId, doctype.SystemId);
 
     /// <summary>
-    /// The document's current element child — what the canvas actually renders — or
-    /// <c>null</c> once the document has none.
-    /// <para>
-    /// <see cref="DocumentElement"/> is captured when the bridge is constructed and never
-    /// tracks tree mutation, so after <c>document.documentElement.remove()</c> it still
-    /// points at the now-detached <c>&lt;html&gt;</c>. Serializing that subtree kept
-    /// rendering the removed document's background and text, where the spec leaves a
-    /// document with no element child and therefore nothing to paint (WPT
-    /// <c>html/rendering/…/Document-documentElement-remove-clears-content</c>: a red
-    /// <c>&lt;html&gt;</c> that removes itself on load must end up blank). Reading the live
-    /// tree here also picks up a <em>replaced</em> document element, which the captured
-    /// field would likewise have missed.
-    /// </para>
-    /// </summary>
-    private DomElement? RenderedDocumentElement => GetDocumentElement(_document);
-
-    /// <summary>
     /// Returns an isolated document prepared for direct renderer consumption.
     /// Bridge-owned style and form-control state is reflected into the projection;
     /// the script-visible canonical <see cref="Document"/> is not changed.
@@ -533,7 +516,7 @@ public sealed partial class DomBridge
             ? GetSerializableAttributes(element, sourceResolver?.Invoke(element))
             : [],
         GetStyles: node => node is DomElement element
-            ? EffectiveInlineStyle(element).OrderBy(kv => HtmlSerializer.IsShorthandProperty(kv.Key) ? 0 : 1)
+            ? DrawnInlineStyle(element).OrderBy(kv => HtmlSerializer.IsShorthandProperty(kv.Key) ? 0 : 1)
             : [],
         // Text nodes serialize with the same HTML escaping the
         // former element-store textContent path applied — except inside raw-text elements
@@ -586,6 +569,9 @@ public sealed partial class DomBridge
         // by itself. `null` means no script has chosen, and the authored attribute stands.
         var scriptSetSelected = ScriptChosenOptionSelected(element);
 
+        // And for a sheet of a frame, which is on or off as the page's projection says it of its own (ProjectStyleSheet).
+        bool? isSheetOn = _stampUserActionInMarkup && IsStyleSheetOwner(element) ? IsStyleSheetOn(element) : null;
+
         var serializedSrcDoc = TrySerializeCurrentSrcDoc(element, sourceElement);
         foreach (var attribute in element.Attributes.Values)
         {
@@ -604,9 +590,19 @@ public sealed partial class DomBridge
             if (scriptSetSelected is not null && name.Equals("selected", StringComparison.OrdinalIgnoreCase))
                 continue;
 
+            if (isSheetOn is true)
+            {
+                if (name.Equals("title", StringComparison.OrdinalIgnoreCase) || name.Equals("disabled", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (name.Equals("rel", StringComparison.OrdinalIgnoreCase) && LinkRelIsAlternate(element))
+                    value = "stylesheet";
+            }
+
             if (_stampUserActionInMarkup &&
                 (name.Equals(CssUserActionStateMarkup.AttributeName, StringComparison.OrdinalIgnoreCase) ||
-                 name.Equals(CssElementStateMarkup.AttributeName, StringComparison.OrdinalIgnoreCase)))
+                 name.Equals(CssElementStateMarkup.AttributeName, StringComparison.OrdinalIgnoreCase) ||
+                 _drawnScrolls is not null &&
+                 (name.Equals(ScrollTopAttr, StringComparison.OrdinalIgnoreCase) || name.Equals(ScrollLeftAttr, StringComparison.OrdinalIgnoreCase))))
                 continue;
 
             yield return new(
@@ -619,12 +615,23 @@ public sealed partial class DomBridge
         if (scriptSetValue is not null)
             yield return new("value", scriptSetValue);
 
+        // One that a script has put there stays as it is. With it, the frame differs from its resource.
+        if (isSheetOn is false && !HasAttr(element, "disabled"))
+            yield return new("disabled", string.Empty);
+
         // A frame's live document, serialized for the renderer, carries what the user is doing to its
         // elements as the page's projection does (StampUserActionState); a script's outerHTML does not.
         if (_stampUserActionInMarkup && CssUserActionStateMarkup.Format(UserActionStateOf(element)) is { } userAction)
             yield return new(CssUserActionStateMarkup.AttributeName, userAction);
         if (_stampUserActionInMarkup && CssElementStateMarkup.Format(ElementStateOf(element)) is { } elementState)
             yield return new(CssElementStateMarkup.AttributeName, elementState);
+
+        // And what a frame and the boxes in it are scrolled to, as the page's projection says it of its boxes.
+        if (_stampUserActionInMarkup)
+        {
+            foreach (var mark in ScrollMarksOf(element))
+                yield return mark;
+        }
 
         // A frame's top layer: what the page's projection gets from ResolveTopLayerAndAnchorsForRender, the
         // markup a frame is rendered from carries too -- an open modal dialog or a showing popover there is a
@@ -638,6 +645,22 @@ public sealed partial class DomBridge
 
         if (scriptSetSelected is true)
             yield return new("selected", string.Empty);
+    }
+
+    /// <summary>
+    /// The inline style <paramref name="element"/> is serialized with: its own, and in the markup a frame is rendered
+    /// from what keeps it in its place where the frame or a box in it is scrolled.
+    /// </summary>
+    private IEnumerable<KeyValuePair<string, string>> DrawnInlineStyle(DomElement element)
+    {
+        var style = EffectiveInlineStyle(element);
+        if (!_stampUserActionInMarkup || _drawnScrolls is not { } scrolls || !scrolls.Offsets.ContainsKey(element) && !scrolls.Moves.ContainsKey(element))
+            return style;
+
+        var drawn = new Dictionary<string, string>(style, StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, value) in DrawnDeclarationsOf(element, name => style.GetValueOrDefault(name)))
+            drawn[name] = value;
+        return drawn;
     }
 
     /// <summary>

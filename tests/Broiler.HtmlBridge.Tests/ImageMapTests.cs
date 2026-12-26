@@ -312,7 +312,7 @@ public class ImageMapTests
         Assert.Null(page.Do("window.stop = function (e) { e.target.remove(); }").Click(10, 10).Navigation());
     }
 
-    /// <summary>A script's click on an area and Enter on one follow its link, too.</summary>
+    /// <summary>A script's click on an area and Enter on one follow its link, too, and not when the area is gone by then.</summary>
     [Fact]
     public void AnAreaIsALinkForAScriptAndForAKey()
     {
@@ -321,6 +321,7 @@ public class ImageMapTests
         Assert.Equal("https://example.test/next", page.Do("$('a').click()").Navigation());
         Assert.Equal("https://example.test/next", page.Key("Tab").Key("Enter").Navigation());
         Assert.Equal("a", page.Ask("focused()"));
+        Assert.Null(page.Do("$('a').addEventListener('click', function (e) { e.target.remove(); }); $('a').click()").Navigation());
     }
 
     /// <summary>

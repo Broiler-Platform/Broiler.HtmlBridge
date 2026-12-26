@@ -109,7 +109,7 @@ internal sealed class SubWindowBinding(
 
         // Web globals a frame's script reaches for as readily as the language ones.
         "console", "navigator", "fetch", "XMLHttpRequest", "URL", "URLSearchParams",
-        "TextEncoder", "TextDecoder", "Blob", "AbortController", "Headers",
+        "TextEncoder", "TextDecoder", "Blob", "AbortController", "Headers", "FormData",
         "setTimeout", "clearTimeout", "setInterval", "clearInterval",
         "requestAnimationFrame", "cancelAnimationFrame", "queueMicrotask",
         // The idle pair belongs with the animation-frame pair it sits beside on the main window; it
@@ -170,11 +170,7 @@ internal sealed class SubWindowBinding(
         // `window` could not be read through it. reCAPTCHA's frame waits for the page to hand it a
         // MessagePort that way, and gave up after five seconds.
         if (_browsingContexts.TryGetSubWindow(containerElement, out var builtByTheFramesScripts))
-        {
-            // What the scripts declared was recorded after that window was built.
-            _host.PublishPendingSubDocumentGlobals(containerElement, builtByTheFramesScripts);
             return builtByTheFramesScripts;
-        }
 
         // A frame that navigated shows its new document in the window it had, emptied when the old
         // document went (DomBridge.InvalidateCachedSubDocument): a browsing context keeps its
@@ -202,7 +198,7 @@ internal sealed class SubWindowBinding(
         // not an object.
         _browsingContexts.SetSubWindow(containerElement, window);
         _eventTargets.SetOwnerWindow(window, window);
-        _messaging.InstallEventTargetApi(window, "DomBridge.subWindow.dispatchEvent");
+        _messaging.InstallEventTargetApi(window, "DomBridge.subWindow.dispatchEvent", isWindow: true);
         _messaging.RegisterWindowMessaging(window);
 
         // The document is the frame's own to hand out: a script whose document is cross-origin to it
@@ -341,11 +337,6 @@ internal sealed class SubWindowBinding(
         // the sub-document's <style> elements rather than the main document.
         realm.DefineMethod(window, "getComputedStyle", 2, (in call) => GetComputedStyle(in call));
 
-        // Last, so the bridge's own members are already in place and win over a same-named
-        // declaration: whatever the frame's scripts declared while the sub-document above was being
-        // built now becomes reachable as frames[0].window.foo.
-        _host.PublishPendingSubDocumentGlobals(containerElement, window);
-
         return window;
     }
 
@@ -434,19 +425,6 @@ internal sealed class SubWindowBinding(
                     _browsingContexts.TopName = name;
                 return JsValue.Undefined;
             });
-    }
-
-    /// <summary>
-    /// Builds the window of every same-origin frame of <paramref name="document"/>, which runs each
-    /// one's scripts: what <c>load</c> does before it fires, so no frame waits for a script to touch it.
-    /// </summary>
-    internal void BuildSameOriginFrameWindows(DomNode? document)
-    {
-        foreach (var container in ChildFrameContainers(document))
-        {
-            if (!_host.IsCurrentIframeCrossOrigin(container))
-                Build(container);
-        }
     }
 
     /// <summary>
@@ -652,6 +630,19 @@ internal sealed class SubWindowBinding(
     /// <summary>The frame a cross-origin view stands for, so a call made on the view reaches its window.</summary>
     internal bool TryGetViewedFrame(JsValue view, out DomElement container) =>
         _viewedFrames.TryGetValue(view, out container!);
+
+    /// <summary>Forgets the frame <paramref name="container"/> holds, which is gone: its window's frames, and the view other origins have of it.</summary>
+    internal void Forget(DomElement container)
+    {
+        if (_browsingContexts.TryGetSubWindow(container, out var window))
+        {
+            _windowFrameCounts.Remove(window);
+            _windowFrameNames.Remove(window);
+        }
+
+        if (_crossOriginViews.Remove(container, out var view))
+            _viewedFrames.Remove(view);
+    }
 
     /// <summary>Forgets every view: the session is resetting, and the frames they stand for are gone.</summary>
     internal void ResetSession()
@@ -891,7 +882,7 @@ internal sealed class SubWindowBinding(
         if (!window.IsObject || !_browsingContexts.IsSubWindow(window))
             return _host.MainWindow;
 
-        var view = _host.IsWindowCrossOriginToTop(window) ? CrossOriginTopView() : SameOriginTopView();
+        var view = _host.IsTopCrossOriginTo(window) ? CrossOriginTopView() : SameOriginTopView();
         return view.IsObject ? view : _host.MainWindow;
     }
 
@@ -909,7 +900,8 @@ internal sealed class SubWindowBinding(
     // frame's script answers for the frame.
     private static readonly string[] TopWindowOwnMembers =
         ["window", "self", "top", "parent", "globalThis", "location", "document", "name", "postMessage", "frameElement",
-         "isSecureContext", "localStorage", "sessionStorage", "frames", "getSelection"];
+         "isSecureContext", "localStorage", "sessionStorage", "frames", "getSelection",
+         "scrollX", "scrollY", "pageXOffset", "pageYOffset"];
 
     /// <summary>The top window as a frame of its origin has it: the whole window, through a forwarding view.</summary>
     private JsValue SameOriginTopView()
@@ -932,6 +924,9 @@ internal sealed class SubWindowBinding(
             "sessionStorage" => _host.PageStorage(session: true),
             // The global's answers for the running script's document; the page's document has its own.
             "getSelection" => realm.GetProperty(_host.MainDocument, "getSelection"),
+            // And for the running script's window, where the page has another.
+            "scrollX" or "pageXOffset" => JsValue.Number(_host.PageScrollOffset(vertical: false)),
+            "scrollY" or "pageYOffset" => JsValue.Number(_host.PageScrollOffset(vertical: true)),
             // The page's onload, onmessage, …: the global's answer for the frame's script is the frame's.
             var handler when DomBridge.IsWindowEventHandlerName(handler) => _host.PageWindowHandler(handler),
             _ => view,

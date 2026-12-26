@@ -46,7 +46,7 @@ public sealed partial class DomBridge
         "onended", "onerror", "onfocus", "onformdata", "ongotpointercapture", "oninput", "oninvalid",
         "onkeydown", "onkeypress", "onkeyup", "onload", "onloadeddata", "onloadedmetadata", "onloadstart",
         "onlostpointercapture", "onmousedown", "onmouseenter", "onmouseleave", "onmousemove", "onmouseout",
-        "onmouseover", "onmouseup", "onpaste", "onpause", "onplay", "onplaying", "onpointercancel",
+        "onmouseover", "onmouseup", "onmousewheel", "onpaste", "onpause", "onplay", "onplaying", "onpointercancel",
         "onpointerdown", "onpointerenter", "onpointerleave", "onpointermove", "onpointerout", "onpointerover",
         "onpointerup", "onprogress", "onratechange", "onreset", "onresize", "onscroll", "onscrollend",
         "onsecuritypolicyviolation", "onseeked", "onseeking", "onselect", "onselectionchange",

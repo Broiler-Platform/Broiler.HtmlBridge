@@ -280,7 +280,10 @@ public sealed partial class DomBridge
             _changeBaseline = _formState.GetEffectiveValue(field);
         }
 
+        // What is typed into a field makes no box another size, so no scrolled one has to be looked at for it.
+        var scrollsInDoubt = _scrollsInDoubt;
         _formState.SetDirtyValue(field, value);
+        _scrollsInDoubt = scrollsInDoubt;
         _fieldEditedByUser = true;
         MarkUserEdited(field);
         PlaceCaretAfterUserEdit(field);
@@ -356,7 +359,8 @@ public sealed partial class DomBridge
         var document = GetOwningDocument(element);
         var frame = GetFrameForContentDocument(document);
         var window = WindowOfDocument(document);
-        var hit = new InputHit(element, frame, 0, 0, 0, 0) { Window = window };
+        // At the corner of the window, which is as far down the page as that is scrolled (measured).
+        var hit = new InputHit(element, frame, Affine.Identity, 0, 0) { FrameScroll = DocumentScrollOf(element), Window = window };
         var input = new PointerInput(PointerInputKind.Up, 0, 0)
         {
             CtrlKey = key.CtrlKey,
@@ -365,29 +369,24 @@ public sealed partial class DomBridge
             MetaKey = key.MetaKey,
         };
 
-        if (FireClick(hit, input, detail: 0).Activated is null || !element.IsConnected)
+        if (FireClick(hit, input, detail: 0).Keeper is not { } keeper)
             return;
 
-        if (IsHyperlink(element))
-            FollowHyperlink(element);
-        else if (IsSubmitButton(element) && FormOwnerOf(element) is { } form)
-            SubmitForm(form, element);
-        else if (IsResetButton(element) && FormOwnerOf(element) is { } resetForm)
-            ResetForm(resetForm);
-
-        // A button's popovertarget acts after its click, as a pointer's does (DomBridge/Popovers.cs).
-        if (element.TagName.ToLowerInvariant() is "button" or "input")
-            ActivatePopoverTarget(element, element);
+        if (IsHyperlink(keeper))
+            FollowHyperlink(keeper);
+        else
+            ActivateFormButton(keeper);
     }
 
     /// <summary>
-    /// Follows a link the user activated from the keyboard, or in an image map: its document's location -- or for
-    /// <c>target="_top"</c> and <c>"_parent"</c> those windows' -- is assigned its URL, as that
-    /// document's script, so a frame's link navigates the frame.
+    /// Follows a link the user activated from the keyboard, in an image map or at a control in it: its
+    /// document's location -- or for <c>target="_top"</c> and <c>"_parent"</c> those windows' -- is assigned
+    /// its URL, as that document's script, so a frame's link navigates the frame. A link is followed also when a
+    /// listener of the click took it out of the page, and an area of an image map is not (measured).
     /// </summary>
     private void FollowHyperlink(DomElement link)
     {
-        if (!TryGetAttribute(link, "href", out var href))
+        if (!TryGetAttribute(link, "href", out var href) || IsAreaElement(link) && !link.IsConnected)
             return;
 
         // A javascript: URL is the target location's to run, as the link's document's script
@@ -690,7 +689,8 @@ public sealed partial class DomBridge
         var type = field.TagName.Equals("textarea", StringComparison.OrdinalIgnoreCase)
             ? "textarea"
             : TryGetAttribute(field, "type", out var declared) && declared.Trim().Length > 0 ? declared.Trim().ToLowerInvariant() : "text";
-        var (left, top, width, height) = WithLayoutGeometryCache(() => GetBoundingClientRectForDomElement(field, isRoot: false));
+        var (left, top, width, height) = WithLayoutGeometryCache(() =>
+            WhereDrawnOnPage(field, Shifts.AsDrawn(this, ViewportScroll.X, ViewportScroll.Y)));
         var inFrame = GetFrameForContentDocument(GetOwningDocument(field)) is not null;
         var selection = SelectionOf(field);
         return new FocusedTextField(type, _formState.GetEffectiveValue(field), inFrame)
@@ -763,15 +763,14 @@ public sealed partial class DomBridge
     private static bool IsModifierKey(string key) =>
         key is "Shift" or "Control" or "Alt" or "AltGraph" or "Meta" or "CapsLock" or "NumLock" or "ScrollLock" or "Fn" or "OS";
 
-    /// <summary>The form a control belongs to: the one its <c>form</c> attribute names, or the one around it.</summary>
+    /// <summary>
+    /// The form a control belongs to: the one its <c>form</c> attribute names, or the one around it. The attribute
+    /// names the first element with that id, and when that is no form -- the root, say -- the control belongs to none.
+    /// </summary>
     private static DomElement? FormOwnerOf(DomElement control)
     {
         if (TryGetAttribute(control, "form", out var id) && id.Length > 0)
-        {
-            return control.GetRootNode().Descendants().OfType<DomElement>().FirstOrDefault(element =>
-                element.TagName.Equals("form", StringComparison.OrdinalIgnoreCase) &&
-                TryGetAttribute(element, "id", out var formId) && formId == id);
-        }
+            return FindElementById(control.GetRootNode(), id) is { } named && IsFormElement(named) ? named : null;
 
         return NearestAncestor(control, "form");
     }

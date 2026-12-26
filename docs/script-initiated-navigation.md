@@ -234,10 +234,12 @@ Two things are specific to it:
 **Frames navigate in the bridge, not through the host.** A frame's Location has a host of its own
 (`DomBridge.FrameLocationHost`): a navigation loads the frame's next document in a later task, in
 place of its `src` or `srcdoc`, and fires the frame element's `load`; a fragment navigation fires
-`popstate` and, in a later task, `hashchange` at the frame's window. A frame that asks for the URL it shows more than three times in a
-row is left alone. The frame keeps its window: the old document's members, expandos and listeners are
-taken off it and the new document is built into it, so a `contentWindow` the page kept is still the
-frame's, as a browsing context keeps its WindowProxy.
+`popstate` and, in a later task, `hashchange` at the frame's window. A document around the frame that is
+still loading waits for it, and does not get its `load` before the frame is where it was sent. A frame that asks
+for the URL it shows more than three times in a row is left alone, and one that is sent to the URL that two
+documents around it have stays where it is, as in Chromium. The frame keeps its window: the old document's
+members, expandos and listeners are taken off it and the new document is built into it, so a `contentWindow`
+the page kept is still the frame's, as a browsing context keeps its WindowProxy.
 
 **A frame's `top` and `parent` are a view of the top window.** Every document shares one global
 object, and in a frame's script it answers for the frame, so handing it over as `top` made

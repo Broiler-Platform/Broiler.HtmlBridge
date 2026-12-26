@@ -235,7 +235,7 @@ public class LabelClickTests
             Boxes + " b 0,0,200,60", Acts);
 
         Assert.Equal(done, page.Click(clicked == "x" ? 60 : 10, 10).Notes());
-        Assert.Equal(done == "submit", page.Result.Handled);
+        Assert.True(page.Result.Handled);
         Assert.Equal(done, page.Do($"$('{clicked}').click()").Notes());
     }
 

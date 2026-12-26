@@ -27,7 +27,8 @@ internal static class WindowEventTargetBinding
             return JsValue.Undefined;
         var type = call.Realm.ToJsString(call[0]);
         EventListenerBinding.AddListener(
-            call.Realm, host.WindowListenersForAdd(type), call[1], call.Length > 2 ? call[2] : JsValue.Undefined);
+            call.Realm, host.WindowListenersForAdd(type), call[1], call.Length > 2 ? call[2] : JsValue.Undefined,
+            EventListenerBinding.IsPassiveByDefault(type, target: null));
         return JsValue.Undefined;
     }
 

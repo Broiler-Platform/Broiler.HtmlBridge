@@ -60,7 +60,7 @@ internal sealed partial class FetchBinding
     private JsValue _urlSearchParamsPrototype;
 
     /// <summary>The entries behind each <c>FormData</c> this binding made, for its multipart body.</summary>
-    private readonly ConditionalWeakTable<object, List<KeyValuePair<string, JsValue>>> _formDataEntries = new();
+    private readonly ConditionalWeakTable<object, FormDataState> _formData = new();
 
     /// <summary>The body of each <c>Request</c> this binding made that has one.</summary>
     private readonly ConditionalWeakTable<object, StoredBody> _requestBodies = new();
@@ -278,8 +278,8 @@ internal sealed partial class FetchBinding
             if (BufferSources.TryGetBytes(realm, value, _isArrayBufferView, out var buffered))
                 return new BodyWithType(buffered, null);
 
-            if (_formDataEntries.TryGetValue(IdentityOf(value), out var entries))
-                return EncodeMultipart(entries);
+            if (_formData.TryGetValue(IdentityOf(value), out var formData))
+                return EncodeMultipart(formData.Entries);
 
             if (IsUrlSearchParams(realm, value))
                 return new BodyWithType(Encoding.UTF8.GetBytes(realm.ToJsString(value)), FormUrlEncoded);

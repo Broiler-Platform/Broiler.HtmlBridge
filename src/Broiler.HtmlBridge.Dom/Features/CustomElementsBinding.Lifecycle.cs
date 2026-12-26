@@ -1,4 +1,5 @@
-﻿using System.Text.RegularExpressions;
+﻿using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using Broiler.Dom;
 using Broiler.JSeal;
 
@@ -79,7 +80,7 @@ internal sealed partial class CustomElementsBinding
         {
             // The is value, not an `is` attribute: a constructed customized built-in reports
             // getAttribute('is') as null while still serializing as <button is="…">. Measured.
-            _isValues[created] = definition.Name;
+            _isValues.AddOrUpdate(created, definition.Name);
         }
 
         // A constructed element is upgraded by definition — it was built from its own class. Marking
@@ -121,7 +122,7 @@ internal sealed partial class CustomElementsBinding
     /// order — the elements it parsed before the definition landed.</summary>
     private void UpgradeDefined(CustomElementDefinition definition)
     {
-        foreach (var element in InclusiveElements(definition.Document).ToList())
+        foreach (var element in InclusiveElements(definition.Document))
         {
             if (ReferenceEquals(DefinitionFor(element), definition))
                 TryUpgrade(element, definition);
@@ -130,9 +131,9 @@ internal sealed partial class CustomElementsBinding
 
     /// <summary>
     /// The elements already marked as upgraded, so an element is never upgraded twice, with the definition each
-    /// was upgraded with. It stays theirs in whatever document they are moved to.
+    /// was upgraded with. It stays theirs in whatever document they are moved to, and an entry goes with its element.
     /// </summary>
-    private readonly Dictionary<DomElement, CustomElementDefinition> _upgraded = [];
+    private readonly ConditionalWeakTable<DomElement, CustomElementDefinition> _upgraded = [];
 
     /// <summary>
     /// Runs <paramref name="definition"/>'s constructor against <paramref name="element"/>, then the
@@ -184,10 +185,10 @@ internal sealed partial class CustomElementsBinding
             // being connected: an upgrade inside a form reports that form, and one outside any form
             // reports null only once something moves it. Tracked from here so the first observation
             // is the upgrade itself rather than a later mutation.
-            _formAssociated.Add(element);
-            _formOwners[element] = _host.FormOwnerOf(element);
-            _disabled[element] = _host.IsFormControlDisabled(element);
-            if (_formOwners[element] is { } owner)
+            var state = new FormState { Owner = _host.FormOwnerOf(element), IsDisabled = _host.IsFormControlDisabled(element) };
+            _formAssociated.AddOrUpdate(element, state);
+            _hasFormAssociated = true;
+            if (state.Owner is { } owner)
                 InvokeReaction(element, "formAssociatedCallback", _host.WrapNode(owner));
         }
 
@@ -195,11 +196,17 @@ internal sealed partial class CustomElementsBinding
             InvokeReaction(element, "connectedCallback");
     }
 
-    /// <summary>The upgraded form-associated custom elements, and the two pieces of state whose
-    /// changes they are told about.</summary>
-    private readonly HashSet<DomElement> _formAssociated = [];
-    private readonly Dictionary<DomElement, DomElement?> _formOwners = [];
-    private readonly Dictionary<DomElement, bool> _disabled = [];
+    /// <summary>The two pieces of state whose changes a form-associated custom element is told about.</summary>
+    private sealed class FormState
+    {
+        public DomElement? Owner { get; set; }
+
+        public bool IsDisabled { get; set; }
+    }
+
+    /// <summary>The upgraded form-associated custom elements. An entry goes with its element.</summary>
+    private readonly ConditionalWeakTable<DomElement, FormState> _formAssociated = [];
+    private bool _hasFormAssociated;
 
     /// <summary>
     /// Re-reads every form-associated custom element's owner and disabled state and reports what
@@ -216,23 +223,23 @@ internal sealed partial class CustomElementsBinding
     /// </remarks>
     internal void SyncFormState()
     {
-        if (_formAssociated.Count == 0)
+        if (!_hasFormAssociated)
             return;
 
-        foreach (var element in _formAssociated.ToList())
+        foreach (var (element, state) in _formAssociated.ToList())
         {
             var owner = _host.FormOwnerOf(element);
-            if (!_formOwners.TryGetValue(element, out var previousOwner) || !ReferenceEquals(previousOwner, owner))
+            if (!ReferenceEquals(state.Owner, owner))
             {
-                _formOwners[element] = owner;
+                state.Owner = owner;
                 InvokeReaction(element, "formAssociatedCallback",
                     owner is null ? JsValue.Null : _host.WrapNode(owner));
             }
 
             var disabled = _host.IsFormControlDisabled(element);
-            if (!_disabled.TryGetValue(element, out var previousDisabled) || previousDisabled != disabled)
+            if (state.IsDisabled != disabled)
             {
-                _disabled[element] = disabled;
+                state.IsDisabled = disabled;
                 InvokeReaction(element, "formDisabledCallback", JsValue.Boolean(disabled));
             }
         }
@@ -251,7 +258,7 @@ internal sealed partial class CustomElementsBinding
     {
         foreach (var control in controls)
         {
-            if (_formAssociated.Contains(control))
+            if (_formAssociated.TryGetValue(control, out _))
                 InvokeReaction(control, "formResetCallback");
         }
     }
@@ -293,32 +300,57 @@ internal sealed partial class CustomElementsBinding
         }
     }
 
+    /// <summary>
+    /// What each custom element is yet to hear of the tree, in order: its reaction queue in HTML.
+    /// </summary>
+    private readonly Dictionary<DomElement, Queue<Action>> _reactions = new(ReferenceEqualityComparer.Instance);
+
     /// <summary>Dispatches the connected/disconnected reactions for a tree mutation.</summary>
+    /// <remarks>
+    /// Who hears of the change is settled before anyone does. What a component adds when it is connected hears of that by itself,
+    /// and what it takes out when it is disconnected has left the document all the same. An element that a callback
+    /// moves while it is yet to hear something hears that first, and so does not end with what is no longer true.
+    /// </remarks>
     internal void OnChildListMutation(IReadOnlyList<DomNode> added, IReadOnlyList<DomNode> removed)
     {
-        foreach (var node in removed)
+        var told = new List<DomElement>();
+        foreach (var element in removed.SelectMany(InclusiveElements).Where(IsCustom))
+            Enqueue(element, () => InvokeReaction(element, "disconnectedCallback"));
+
+        foreach (var element in added.SelectMany(InclusiveElements))
         {
-            foreach (var element in InclusiveElements(node))
-                InvokeReaction(element, "disconnectedCallback");
+            // An element inserted with a definition already in place becomes a custom element
+            // now — the shape a page produces with `innerHTML` or by appending parsed markup
+            // after its component script ran. Upgrading dispatches the connected reaction itself,
+            // so it must not be dispatched twice.
+            if (!IsCustom(element))
+            {
+                if (DefinitionFor(element) is { } definition)
+                    Enqueue(element, () => TryUpgrade(element, definition));
+            }
+            else if (_host.IsConnected(element))
+            {
+                Enqueue(element, () => InvokeReaction(element, "connectedCallback"));
+            }
         }
 
-        foreach (var node in added)
+        foreach (var element in told)
         {
-            foreach (var element in InclusiveElements(node))
+            while (_reactions.TryGetValue(element, out var queue))
             {
-                // An element inserted with a definition already in place becomes a custom element
-                // now — the shape a page produces with `innerHTML` or by appending parsed markup
-                // after its component script ran. Upgrading dispatches the connected reaction itself,
-                // so it must not be dispatched twice.
-                if (!_upgraded.ContainsKey(element) && DefinitionFor(element) is { } definition)
-                {
-                    TryUpgrade(element, definition);
-                    continue;
-                }
-
-                if (_host.IsConnected(element))
-                    InvokeReaction(element, "connectedCallback");
+                var reaction = queue.Dequeue();
+                if (queue.Count == 0)
+                    _reactions.Remove(element);
+                reaction();
             }
+        }
+
+        void Enqueue(DomElement element, Action reaction)
+        {
+            told.Add(element);
+            if (!_reactions.TryGetValue(element, out var queue))
+                _reactions[element] = queue = new Queue<Action>();
+            queue.Enqueue(reaction);
         }
     }
 
@@ -357,6 +389,24 @@ internal sealed partial class CustomElementsBinding
             InvokeReaction(element, "adoptedCallback", oldDocument, newDocument);
     }
 
-    private static IEnumerable<DomElement> InclusiveElements(DomNode node) =>
-        node.InclusiveDescendants().OfType<DomElement>();
+    /// <summary>
+    /// The elements of <paramref name="node"/>'s tree in order, itself among them, and those in the shadow trees of its elements
+    /// (DOM's shadow-including inclusive descendants). It is a list of its own, which nothing that a callback does changes.
+    /// </summary>
+    private static List<DomElement> InclusiveElements(DomNode node)
+    {
+        var elements = new List<DomElement>();
+        Add(node);
+        return elements;
+
+        void Add(DomNode root)
+        {
+            foreach (var element in root.InclusiveDescendants().OfType<DomElement>())
+            {
+                elements.Add(element);
+                if (element.InternalShadowRoot is { } tree)
+                    Add(tree);
+            }
+        }
+    }
 }
