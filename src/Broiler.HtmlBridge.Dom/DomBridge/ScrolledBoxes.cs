@@ -67,8 +67,7 @@ public sealed partial class DomBridge
     }
 
     /// <summary>Whether <paramref name="element"/> is the root element of the page, whose offset is that of the page's own viewport.</summary>
-    private bool IsRootOfPage(DomElement element) =>
-        ReferenceEquals(element, DocumentElement) || ReferenceEquals(element.ParentNode, _document);
+    private bool IsRootOfPage(DomElement element) => ReferenceEquals(element.ParentNode, _document);
 
     /// <summary>
     /// A box that was taken out of its document, by itself or with what it is in, is at the top when it comes back. A
@@ -90,6 +89,9 @@ public sealed partial class DomBridge
     {
         _scrolledBoxes.Clear();
         _scrollsInRangeOf = null;
+        _pageScroll.Left.Remove();
+        _pageScroll.Top.Remove();
+        _pageInDoubt = false;
         _pageEnd = null;
     }
 
@@ -99,7 +101,8 @@ public sealed partial class DomBridge
     /// that asks with every scroll is answered at once.
     /// </summary>
     private double GetScrollOffsetAfterLayout(DomElement element, bool vertical) =>
-        !_scrolledBoxes.ContainsKey(element) ? GetElementScrollOffset(element, vertical)
+        IsRootOfPage(element) ? GetPageScrollAfterLayout(vertical)
+        : !_scrolledBoxes.ContainsKey(element) ? GetElementScrollOffset(element, vertical)
         : !HasBoxToScroll(element) ? 0
         : _scrollsInDoubt ? WithLayoutGeometryCache(() => GetElementScrollOffset(element, vertical))
         : GetElementScrollOffset(element, vertical);
@@ -153,6 +156,37 @@ public sealed partial class DomBridge
         }
     }
 
+    // Whether a script has given the page another root element, or taken it out, since the page was last brought into range.
+    private bool _pageInDoubt;
+
+    /// <summary>
+    /// What is in the document itself has changed: the page has got another root element, or has lost the one it had. The
+    /// window stays as far down as it is, unless the page ends before that now. Chromium finds that out when a script asks
+    /// where the window is, or with the next frame (measured).
+    /// </summary>
+    private void OnRootOfPageChanged()
+    {
+        if (_pageInDoubt || _mutationDeliverySuppressionDepth > 0 || _pageScroll is { Left.Value: 0, Top.Value: 0 })
+            return;
+
+        _pageInDoubt = true;
+        QueueFrameAction(() => GetPageScrollAfterLayout(vertical: true));
+    }
+
+    /// <summary>
+    /// Where the page is scrolled to, for a script that asks. As for a box (<see cref="GetScrollOffsetAfterLayout"/>) the page
+    /// is laid out for it only when that can make a difference: when it has got another root element.
+    /// </summary>
+    private double GetPageScrollAfterLayout(bool vertical)
+    {
+        if (_pageInDoubt && DocumentElement is null)
+            BringPageIntoRange();
+        else if (_pageInDoubt)
+            WithLayoutGeometryCache(static () => 0);
+
+        return PageScrollOffset(vertical);
+    }
+
     // Where the page ended by the layout that was looked at last.
     private PageEnd? _pageEnd;
 
@@ -178,7 +212,16 @@ public sealed partial class DomBridge
     /// </remarks>
     private void BringPageIntoRange()
     {
-        if (DocumentElement is not { } root || _anchorPassAppliedToLiveTree ||
+        _pageInDoubt = false;
+        if (DocumentElement is not { } root)
+        {
+            // There is nothing on it to scroll to.
+            _pageEnd = null;
+            ScrollPageBackTo(0, 0);
+            return;
+        }
+
+        if (_anchorPassAppliedToLiveTree ||
             _sharedGeometrySnapshot is not { } layout || ReferenceEquals(_pageEnd?.Layout, layout))
         {
             return;
@@ -211,12 +254,7 @@ public sealed partial class DomBridge
         if (AreClose(back.Left, left) && AreClose(back.Top, top))
             return;
 
-        StoreScrollOffset(root, back.Left, back.Top);
-        if (ScrollIsHeard(root))
-        {
-            PendScrollEvent(_pendingScrollTargets, root);
-            PendScrollEvent(_pendingScrollEndTargets, root);
-        }
+        ScrollPageBackTo(back.Left, back.Top);
 
         // How far past the end of the page the host had the window before a change that has made the page end before it;
         // null when none has.
@@ -228,6 +266,20 @@ public sealed partial class DomBridge
                 : end > allNow + 1 && allNow < allBefore ? Math.Max(0, end - allBefore) / zoom
                 : null;
         }
+    }
+
+    private void ScrollPageBackTo(double left, double top)
+    {
+        if (_pageScroll.Left.Value == left && _pageScroll.Top.Value == top)
+            return;
+
+        _pageScroll.Left.Set(left);
+        _pageScroll.Top.Set(top);
+        if (!ScrollIsHeard(_document))
+            return;
+
+        PendScrollEvent(_pendingScrollTargets, _document);
+        PendScrollEvent(_pendingScrollEndTargets, _document);
     }
 
     /// <summary>

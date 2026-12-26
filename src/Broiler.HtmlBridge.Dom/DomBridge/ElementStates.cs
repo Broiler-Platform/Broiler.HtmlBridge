@@ -40,10 +40,10 @@ namespace Broiler.HtmlBridge;
 /// </remarks>
 public sealed partial class DomBridge
 {
-    private readonly HashSet<DomElement> _userInteracted = new(ReferenceEqualityComparer.Instance);
-    private readonly HashSet<DomElement> _userEdited = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<DomDocument, DomElement> _targets = new(ReferenceEqualityComparer.Instance);
     // Element-keyed, so an entry goes with its element.
+    private readonly ConditionalWeakTable<DomElement, object> _userInteracted = [];
+    private readonly ConditionalWeakTable<DomElement, object> _userEdited = [];
     private readonly ConditionalWeakTable<DomElement, object> _indeterminate = new();
     private readonly HashSet<DomElement> _fullscreenElements = new(ReferenceEqualityComparer.Instance);
 
@@ -57,9 +57,9 @@ public sealed partial class DomBridge
             state |= CssElementState.Target;
         }
 
-        if (_userInteracted.Contains(element))
+        if (_userInteracted.TryGetValue(element, out _))
             state |= CssElementState.UserInteracted;
-        if (_userEdited.Contains(element))
+        if (_userEdited.TryGetValue(element, out _))
             state |= CssElementState.UserEdited;
 
         // The matcher asks a checkbox alone for it; a radio button and a progress bar have their own rules.
@@ -176,7 +176,7 @@ public sealed partial class DomBridge
     /// <summary>The user committed a change to <paramref name="control"/>: it is <c>:user-valid</c> or <c>:user-invalid</c> from now on.</summary>
     private void MarkUserInteracted(DomElement control)
     {
-        if (_userInteracted.Add(control))
+        if (_userInteracted.TryAdd(control, Held))
             NoteElementStateChange();
     }
 
@@ -185,7 +185,7 @@ public sealed partial class DomBridge
     {
         var changed = false;
         foreach (var control in FormControlsOf(form))
-            changed |= _userInteracted.Add(control);
+            changed |= _userInteracted.TryAdd(control, Held);
         if (changed)
             NoteElementStateChange();
     }
@@ -207,7 +207,7 @@ public sealed partial class DomBridge
     /// <summary>The user changed <paramref name="field"/>'s value by editing it.</summary>
     private void MarkUserEdited(DomElement field)
     {
-        if (_userEdited.Add(field))
+        if (_userEdited.TryAdd(field, Held))
             NoteElementStateChange();
     }
 

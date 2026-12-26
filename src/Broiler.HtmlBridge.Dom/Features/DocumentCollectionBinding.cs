@@ -112,12 +112,7 @@ internal static class DocumentCollectionBinding
         if (host.RunningInsertedScript is { } inserted)
             return host.WrapNode(inserted);
 
-        var index = host.CurrentScriptIndex;
-        if (index < 0 || index >= host.Elements.Count)
-            return JsValue.Null;
-
-        var element = host.Elements[index];
-        return IsTag(element, "script") ? host.WrapNode(element) : JsValue.Null;
+        return host.CurrentScript is { } element && IsTag(element, "script") ? host.WrapNode(element) : JsValue.Null;
     }
 
     /// <summary>

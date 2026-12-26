@@ -63,7 +63,7 @@ public class ScrolledPageTests
 
     /// <summary>
     /// What is fixed is so in a root element that is transformed or contains its paint, and goes with the page then. A host
-    /// draws it in the window all the same (measured with the renderer), so that is where the user presses it.
+    /// draws it there as well (Broiler.HTML since 0.1.0-preview.36), so that is where the user presses it.
     /// </summary>
     [Theory]
     [InlineData("transform: translateX(0)", 150)]
@@ -78,7 +78,21 @@ public class ScrolledPageTests
         page.Do("scrollTo(0, 100)");
 
         Assert.Equal($"20,{top},100,40 c", page.Ask($"rect('c') + ' ' + hit(30, {top + 10})"));
-        Assert.Equal("mousedown c 30,260,30,360,10,10", page.Press(30, 360).Notes());
+        Assert.Equal($"mousedown c 30,{top + 10},30,{top + 110},10,10", page.Press(30, top + 110).Notes());
+    }
+
+    /// <summary>In a frame a host draws it in the window of that all the same, and so that is where the user presses it.</summary>
+    [Fact]
+    public void WhatIsFixedInTheRootOfAFrame()
+    {
+        using var page = Page(
+            "<iframe id=\"f\" srcdoc=\"<html id='in' style='transform: translateX(0)'><body style='margin: 0'><button id='c' style='position: fixed; left: 20px; top: 150px; width: 100px; height: 40px; margin: 0; border: 0; padding: 0'>x</button>" +
+            "<div id='s' style='height: 1000px'></div></body></html>\"></iframe>",
+            "f 20,100,300,200 in 20,100,300,1000 c 40,250,100,40 s 20,100,300,1000");
+        page.Do("$('f').contentDocument.addEventListener('mousedown', function (e) { note(e.target.id); }); $('f').contentWindow.scrollTo(0, 100)");
+
+        Assert.Equal("20,50,100,40 c", page.Ask("framed('c') + ' ' + hitFramed(30, 60)"));
+        Assert.Equal("s c", page.Press(50, 170).Notes() + " " + page.Press(50, 260).Notes());
     }
 
     /// <summary>

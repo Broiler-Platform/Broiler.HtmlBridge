@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Broiler.Dom;
+using Broiler.HtmlBridge.Dom.Runtime;
 using static Broiler.HtmlBridge.DomBridgeUtils;
 
 namespace Broiler.HtmlBridge;
@@ -24,6 +25,9 @@ namespace Broiler.HtmlBridge;
 /// </remarks>
 public sealed partial class DomBridge
 {
+    // The node that moveBefore() is moving, which the DOM reports as if it was taken out and put back.
+    private DomNode? _movedNode;
+
     // The preferred set of each document that has one. It keeps it when the sheet that has named it goes.
     private readonly ConditionalWeakTable<DomDocument, string> _preferredSheetSets = [];
 
@@ -56,19 +60,24 @@ public sealed partial class DomBridge
     {
         if ((record.Type == DomMutationType.CharacterData ? record.Target.ParentNode : record.Target) is DomElement target)
             ForgetStyleSheet(target);
-        // One that is put elsewhere leaves the document and comes back. A clone comes with a copy of what is known of the original's.
+        // One that is put elsewhere leaves the document and comes back, but for a link that moveBefore() moves (Chromium, measured).
+        // A clone comes with a copy of what is known of the original's.
         foreach (var node in (IEnumerable<DomNode>)[.. record.RemovedNodes ?? [], .. record.AddedNodes ?? []])
         {
-            foreach (var element in node.InclusiveDescendants().OfType<DomElement>())
-                ForgetStyleSheet(element);
+            foreach (var element in ShadowIncludingElementsOf(node))
+            {
+                if (!ReferenceEquals(node, _movedNode) || !IsLink(element))
+                    ForgetStyleSheet(element);
+            }
         }
 
         NamePreferredSheetSet(record.AddedNodes ?? []);
     }
 
     /// <summary>
-    /// <paramref name="owner"/> gives up its sheet. If it has another one afterwards, that is as it was written or loaded: what a
-    /// script has done to the one before is not done to it, and it may come from another address.
+    /// <paramref name="owner"/> gives up its sheet. If it has another one afterwards, that is as it was written or loaded, and it
+    /// may come from another address. What a script has done to the one before is not done to it, and neither is what a script that
+    /// still has that one does later (<see cref="BuildStyleSheet"/>).
     /// </summary>
     /// <remarks>
     /// The text of a linked sheet stays known by its address (<see cref="FetchExternalStylesheet"/>), so the same one again is not
@@ -79,8 +88,10 @@ public sealed partial class DomBridge
         if (!_styleSheetRuntimeStates.TryGetValue(owner, out var state))
             return;
 
-        state.ForgetSheet();
+        _styleSheetRuntimeStates.AddOrUpdate(owner, state.ForNextSheet());
         _styleSheetCache.Remove(owner);
+        // As the writes to what is in the state do: a render projection copies it.
+        BridgeRuntimeStateEpoch.Bump();
     }
 
     /// <summary>
@@ -136,9 +147,11 @@ public sealed partial class DomBridge
                 ForgetStyleSheet(element);
             if (isDisabled && !HasAttr(element, "disabled"))
                 StyleSheetStateFor(element).IsEnabledByScript = true;
+            QueueLinkLoad(element);
         }
 
-        if (IsStyleSheetOwner(element) || IsDefaultStyle(element))
+        // Any link, as one that has another rel now may have had a sheet.
+        if (IsLink(element) || IsStyleSheetOwner(element) || IsDefaultStyle(element))
         {
             NamePreferredSheetSet([element]);
             ClearComputedPropsCache();

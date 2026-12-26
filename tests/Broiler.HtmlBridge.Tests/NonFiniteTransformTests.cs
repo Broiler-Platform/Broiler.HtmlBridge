@@ -157,15 +157,15 @@ public class NonFiniteTransformTests
         Assert.Equal(UntransformedRect, RectOf(style));
 
     /// <summary>
-    /// The refusal is per function, which is this parser's established granularity for what it
-    /// cannot model — so the rest of the list still applies. <c>translateY(20px)</c> beside a
-    /// refused <c>translateX</c> still moves the box 20px down.
+    /// A valid numeric token that overflows is refused by the bridge per function.
+    /// Invalid tokens such as <c>Infinitypx</c> and <c>NaN</c> invalidate the whole declaration
+    /// in the cascade before it reaches the bridge.
     /// </summary>
     [Theory]
     [InlineData("transform: translateX(1e400px) translateY(20px)", "0,20,100,50")]
-    [InlineData("transform: translateY(20px) translateX(Infinitypx)", "0,20,100,50")]
-    [InlineData("transform: scale(NaN) translateY(20px)", "0,20,100,50")]
-    public void ARefusedFunctionDoesNotTakeTheRestOfTheListWithIt(string style, string expected) =>
+    [InlineData("transform: translateY(20px) translateX(Infinitypx)", UntransformedRect)]
+    [InlineData("transform: scale(NaN) translateY(20px)", UntransformedRect)]
+    public void TheCascadeAndTheBridgeRefuseDifferentInvalidTransforms(string style, string expected) =>
         Assert.Equal(expected, RectOf(style));
 
     /// <summary>

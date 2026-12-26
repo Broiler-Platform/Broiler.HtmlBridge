@@ -324,6 +324,12 @@ public sealed partial class DomBridge
     private bool IsLaidOutAsFixed(DomElement box) =>
         IsInTopLayer(box) || ClipEscapeOf(box, GetComputedProps(box)) == ClipEscape.ToTransformedAncestor;
 
+    // A measured fixed box without a native anchor placement snapshot needs the bridge's
+    // viewport-relative insets. A native snapshot can follow the anchor during host scrolling.
+    private bool NeedsFixedAnchorProjection(DomElement box) =>
+        IsLaidOutAsFixed(box) && UseSharedLayoutGeometry &&
+        TryGetSharedLayoutGeometry(ResolveRenderSource(box), out var layout) && layout.Anchored is null;
+
     /// <summary>
     /// The size of what contains <paramref name="box"/>, an anchored box: what <c>right</c> and <c>bottom</c> count
     /// from, and what the box has to fit in. It is in the pixels of the box (<see cref="PixelOf"/>).

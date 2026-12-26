@@ -515,13 +515,16 @@ public sealed partial class DomBridge
                 // position-try box is baked here and has its position-try neutralized inline so
                 // the engine's fallback pass skips the already-baked box. The neutralizer is
                 // stamped unconditionally.
-                if (IsMvpNativeAnchorInsetBox(element, cssProps, anchorRegistry, positionTryRules))
+                // In the window all of them are, but for those that the bridge has placed itself.
+                if (_placedByBridge is { } placed ? !placed.Contains(element) : IsMvpNativeAnchorInsetBox(element, cssProps, anchorRegistry, positionTryRules))
                 {
                     // handed off to the engine — the bridge does not touch this box
                 }
                 else
                 {
-                    TryApplyFallback(element, cssProps, anchorRegistry, positionTryRules, fallbacks!);
+                    // One that has fallen back is where that has it in the window, which need not be at its anchor.
+                    if (TryApplyFallback(element, cssProps, anchorRegistry, positionTryRules, fallbacks!))
+                        _placedByBridge?.Remove(element);
                     BakedInlineStyle(element)["position-try-fallbacks"] = "none";
                     BakedInlineStyle(element)["position-try"] = "normal";
                 }
@@ -535,7 +538,8 @@ public sealed partial class DomBridge
             ResolvePositionTryFallbacksTree(child, anchorRegistry, positionTryRules);
     }
 
-    private void TryApplyFallback(DomElement element, Dictionary<string, string> baseProps, Dictionary<string, AnchorInfo> anchorRegistry,
+    /// <returns>Whether the box had to fall back, and could.</returns>
+    private bool TryApplyFallback(DomElement element, Dictionary<string, string> baseProps, Dictionary<string, AnchorInfo> anchorRegistry,
         Dictionary<string, IReadOnlyDictionary<string, string>> positionTryRules, string fallbackList)
     {
         // Get the containing block dimensions, and how far that goes.
@@ -555,7 +559,7 @@ public sealed partial class DomBridge
         if (inArea?.Fits ?? (PlaceOn(vertical: false, baseProps, rule: null, defaultAnchor, baseAnchor) is not null &&
                 PlaceOn(vertical: true, baseProps, rule: null, defaultAnchor, baseAnchor) is not null))
         {
-            return;
+            return false;
         }
 
         foreach (var name in PositionTryRule.ParseFallbackList(fallbackList))
@@ -577,7 +581,7 @@ public sealed partial class DomBridge
 
                 WriteRestOf(with, rule);
                 WriteInArea(element, place, with);
-                return;
+                return true;
             }
 
             if (PlaceOn(vertical: false, with, rule, anchor, anchorName) is { } across && PlaceOn(vertical: true, with, rule, anchor, anchorName) is { } down)
@@ -587,9 +591,11 @@ public sealed partial class DomBridge
                 WriteByInsets(down, "height", "top", "bottom", "align-self");
                 BakedInlineStyle(element).Remove("inset");
                 NotePlaced(element);
-                return;
+                return true;
             }
         }
+
+        return false;
 
         PlaceByInsets? PlaceOn(bool vertical, IReadOnlyDictionary<string, string> with, IReadOnlyDictionary<string, string>? rule, AnchorInfo? anchor, string? anchorName)
         {

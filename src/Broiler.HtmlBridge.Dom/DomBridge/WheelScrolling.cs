@@ -32,11 +32,14 @@ namespace Broiler.HtmlBridge;
 public sealed partial class DomBridge
 {
     /// <summary>A run of turns: the element that hears them, and what scrolls for them.</summary>
-    private sealed class WheelRun(DomElement target, DomElement scroller)
+    private sealed class WheelRun(DomElement target, DomElement scroller, bool isOfPage)
     {
         public DomElement Target { get; set; } = target;
 
         public DomElement Scroller { get; } = scroller;
+
+        /// <summary>Whether it is the page that scrolls, which goes on when that gets another root element (measured).</summary>
+        public bool IsOfPage { get; } = isOfPage;
 
         /// <summary>
         /// How far the turns have come on each axis, to a fraction of a pixel and without snapping, and where that left the
@@ -113,23 +116,26 @@ public sealed partial class DomBridge
 
         if (run is null)
         {
-            // On the page as its listeners have left it.
-            var scroller = WithLayoutGeometryCache(() => ScrolledByTurn(target.IsConnected ? target : HitTestLevels(pointer)[^1].Target, x, y));
+            // On the page as its listeners have left it, which can be without anything on it.
+            var scroller = WithLayoutGeometryCache(() =>
+                (target.IsConnected ? target : HitTestLevels(pointer).LastOrDefault().Target) is { } over ? ScrolledByTurn(over, x, y) : null);
             if (scroller is null)
                 return new WheelInputResult(true, false);
 
-            run = new WheelRun(target, scroller);
+            run = new WheelRun(target, scroller, IsRootOfPage(scroller));
         }
 
         run.Target = target;
         _wheelRun = run;
-        if (IsRootOfPage(run.Scroller))
+        if (run.IsOfPage)
         {
-            return new WheelInputResult(true, false)
-            {
-                PageDeltaX = IsScrolledByUser(run.Scroller, vertical: false) ? x : 0,
-                PageDeltaY = IsScrolledByUser(run.Scroller, vertical: true) ? y : 0,
-            };
+            return DocumentElement is not { } root
+                ? new WheelInputResult(true, false)
+                : new WheelInputResult(true, false)
+                {
+                    PageDeltaX = IsScrolledByUser(root, vertical: false) ? x : 0,
+                    PageDeltaY = IsScrolledByUser(root, vertical: true) ? y : 0,
+                };
         }
 
         // What is gone by now, or is not shown any more, scrolls no more, and nothing does in its place until the run ends
@@ -176,7 +182,9 @@ public sealed partial class DomBridge
         for (var loaded = 0; loaded < MaxInputFrameDepth && LoadFrameTurnedOver(levels[^1].Target); loaded++)
         {
             isHeard = true;
-            levels = WithLayoutGeometryCache(() => HitTestLevels(pointer));
+            if (WithLayoutGeometryCache(() => HitTestLevels(pointer)) is not { Count: > 0 } now)
+                break;
+            levels = now;
         }
 
         return levels;

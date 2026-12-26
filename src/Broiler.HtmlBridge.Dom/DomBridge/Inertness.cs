@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Broiler.Dom;
 using static Broiler.HtmlBridge.DomBridgeUtils;
 
@@ -28,8 +29,9 @@ public sealed partial class DomBridge
     // The dialogs open as modal ones: what blocks their documents, looked up without walking a document.
     private readonly HashSet<DomElement> _modalDialogs = new(ReferenceEqualityComparer.Instance);
 
-    // What had focus when each open dialog opened, which its close gives focus back to.
-    private readonly Dictionary<DomElement, DomElement?> _dialogPreviouslyFocused = new(ReferenceEqualityComparer.Instance);
+    // What had focus when each open dialog opened, which its close gives focus back to. An entry goes with its dialog, which may
+    // leave the page without a close.
+    private readonly ConditionalWeakTable<DomElement, DomElement?> _dialogPreviouslyFocused = [];
 
     /// <summary>
     /// Whether <paramref name="element"/> is inert: in what an <c>inert</c> attribute covers, or in a document
@@ -100,7 +102,7 @@ public sealed partial class DomBridge
     private void RunDialogFocusingSteps(DomElement dialog)
     {
         var document = GetOwningDocument(dialog);
-        _dialogPreviouslyFocused[dialog] = FocusedElementIn(document);
+        _dialogPreviouslyFocused.AddOrUpdate(dialog, FocusedElementIn(document));
 
         var control = AutofocusDelegateIn(FlatDescendantsOf(dialog)) ??
                       FlatDescendantsOf(dialog).FirstOrDefault(IsFocusable) ??

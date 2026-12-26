@@ -71,10 +71,13 @@ internal interface IDocumentNodeHost
     DomNode DocumentNode { get; }
 }
 
-/// <summary>The document's root element — <c>documentElement</c>, the <c>&lt;html&gt;</c> of a page.</summary>
+/// <summary>
+/// The document's root element — <c>documentElement</c>, the <c>&lt;html&gt;</c> of a page — as it is now, or null for a
+/// page that a script has left without one.
+/// </summary>
 internal interface IDocumentElementHost
 {
-    DomElement DocumentElement { get; }
+    DomElement? DocumentElement { get; }
 }
 
 /// <summary>Every element in the page's document, in tree order — the set its queries and collections search.</summary>

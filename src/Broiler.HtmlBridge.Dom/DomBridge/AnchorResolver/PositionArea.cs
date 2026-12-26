@@ -21,7 +21,8 @@ public sealed partial class DomBridge
     /// </summary>
     private void ResolvePositionAreaValues(DomElement element, Dictionary<string, AnchorInfo> anchorRegistry,
         HashSet<DomElement> scrollContainersNeedingRelative,
-        List<(DomElement element, DomElement oldParent, DomElement newParent)> deferredDomMoves)
+        List<(DomElement element, DomElement oldParent, DomElement newParent)> deferredDomMoves,
+        Dictionary<string, IReadOnlyDictionary<string, string>> positionTryRules)
     {
         if (!IsText(element))
         {
@@ -50,7 +51,10 @@ public sealed partial class DomBridge
                 // that and the not-yet-native residue is baked below.
                 var style = GetSyncedScopedEngine(element).GetCascadedStyle(element, includeInlineStyle: true);
                 var place =
-                    IsMvpNativeAnchorBox(element, positionAnchor, cssProps) && !IsScrolledPastFixedBox(anchor, element)
+                    IsMvpNativeAnchorBox(element, positionAnchor, cssProps) &&
+                    !HasCalculatedAnchorFallback(cssProps, positionTryRules) &&
+                    !((IsScrolledPastFixedBox(anchor, element) || TriesAnotherSize(cssProps, positionTryRules)) &&
+                        NeedsFixedAnchorProjection(element))
                         ? null
                         : FindPlaceInArea(element, anchor, anchorRegistry, positionArea, scrollContainer, style);
 
@@ -129,7 +133,7 @@ public sealed partial class DomBridge
         // InlineContainingBlocks.
         foreach (var child in SnapshotChildren(element))
             ResolvePositionAreaValues(child, anchorRegistry, scrollContainersNeedingRelative,
-                deferredDomMoves);
+                deferredDomMoves, positionTryRules);
     }
 
     /// <summary>
@@ -409,6 +413,7 @@ public sealed partial class DomBridge
     /// nothing of it: a menu that opens on a scrolled page would be as far from its button as the page is scrolled.
     /// </summary>
     private bool IsScrolledPastFixedBox(AnchorInfo anchor, DomElement box) =>
+        (ViewportScroll != default || HasScrolledBoxes) &&
         IsLaidOutAsFixed(box) && anchor.SourceElement is { } source && ScrolledAway(source, box) != default;
 
     /// <summary>
@@ -469,6 +474,10 @@ public sealed partial class DomBridge
         // the correct containing-block rect, so the anchored boxes place identically to a
         // relative inline CB. No bridge/engine disagreement remains; both inline-CB cases go
         // native.
+
+        // In the window the engine places all of them, and tries their fallbacks.
+        if (_placedByBridge is not null)
+            return IsNextToAnchor(element);
 
         // position-try and anchor()/anchor-size() are out of the MVP subset.
         if (cssProps.ContainsKey("position-try-fallbacks") || cssProps.ContainsKey("position-try"))

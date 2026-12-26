@@ -31,11 +31,9 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// <b><c>textContent</c> is a nullable <c>DOMString</c> and the two markup members are not.</b> Its
 /// setter is <see cref="NodeAccessorsBinding.SetTextContent"/>, the one every node kind uses, which
 /// passes <c>null</c> and <c>undefined</c> through as IDL null, so <c>el.textContent = null</c> leaves no
-/// children at all. Coercing it like the other two would leave one text node reading
-/// <c>"null"</c>. The markup setters do coerce, so <c>innerHTML = null</c> parses the string
-/// <c>"null"</c>, and that is a known difference from Chromium rather than parity: the two are
-/// <c>[LegacyNullToEmptyString]</c>, so a browser reads <c>null</c> as the empty string and
-/// <c>el.innerHTML = null</c> leaves the element empty.
+/// children at all. The markup members are <c>[LegacyNullToEmptyString]</c>, as <c>innerText</c> and
+/// <c>outerText</c> are (<see cref="DomBridgeUtils.StringNullAsEmpty"/>): <c>el.innerHTML = null</c> leaves the
+/// element empty too, but <c>el.innerHTML = undefined</c> writes the word.
 /// </para>
 /// <para>
 /// <b><see cref="InstallTextContent"/> takes the wrapper handle and reads the realm off the host.</b>
@@ -97,19 +95,28 @@ internal static class ElementContentBinding
 
     private static JsValue SetInnerHtml(IElementContentHost host, DomElement element, in JsCall call)
     {
-        host.SetElementInnerHtml(element, StringArgument(in call));
+        host.SetElementInnerHtml(element, DomBridgeUtils.StringNullAsEmpty(in call));
         return JsValue.Undefined;
     }
 
     private static JsValue SetOuterHtml(IElementContentHost host, DomElement element, in JsCall call)
     {
-        host.SetElementOuterHtml(element, StringArgument(in call));
+        var html = DomBridgeUtils.StringNullAsEmpty(in call);
+
+        // Markup takes the place of no document's root element, the page's or a frame's (measured).
+        if (element.ParentNode is DomDocument)
+        {
+            throw call.Realm.DomError("NoModificationAllowedError",
+                "Failed to set the 'outerHTML' property on 'Element': This element's parent is a Document, which may not be modified.");
+        }
+
+        host.SetElementOuterHtml(element, html);
         return JsValue.Undefined;
     }
 
     private static JsValue SetInnerText(IElementContentHost host, DomElement element, in JsCall call)
     {
-        host.SetElementInnerText(element, LegacyNullToEmptyStringArgument(in call));
+        host.SetElementInnerText(element, DomBridgeUtils.StringNullAsEmpty(in call));
         return JsValue.Undefined;
     }
 
@@ -118,21 +125,14 @@ internal static class ElementContentBinding
         if (element.ParentNode is null)
             throw call.Realm.DomError("NoModificationAllowedError", "Cannot set outerText on an element without a parent.");
 
-        host.SetElementOuterText(element, LegacyNullToEmptyStringArgument(in call));
+        // A text takes its place no more than markup does (measured). The root was taken out before the text was refused.
+        if (element.ParentNode is DomDocument)
+        {
+            throw call.Realm.DomError("HierarchyRequestError",
+                "Failed to set the 'outerText' property on 'HTMLElement': Nodes of type '#text' may not be inserted inside nodes of type '#document'.");
+        }
+
+        host.SetElementOuterText(element, DomBridgeUtils.StringNullAsEmpty(in call));
         return JsValue.Undefined;
     }
-
-    /// <summary>
-    /// Argument zero as a string — the ECMAScript coercion, which may run a <c>toString</c> the page
-    /// wrote — or the empty string when the setter was called with no argument at all.
-    /// </summary>
-    private static string StringArgument(in JsCall call)
-        => call.Length > 0 ? call.Realm.ToJsString(call[0]) : string.Empty;
-
-    /// <summary>
-    /// Web IDL [LegacyNullToEmptyString] coercion: null maps to the empty string, while other values
-    /// undergo standard ToString conversion (or empty string when no arguments are provided).
-    /// </summary>
-    private static string LegacyNullToEmptyStringArgument(in JsCall call)
-        => call.Length > 0 && !call[0].IsNull ? call.Realm.ToJsString(call[0]) : string.Empty;
 }

@@ -36,8 +36,8 @@ internal sealed class MutationObserverBinding(IMutationObserverHost host)
     // off that event, so we subscribe lazily the first time an observer targets a node in a given
     // document — the main document and each sub-document (iframe content) uniformly, without hooking
     // document construction. NodeIterator and Range self-manage their own canonical Mutated
-    // subscriptions; this is the MutationObserver half.
-    private readonly HashSet<DomDocument> _subscribedDocuments = [];
+    // subscriptions; this is the MutationObserver half. An entry goes with its document.
+    private readonly ConditionalWeakTable<DomDocument, object> _subscribedDocuments = [];
 
     // The document whose script each observer is, by the observer's identity. Its callback runs as that script
     // whatever made the change: a dialog in a frame that the user's Escape closes loses its open attribute
@@ -129,7 +129,7 @@ internal sealed class MutationObserverBinding(IMutationObserverHost host)
     /// <summary>Subscribes to a document's <see cref="DomDocument.Mutated"/> once (idempotent).</summary>
     private void EnsureSubscribed(DomDocument document)
     {
-        if (_subscribedDocuments.Add(document))
+        if (_subscribedDocuments.TryAdd(document, document))
             document.Mutated += OnDocumentMutation;
     }
 
@@ -148,8 +148,9 @@ internal sealed class MutationObserverBinding(IMutationObserverHost host)
     /// every piece keeps the record's two siblings.
     /// </para>
     /// <para>
-    /// Exactly one canonical record lists more than one node, or both lists at once: the "replace all"
-    /// a <c>textContent</c> write publishes, carrying every removed child, the added text node and null
+    /// Exactly one canonical record lists more than one node, or both lists at once: the "replace all" of
+    /// a <c>textContent</c> write, of <c>replaceChildren</c> and of <c>innerHTML</c> and <c>innerText</c>, which
+    /// empty an element with it, carrying every removed child, the added text node and null
     /// siblings. Every other record — an insertion, a removal, and each half of <c>replaceChild</c> and
     /// <c>moveBefore</c>, which publish separately — names a single node in a single list, so the order
     /// below decides nothing for them. For the replace-all, removals first is the order the DOM itself
@@ -161,7 +162,7 @@ internal sealed class MutationObserverBinding(IMutationObserverHost host)
     /// </remarks>
     private void OnDocumentMutation(DomMutationRecord record)
     {
-        if (_hub.Count == 0 || _host.MutationDeliverySuppressed)
+        if (_hub.IsEmpty || _host.MutationDeliverySuppressed)
             return;
 
         switch (record.Type)
@@ -232,7 +233,7 @@ internal sealed class MutationObserverBinding(IMutationObserverHost host)
 
     private void DeliverToObservers(DomMutationRecord mutation, Func<IJsRealm, DomMutationObserverOptions, JsValue> buildRecord)
     {
-        if (_hub.Count == 0)
+        if (_hub.IsEmpty)
             return;
 
         var realm = _host.Realm;
@@ -310,7 +311,7 @@ internal sealed class MutationObserverBinding(IMutationObserverHost host)
     /// <summary>Drops all registered observers and canonical subscriptions (session reset/dispose).</summary>
     internal void Clear()
     {
-        foreach (var document in _subscribedDocuments)
+        foreach (var (document, _) in _subscribedDocuments)
             document.Mutated -= OnDocumentMutation;
         _subscribedDocuments.Clear();
         _hub.Clear();

@@ -35,8 +35,8 @@ public sealed partial class DomBridge
     private int _topLayerCounter;
 
     /// <summary>
-    /// A node's JS wrapper as a JSEAL handle, answered from <c>JsObjectRegistry</c> while the node stays
-    /// registered and minted here otherwise; the four host contracts' <c>ToJsObject</c> forward here.
+    /// A node's JS wrapper as a JSEAL handle, answered from <c>JsObjectRegistry</c> once the node has one
+    /// and minted here before that; the four host contracts' <c>ToJsObject</c> forward here.
     /// </summary>
     /// <remarks>
     /// <para>

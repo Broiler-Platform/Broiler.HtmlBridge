@@ -127,8 +127,8 @@ public class AnchoredBoxContainerTests
         var inCard = css.Contains("overflow");
 
         AssertDrawn(
-            $"top: {top}; left: 120px",
-            Drawn("#q { top: anchor(--a bottom); left: anchor(--a left) } " + css, Card(Anchor + Box + (inCard ? Tall : "")) + (inCard ? "" : Tall), scroll,
+            $"top: {top}; left: calc(120px + 1px)",
+            Drawn("#q { top: anchor(--a bottom); left: calc(anchor(--a left) + 1px) } " + css, Card(Anchor + Box + (inCard ? Tall : "")) + (inCard ? "" : Tall), scroll,
                 inCard ? "tall 20,40,400,900" : "tall 0,340,1024,3000"));
     }
 

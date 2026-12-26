@@ -235,6 +235,7 @@ public sealed partial class DomBridge
     /// </remarks>
     private void NotePlaced(DomElement box)
     {
+        _placedByBridge?.Add(box);
         var source = ResolveRenderSource(box);
         var (given, laidOut) = (InsetsOf(box), InsetsInLayout(box));
         var (across, down) = (Between(laidOut.Left, laidOut.Right, given.Left, given.Right), Between(laidOut.Top, laidOut.Bottom, given.Top, given.Bottom));
