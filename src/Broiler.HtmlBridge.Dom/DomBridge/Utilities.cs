@@ -77,6 +77,12 @@ public sealed partial class DomBridge
         // viewport, animation, position-area memo), so copy it onto every element in the cloned subtree
         // through the single CopyBridgeRuntimeStateTo authority.
         CopyRuntimeStateForClonedSubtree(source, clone, deep);
+
+        // The copy's custom elements are upgraded before script gets it, in no document as it may be: a page
+        // that stamps a template calls its components' own methods before it inserts them. Making a copy is no
+        // mutation, so the canonical DOM reports none for the registry to upgrade them on. Last, because a
+        // constructor may set the state that was copied above.
+        _customElements?.UpgradeTree(clone);
         return clone;
     }
 
