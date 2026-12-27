@@ -54,17 +54,16 @@ public partial class CssRuleObjectTests
     {
         // A rule inserted into an @media or @supports list is parsed as sheet text is: leading whitespace
         // and comments skipped, a selector list written ', '-separated, and the declarations after a
-        // nested rule kept on the rule. This used to answer
-        //   ia print|.b,.c|/* note */ .d|.s,.t|5 hoisted=false:green
+        // nested rule read the same. This used to answer
+        //   ia print|.b,.c|/* note */ .d|.s,.t|5 same=false:green
         // — the text builder cut the media text at a fixed offset into the untrimmed string, kept the raw
         // selector text comments and all, and dropped every declaration in the segment holding the nested
         // rule, so the same text gave a different style inserted into a list than into a sheet. The
-        // three entry points (sheet text, sheet insertRule, list insertRule) now agree. Chromium agrees
-        // on the first five fields (inserting through m.insertRule); for the last it answers true: too,
-        // because CSS Nesting in Chromium moves the trailing declaration into a CSSNestedDeclarations child
-        // on both sides, which the consumed parser cannot represent.
+        // three entry points (sheet text, sheet insertRule, list insertRule) now agree, and so does Chromium
+        // (inserting through m.insertRule). The rule's own style has no background, because a declaration
+        // after a nested rule is in a rule of its own there. That it applies is asserted by the tests below.
         Assert.Equal(
-            "print|.b, .c|.d|.s, .t|5 hoisted=true:green",
+            "print|.b, .c|.d|.s, .t|5 same=true:none",
             Run("""
                 (function () {
                   var rules = sheet('@media screen { .a { color: red; } } @supports (display: grid) { .g { color: red; } }').cssRules;
@@ -79,9 +78,190 @@ public partial class CssRuleObjectTests
                   top.insertRule(n, 0);
                   return m.cssRules[1].media + '|' + m.cssRules[2].selectorText + '|' + m.cssRules[3].selectorText + '|' +
                          sup.cssRules[1].selectorText + '|' + m.cssRules.length +
-                         ' hoisted=' + (m.cssRules[4].style.backgroundColor === top.cssRules[0].style.backgroundColor) +
-                         ':' + top.cssRules[0].style.backgroundColor;
+                         ' same=' + (m.cssRules[4].style.backgroundColor === top.cssRules[0].style.backgroundColor) +
+                         ':' + (top.cssRules[0].style.backgroundColor || 'none');
                 })()
+                """));
+    }
+
+    /// <summary>
+    /// Runs <paramref name="body"/> as a function with an <c>i.inner</c> in a <c>div.n</c> in the page.
+    /// <c>read</c> answers the color and background color of the one and the color of the other, and
+    /// <c>selectors</c> what a sheet's <c>cssRules</c> holds.
+    /// </summary>
+    private static string RunNested(string body) => Run($$"""
+        (function () {
+          var outer = document.createElement('div'), inner = document.createElement('i');
+          outer.className = 'n';
+          inner.className = 'inner';
+          outer.appendChild(inner);
+          document.body.appendChild(outer);
+          function read() {
+            return getComputedStyle(outer).color + '|' + getComputedStyle(outer).backgroundColor + '|' +
+                   getComputedStyle(inner).color;
+          }
+          function selectors(s) {
+            var list = [];
+            for (var i = 0; i < s.cssRules.length; i++) list.push(String(s.cssRules[i].selectorText));
+            return list.join(' ');
+          }
+          {{body}}
+        })()
+        """);
+
+    [Fact]
+    public void AnInsertedRuleAppliesWithTheRulesNestedInIt()
+    {
+        // The nested rule applies, and so does what is declared after it, while cssRules has one rule more.
+        // This used to answer
+        //   at=0 added=1 rgb(1, 2, 3)|rgb(7, 8, 9)|rgb(1, 2, 3) .n #mapped-probe #mapped-probe
+        // — the consumed parser flattens CSS Nesting into a list of rules, and only the first was inserted.
+        // The background was in that one up to Broiler.CSS 0.1.0-preview.18. Since then it is in one of its
+        // own, and would have been lost as well.
+        Assert.Equal(
+            "at=0 added=1 rgb(1, 2, 3)|rgb(7, 8, 9)|rgb(4, 5, 6) .n #mapped-probe #mapped-probe",
+            RunNested("""
+                var s = sheetOf('mapped'), before = s.cssRules.length;
+                var at = s.insertRule('.n { color: rgb(1, 2, 3); .inner { color: rgb(4, 5, 6); } ' +
+                                      'background-color: rgb(7, 8, 9); }', 0);
+                return 'at=' + at + ' added=' + (s.cssRules.length - before) + ' ' + read() + ' ' + selectors(s);
+                """));
+    }
+
+    // The answers are Chromium's, for the rule in the text of a <style> and for the inserted one.
+    [Theory]
+    [InlineData(".n { & { color: rgb(1, 2, 3); } color: rgb(4, 5, 6); }", "rgb(4, 5, 6)|rgba(0, 0, 0, 0)|rgb(4, 5, 6)")]
+    [InlineData(".n { color: rgb(1, 2, 3); & { color: rgb(4, 5, 6); } }", "rgb(4, 5, 6)|rgba(0, 0, 0, 0)|rgb(4, 5, 6)")]
+    [InlineData(".n { .inner { color: rgb(1, 2, 3); & { color: rgb(4, 5, 6); } } }", "rgb(0, 0, 0)|rgba(0, 0, 0, 0)|rgb(4, 5, 6)")]
+    [InlineData(
+        ".n { @media all { & { color: rgb(1, 2, 3); } .inner { color: rgb(4, 5, 6); } } background-color: rgb(7, 8, 9); }",
+        "rgb(1, 2, 3)|rgb(7, 8, 9)|rgb(4, 5, 6)")]
+    [InlineData(
+        ".n { @media print { & { color: rgb(1, 2, 3); } } @supports (color: red) { .inner { color: rgb(4, 5, 6); } } }",
+        "rgb(0, 0, 0)|rgba(0, 0, 0, 0)|rgb(4, 5, 6)")]
+    [InlineData(
+        ".n { @media all { color: rgb(1, 2, 3); } background-color: rgb(4, 5, 6); @media all { background-color: rgb(7, 8, 9); } }",
+        "rgb(1, 2, 3)|rgb(7, 8, 9)|rgb(1, 2, 3)")]
+    public void AnInsertedRuleStylesWhatItsTextInASheetDoes(string css, string expected) =>
+        Assert.Equal(
+            $"text {expected} insertRule {expected}",
+            RunNested($$"""
+                var css = '{{css}}';
+                var style = document.createElement('style');
+                style.textContent = css;
+                document.head.appendChild(style);
+                var asText = read();
+                document.head.removeChild(style);
+                sheetOf('mapped').insertRule(css, 0);
+                return 'text ' + asText + ' insertRule ' + read();
+                """));
+
+    [Fact]
+    public void DeletingAnInsertedRuleTakesTheRulesNestedInItAlong()
+    {
+        // Index 0 is the first inserted rule and index 1 the second, whatever they hold, so each delete
+        // removes one of them with what is nested in it, and nothing else. With indices into the flattened
+        // list the second delete would remove a rule nested in the first instead.
+        Assert.Equal(
+            "rgb(10, 11, 12)|rgb(7, 8, 9)|rgb(4, 5, 6) .n .n #mapped-probe #mapped-probe / " +
+            "rgb(10, 11, 12)|rgb(7, 8, 9)|rgb(10, 11, 12) .n #mapped-probe #mapped-probe / " +
+            "rgb(0, 0, 0)|rgba(0, 0, 0, 0)|rgb(0, 0, 0) #mapped-probe #mapped-probe",
+            RunNested("""
+                var s = sheetOf('mapped');
+                s.insertRule('.n { color: rgb(1, 2, 3); & { color: rgb(1, 2, 4); } .inner { color: rgb(4, 5, 6); } }', 0);
+                s.insertRule('.n { background-color: rgb(7, 8, 9); @media all { & { color: rgb(10, 11, 12); } } }', 1);
+                var both = read() + ' ' + selectors(s);
+                s.deleteRule(0);
+                var second = read() + ' ' + selectors(s);
+                s.deleteRule(0);
+                return both + ' / ' + second + ' / ' + read() + ' ' + selectors(s);
+                """));
+    }
+
+    [Fact]
+    public void DeletingARuleLeavesAHiddenOneBehindItThatIsNotNestedInIt()
+    {
+        // cssRules does not show the @custom-media, as Chromium does not have it, but the cascade reads it.
+        Assert.Equal(
+            "rgb(1, 2, 3) .a undefined / rgb(1, 2, 3) undefined",
+            RunNested("""
+                var style = document.createElement('style');
+                style.id = 'custom';
+                style.textContent = '.a { top: 0; } @custom-media --any all; @media (--any) { .n { color: rgb(1, 2, 3); } }';
+                document.head.appendChild(style);
+                var s = sheetOf('custom'), before = getComputedStyle(outer).color + ' ' + selectors(s);
+                s.deleteRule(0);
+                return before + ' / ' + getComputedStyle(outer).color + ' ' + selectors(s);
+                """));
+    }
+
+    [Fact]
+    public void AnInsertLandsBeforeOrAfterARuleWithTheOnesNestedInIt()
+    {
+        // The three rules weigh the same, so the last one in the sheet wins: the nested one over the rule
+        // inserted before its parent, and the rule inserted after its parent over the nested one.
+        Assert.Equal(
+            "rgb(4, 5, 6) rgb(2, 2, 2) #mapped-probe #mapped-probe .n .inner .n .n .inner",
+            RunNested("""
+                var s = sheetOf('mapped'), end = s.cssRules.length;
+                s.insertRule('.n { .inner { color: rgb(4, 5, 6); } }', end);
+                s.insertRule('.n .inner { color: rgb(1, 1, 1); }', end);
+                var before = getComputedStyle(inner).color;
+                s.insertRule('.n .inner { color: rgb(2, 2, 2); }', end + 2);
+                return before + ' ' + getComputedStyle(inner).color + ' ' + selectors(s);
+                """));
+    }
+
+    [Fact]
+    public void AWriteToAnInsertedRulesStyleKeepsItTogetherWithTheRulesNestedInIt()
+    {
+        // The write replaces the rule in the sheet's list (StyleSheetRuleModel), and the nested ones still
+        // belong to the one in its place.
+        Assert.Equal(
+            "rgb(9, 9, 9)|rgba(0, 0, 0, 0)|rgb(4, 5, 6) / rgb(0, 0, 0)|rgba(0, 0, 0, 0)|rgb(0, 0, 0)",
+            RunNested("""
+                var s = sheetOf('mapped');
+                s.insertRule('.n { color: rgb(1, 2, 3); .inner { color: rgb(4, 5, 6); } }', 0);
+                s.cssRules[0].style.color = 'rgb(9, 9, 9)';
+                var written = read();
+                s.deleteRule(0);
+                return written + ' / ' + read();
+                """));
+    }
+
+    [Fact]
+    public void TheRendererIsHandedTheRulesNestedInAnInsertedOne()
+    {
+        // Both an edited <style> and an adopted sheet are written for the renderer from the sheet's rule list.
+        var html = PageProbe.Render([Helpers, PageProbe.GuardedProbe("""
+            (function () {
+              sheetOf('mapped').insertRule('.n { .inner { color: rgb(4, 5, 6); } }', 0);
+              var adopted = new CSSStyleSheet();
+              adopted.insertRule('.m { .inner { color: rgb(7, 8, 9); } }', 0);
+              document.adoptedStyleSheets = [adopted];
+              return 'mapped=' + sheetOf('mapped').cssRules.length + ' adopted=' + adopted.cssRules.length;
+            })()
+            """)], PageHtml, PageUrl);
+
+        Assert.Equal("mapped=3 adopted=1", PageProbe.OutOf(html));
+        Assert.Matches(@"\.n \.inner \{\s*color: rgb\(4, 5, 6\);", PageProbe.StyleTextOf(html, "mapped"));
+        Assert.Matches(@"\.m \.inner \{\s*color: rgb\(7, 8, 9\);", html);
+    }
+
+    [Fact]
+    public void AClonedSheetHasTheRulesOfItsTextOnly()
+    {
+        // As in Chromium. This used to answer source=3 clone=3: the clone's list was a copy of the source's, with
+        // the rule that the script has inserted there.
+        Assert.Equal(
+            "source=3 clone=2",
+            RunNested("""
+                var s = sheetOf('mapped');
+                s.insertRule('.n { .inner { color: rgb(4, 5, 6); } }', 0);
+                var clone = s.ownerNode.cloneNode(true);
+                clone.id = 'clone';
+                document.head.appendChild(clone);
+                return 'source=' + s.cssRules.length + ' clone=' + sheetOf('clone').cssRules.length;
                 """));
     }
 
@@ -175,12 +355,12 @@ public partial class CssRuleObjectTests
     [Fact]
     public void Characterization_ANestedInsertLivesOnlyOnTheRuleObjectItWasMadeThrough()
     {
-        // Unchanged by the builder swap. Rule objects are rebuilt each time sheet.cssRules is read, and a
-        // nested list insert changes only that object's list, not the parsed model the sheet rebuilds
-        // from (so it is never rendered either). Chromium answers held=2 reread=2 identity=true: a rule
-        // object is the same object on every read, and CSSGroupingRule.insertRule changes the rule.
+        // A nested list insert changes only that object's list, not the parsed model, so the rule does not
+        // apply and is not rendered. The page finds it again each time, as a rule has one object. Chromium
+        // answers the same with m.insertRule: CSSGroupingRule.insertRule changes the rule, and so applies.
+        // This used to answer reread=1 identity=false.
         Assert.Equal(
-            "held=2 reread=1 identity=false",
+            "held=2 reread=2 identity=true",
             Run("""
                 (function () {
                   var s = sheet('@media screen { .a { color: red; } }');

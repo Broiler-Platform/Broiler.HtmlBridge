@@ -46,7 +46,7 @@ internal static class EventTargetBinding
     // The arity guard comes first so that a one-argument call materialises no listener store: the
     // store is created on demand, and a page can reach this on every element it can name.
     public static JsValue AddEventListener(IEventTargetHost host, DomNode element, in JsCall call) =>
-        call.Length < 2 ? JsValue.Undefined : EventListenerBinding.AddTo(host.GetEventListeners(element), in call);
+        call.Length < 2 ? JsValue.Undefined : EventListenerBinding.AddTo(host.GetEventListeners(element), element, in call);
 
     public static JsValue RemoveEventListener(IEventTargetHost host, DomNode element, in JsCall call) =>
         call.Length < 2 ? JsValue.Undefined : EventListenerBinding.RemoveFrom(host.GetEventListeners(element), in call);
@@ -74,15 +74,31 @@ internal static class EventTargetBinding
     /// <remarks>
     /// The bridge's focus: the element is focused when it can be, with the events a browser fires for
     /// that. It used to fire an untrusted <c>focus</c> event at any element and focus nothing, so
-    /// <c>document.activeElement</c> never followed.
+    /// <c>document.activeElement</c> never followed. The page scrolls to the element unless the call's
+    /// <c>preventScroll</c> is true.
     /// </remarks>
-    public static JsValue Focus(IEventTargetHost host, DomElement element, in JsCall _)
+    public static JsValue Focus(IEventTargetHost host, DomElement element, in JsCall call)
     {
-        host.FocusElement(element);
+        host.FocusElement(element, PreventsScroll(in call));
         return JsValue.Undefined;
     }
 
-    /// <inheritdoc cref="Focus"/>
+    /// <summary>
+    /// The <c>preventScroll</c> of <c>focus()</c>'s <c>FocusOptions</c>, as Web IDL converts them: read once and
+    /// before anything else happens, false when there is none, and a <c>TypeError</c> for options that are no object.
+    /// </summary>
+    private static bool PreventsScroll(in JsCall call)
+    {
+        var options = call[0];
+        if (options.IsNullish)
+            return false;
+
+        return options.IsObject
+            ? call.Realm.ToBoolean(call.Realm.GetProperty(options, "preventScroll"))
+            : throw call.Realm.Error(JsErrorKind.TypeError, "Failed to execute 'focus' on 'HTMLElement': The provided value is not of type 'FocusOptions'.");
+    }
+
+    /// <summary><c>element.blur()</c>: the bridge's too, as <see cref="Focus"/> is.</summary>
     public static JsValue Blur(IEventTargetHost host, DomElement element, in JsCall _)
     {
         host.BlurElement(element);

@@ -5,9 +5,9 @@ namespace Broiler.HtmlBridge.Dom.Features;
 
 /// <summary>
 /// The narrow host surface <see cref="NodeAccessorsBinding"/> needs from the bridge: the JS-wrapper
-/// factory, the live <c>childNodes</c> collection, the document node (for <c>ownerDocument</c>), the
-/// notifying character-data setter (for <c>nodeValue</c>), the sub-document wrapper lookup and the main
-/// document's wrapper (both for <c>ownerDocument</c>). <c>isConnected</c> needs none of it: it is the
+/// factory, the live <c>childNodes</c> collection, the notifying character-data setter (for
+/// <c>nodeValue</c>), and for <c>ownerDocument</c> the document node, the document whose script is running,
+/// the sub-document wrapper lookup and the main document's wrapper. <c>isConnected</c> needs none of it: it is the
 /// canonical <c>DomNode.IsConnected</c>. Node-type tests, tree-order helpers, text reads and the
 /// owning-document derivation are the bridge's <c>internal static</c> helpers, called directly.
 /// </summary>
@@ -27,7 +27,7 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// object under that provider, so <c>el === el</c>.
 /// </para>
 /// </remarks>
-internal interface INodeAccessorsHost : IDocumentNodeHost, INodeWrapperHost
+internal interface INodeAccessorsHost : IDocumentNodeHost, INodeWrapperHost, IScriptDocumentHost
 {
     /// <summary>
     /// <paramref name="node"/>'s children as a <b>live</b> <c>NodeList</c> — the object

@@ -7,8 +7,8 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// The narrow set of bridge services the <see cref="TraversalBinding"/> feature module needs, in place
 /// of a direct reach into <c>DomBridge</c> private state from the traversal callbacks: the realm,
 /// JS-wrapper identity, node lookup, the range geometry helpers
-/// that live in the bridge, and the range-scoped
-/// node-construction seams the <c>Range</c> content operations mint bridge nodes through. No member
+/// that live in the bridge, the clone and the parse the <c>Range</c> content operations take from it, and the
+/// document whose script is running. No member
 /// exposes arbitrary bridge feature state, so the module never holds a god-object back-reference.
 /// </summary>
 /// <remarks>
@@ -18,9 +18,10 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// The inherited <see cref="IRealmHost.Realm"/> is never null here — the traversal APIs are only
 /// reachable from an attached document — and the inherited
 /// <see cref="IDocumentNodeHost.DocumentNode"/> is the root a range created without an explicit one
-/// belongs to.
+/// belongs to. Nothing here mints a range's nodes: they belong to the document of its start node, which is not
+/// the page's in a frame, and that document makes them.
 /// </remarks>
-internal interface ITraversalHost : IDocumentNodeHost, INodeWrapperHost, IRealmHost
+internal interface ITraversalHost : IDocumentNodeHost, INodeWrapperHost, IRealmHost, IScriptDocumentHost
 {
     /// <summary>Resolves the canonical node behind a JS wrapper, or null.</summary>
     DomNode? FindNode(JsValue wrapper);
@@ -41,31 +42,17 @@ internal interface ITraversalHost : IDocumentNodeHost, INodeWrapperHost, IRealmH
     /// (<c>document.createComment</c>).</summary>
     JsValue CreateCommentNode(string data);
 
-    /// <summary>Mints a bridge <c>#document-fragment</c> to receive extracted/cloned range content,
-    /// registered so <see cref="INodeWrapperHost.WrapNode"/> can wrap it.</summary>
-    DomNode CreateRangeResultFragment();
-
     /// <summary>Clones a node for a range content operation, carrying host runtime state, registered
     /// for wrapper lookup.</summary>
     DomNode CloneRangeNode(DomNode node, bool deep);
 
-    /// <summary>Mints a bridge text node for a range content operation, registered for wrapper
-    /// lookup.</summary>
-    DomText CreateRangeTextNode(string data);
-
     /// <summary>
     /// Parses <paramref name="html"/> as a fragment in <paramref name="contextElement"/>'s content
     /// model and returns its parentless top-level nodes, for
-    /// <c>Range.createContextualFragment</c>. The same parse <c>insertAdjacentHTML</c> uses.
+    /// <c>Range.createContextualFragment</c>. The same parse <c>insertAdjacentHTML</c> uses: the nodes
+    /// belong to the parser's own document until the caller puts them in one of its.
     /// </summary>
     List<DomNode> ParseHtmlFragment(DomElement contextElement, string html);
-
-    /// <summary>
-    /// Mints a bridge element, for the one case <c>createContextualFragment</c> needs one: a range
-    /// whose start node has no element context at all, where HTML §3.5 parses against a
-    /// <c>body</c>.
-    /// </summary>
-    DomElement CreateBridgeElement(string tagName);
 
     /// <summary>
     /// Whether <paramref name="documentRoot"/> is a nested browsing context's document — an

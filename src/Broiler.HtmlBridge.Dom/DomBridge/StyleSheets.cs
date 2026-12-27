@@ -23,8 +23,8 @@ namespace Broiler.HtmlBridge;
 /// </summary>
 public sealed partial class DomBridge
 {
-    /// <summary>Cache for stylesheet objects, keyed by the owning style element.</summary>
-    private readonly Dictionary<DomElement, JsValue> _styleSheetCache = [];
+    /// <summary>Cache for stylesheet objects, keyed by the owning style element. An entry goes with its element.</summary>
+    private readonly ConditionalWeakTable<DomElement, StrongBox<JsValue>> _styleSheetCache = [];
 
     /// <summary>
     /// Whether the element has an associated CSS style sheet, and so belongs in a document's
@@ -38,96 +38,123 @@ public sealed partial class DomBridge
     /// the same tree answered two different things depending on which document was asked.
     /// <para>
     /// A disabled <c>&lt;link&gt;</c> has no associated sheet, so it is absent (HTML §4.2.4
-    /// <c>&lt;link disabled&gt;</c>). A <c>&lt;style&gt;</c> whose sheet was disabled through CSSOM
+    /// <c>&lt;link disabled&gt;</c>). A sheet that was disabled through CSSOM
     /// (<c>CSSStyleSheet.disabled</c>) still appears — only its rules stop applying — so it is not
-    /// filtered here.
+    /// filtered here. That of a <c>&lt;link&gt;</c> used to be, and no script could find it to turn
+    /// it on again.
+    /// </para>
+    /// <para>
+    /// Nor does one with a blank address have a sheet, in Chromium as here. One whose sheet could not be loaded has
+    /// an empty sheet.
     /// </para>
     /// </remarks>
     private bool HasAssociatedStyleSheet(DomElement element)
     {
         bool isStyle = string.Equals(element.TagName, "style", StringComparison.OrdinalIgnoreCase);
-        if (!isStyle && !IsExternalStylesheet(element))
-            return false;
-
-        return !(!isStyle && IsStyleSheetDisabled(element));
+        return isStyle || (IsExternalStylesheet(element) && !HasAttr(element, "disabled") &&
+                           !string.IsNullOrWhiteSpace(GetAttr(element, "href")));
     }
 
     /// <summary>
-    /// The effective CSSOM <c>disabled</c> state of a <c>&lt;style&gt;</c>/<c>&lt;link&gt;</c>
-    /// stylesheet: the script-set <c>CSSStyleSheet.disabled</c> flag when present, otherwise
-    /// the element's <c>disabled</c> content attribute (only a <c>&lt;link&gt;</c> carries one —
-    /// <c>HTMLLinkElement.disabled</c> reflects it). A disabled sheet does not apply to the
-    /// cascade (CSSOM §2.3).
+    /// <c>style.sheet</c> and <c>link.sheet</c> (CSSOM §6.3.2, <c>LinkStyle</c>): the object that
+    /// <c>document.styleSheets</c> has for <paramref name="owner"/>, or <c>null</c> if it has no sheet or is in
+    /// no document. An element in a shadow tree has a sheet that no list has.
     /// </summary>
-    private bool IsStyleSheetDisabled(DomElement element)
-    {
-        var state = StyleSheetStateFor(element);
-        if (state.DisabledOverride is bool overridden)
-            return overridden;
+    /// <remarks>
+    /// A linked sheet is there as soon as the link is, as it is in the list. In Chromium both have to wait until it
+    /// has been loaded.
+    /// </remarks>
+    private JsValue SheetOf(DomElement owner) =>
+        owner.IsConnected && HasAssociatedStyleSheet(owner) ? BuildStyleSheet(owner) : JsValue.Null;
 
-        return string.Equals(element.TagName, "link", StringComparison.OrdinalIgnoreCase)
-            && HasAttr(element, "disabled");
-    }
+    /// <summary>
+    /// The effective CSSOM <c>disabled</c> state of a <c>&lt;style&gt;</c>/<c>&lt;link&gt;</c>
+    /// stylesheet: the element's <c>disabled</c> content attribute (only a <c>&lt;link&gt;</c>
+    /// carries one — <c>HTMLLinkElement.disabled</c> reflects it), or the script-set
+    /// <c>CSSStyleSheet.disabled</c> flag. A disabled sheet does not apply to the cascade
+    /// (CSSOM §2.3). A link with the attribute has no sheet, so what a script says to the one it had
+    /// before does not turn it on.
+    /// </summary>
+    private bool IsStyleSheetDisabled(DomElement element) =>
+        (IsLink(element) && HasAttr(element, "disabled")) || StyleSheetStateFor(element).DisabledFlag;
 
     /// <summary>
     /// Sets the script-driven <c>CSSStyleSheet.disabled</c> flag on a stylesheet element and
     /// re-runs the cascade so a newly (un)disabled sheet (dis)appears from computed style.
     /// Does not touch the <c>disabled</c> content attribute — that is only reflected by
-    /// <c>HTMLLinkElement.disabled</c>, not by <c>CSSStyleSheet.disabled</c>.
+    /// <c>HTMLLinkElement.disabled</c>, not by <c>CSSStyleSheet.disabled</c>. The renderer is told of it
+    /// by the render projection (<see cref="ProjectStyleSheet"/>). An element that is in no document has
+    /// no sheet, and gets one without the flag when it comes into one.
     /// </summary>
     private void SetStyleSheetDisabledFlag(DomElement element, bool value)
     {
-        StyleSheetStateFor(element).DisabledOverride = value;
+        if (!element.IsConnected)
+            return;
+
+        StyleSheetStateFor(element).DisabledFlag = value;
         InvalidateStyleScope(element);
+        NoteRenderStateChange();
     }
 
     /// <summary>
     /// The CSSOM <c>StyleSheet.href</c> value for a style element: the linked sheet's location,
-    /// resolved the same way the sheet itself is read (<see cref="ResolveStyleSheetLinkUrl"/>), so
+    /// resolved the same way the sheet itself is read (<see cref="LinkedStyleSheetUrl"/>), so
     /// the URL a script reads is the URL the rules came from — including under a
     /// <c>&lt;base href&gt;</c>. An inline <c>&lt;style&gt;</c>, and a <c>&lt;link&gt;</c> with a
-    /// blank href, have no location and answer <c>null</c>.
+    /// blank href, have no location, which is <see langword="null"/>.
     /// </summary>
-    private JsValue StyleSheetHrefValue(DomElement element) =>
+    private string? StyleSheetUrlOf(DomElement element) =>
         IsExternalStylesheet(element) &&
         TryGetAttribute(element, "href", out var href) &&
         !string.IsNullOrWhiteSpace(href)
-            ? JsValue.String(ResolveStyleSheetLinkUrl(href))
-            : JsValue.Null;
+            ? LinkedStyleSheetUrl(element, href)
+            : null;
 
     /// <summary>
     /// Builds a CSSStyleSheet object for a style element.
     /// Cached per style element to ensure identity (the same object is returned
     /// each time, making cssRules a live collection per the CSSOM spec).
     /// </summary>
+    /// <remarks>
+    /// The object is that of the sheet, not of the element. When the element gives the sheet up
+    /// (<see cref="ForgetStyleSheet"/>), a script that still has it has a sheet of its own: it has no owner, keeps
+    /// its rules, and whatever is done to it is not done to the page.
+    /// </remarks>
     private JsValue BuildStyleSheet(DomElement styleElement)
     {
         if (_styleSheetCache.TryGetValue(styleElement, out var cached))
-            return cached;
+            return cached.Value;
 
         var realm = Realm;
         var sheet = realm.NewObject();
 
+        // The element has another state as soon as it has another sheet, or none.
+        var state = StyleSheetStateFor(styleElement);
+        bool IsInUse() => ReferenceEquals(StyleSheetStateFor(styleElement), state);
+
         // ownerNode — the element's wrapper from WrapNode, the handle JsObjectRegistry caches, so
         // sheet.ownerNode === el holds.
         realm.DefineAccessor(sheet, "ownerNode",
-            (in _) => WrapNode(styleElement), null);
+            (in _) => IsInUse() ? WrapNode(styleElement) : JsValue.Null, null);
 
         // href — CSSOM §2.1 StyleSheet.href: the location of the sheet, null for an inline
         // <style>. It was null for a linked sheet too, so a <link> presented itself in
-        // document.styleSheets as an inline sheet that happened to have no rules. A live getter
-        // rather than a captured value: the sheet object is cached per element for identity, and a
-        // script can re-point the link at another href afterwards.
-        realm.DefineAccessor(sheet, "href", (in _) => StyleSheetHrefValue(styleElement), null);
+        // document.styleSheets as an inline sheet that happened to have no rules. A fixed value: with
+        // another href the link has another sheet, and neither a <base> nor pushState() moves this one.
+        var url = StyleSheetUrlOf(styleElement);
+        realm.DefineAccessor(sheet, "href", (in _) => JsValue.String(url), null);
 
         // disabled — CSSOM StyleSheet.disabled. A true value prevents the sheet from
-        // applying (CSSOM §2.3). Getting reads the effective state (script flag, else the
-        // <link disabled> content attribute); setting stores the script flag and re-cascades.
+        // applying (CSSOM §2.3). Setting stores the script flag and re-cascades.
         realm.DefineAccessor(sheet, "disabled",
-            (in _) => JsValue.Boolean(IsStyleSheetDisabled(styleElement)),
+            (in _) => JsValue.Boolean(state.DisabledFlag),
             (in call) =>
             {
-                SetStyleSheetDisabledFlag(styleElement, call.Length > 0 && call[0].AsBoolean);
+                var value = call.Length > 0 && call[0].AsBoolean;
+                if (IsInUse())
+                    SetStyleSheetDisabledFlag(styleElement, value);
+                else
+                    state.DisabledFlag = value;
                 return JsValue.Undefined;
             });
 
@@ -138,13 +165,25 @@ public sealed partial class DomBridge
         // style rule's style (ruleModel), is observed by both. CurrentRules() reparses on
         // textContent change before returning it; MarkRulesMutated is every edit's one report,
         // and also invalidates computed style (OnStyleSheetRulesMutated says why it must).
-        List<CssRule> CurrentRules() => EnsureStyleSheetRulesCurrent(styleElement);
-        void MarkRulesMutated() => OnStyleSheetRulesMutated(styleElement);
+        List<CssRule> CurrentRules() => IsInUse()
+            ? EnsureStyleSheetRulesCurrent(styleElement)
+            : state.Rules ??= [.. Dom.Features.StyleSheetBinding.ParseSheet(LinkedStyleSheetText(styleElement, url!, state)).Rules];
+        void MarkRulesMutated()
+        {
+            if (IsInUse())
+                OnStyleSheetRulesMutated(styleElement);
+        }
+
         var ruleModel = new Dom.Features.StyleSheetRuleModel(CurrentRules, MarkRulesMutated);
+
+        // Read now, as a <style> may have another text already when it gives this sheet up. That of a link can still
+        // be loaded then, from its address.
+        if (!IsLink(styleElement))
+            CurrentRules();
 
         // Live cssRules object — single instance that always reflects current state
         var liveCssRules = realm.NewObject();
-        var lastSyncedRuleCount = 0;
+        var listedRules = new List<CssRule>();
         // length is a live getter that always reflects the current rule count
         realm.DefineAccessor(liveCssRules, "length",
             (in _) => Dom.Features.StyleSheetBinding.JsStyleSheetsGetLength002Core(CurrentRules), null);
@@ -153,22 +192,8 @@ public sealed partial class DomBridge
             (in call) => Dom.Features.StyleSheetBinding.JsStyleSheetsItem003Core(SyncLiveCssRulesIndices, liveCssRules, CurrentRules, in call));
 
         // Syncs indexed properties on the live cssRules object with the CSSOM view of the shared model
-        void SyncLiveCssRulesIndices()
-        {
-            var rules = Dom.Features.StyleSheetBinding.CssomRules(CurrentRules());
-            for (var i = 0; i < rules.Count; i++)
-            {
-                var ruleObj = Dom.Features.StyleSheetBinding.BuildCssRuleObject(realm, rules[i], sheet, default, ruleModel);
-                realm.DefineIndex(liveCssRules, (uint)i, ruleObj);
-            }
-
-            // Retiring an index is the one CSSOM operation JSEAL cannot express; see
-            // StyleSheetBinding.RetireIndex, which is where the reasoning lives.
-            for (var i = rules.Count; i < lastSyncedRuleCount; i++)
-                Dom.Features.StyleSheetBinding.RetireIndex(liveCssRules, (uint)i);
-
-            lastSyncedRuleCount = rules.Count;
-        }
+        void SyncLiveCssRulesIndices() =>
+            Dom.Features.StyleSheetBinding.SyncRuleList(realm, liveCssRules, listedRules, CurrentRules(), sheet, ruleModel);
 
         // A sheet another origin served without CORS is not origin-clean (CSSOM): its rules apply, but
         // reading or editing them throws. Checked after the rules are current, which is what fetches a
@@ -176,7 +201,7 @@ public sealed partial class DomBridge
         void ThrowUnlessOriginClean(IJsRealm callRealm)
         {
             CurrentRules();
-            if (StyleSheetStateFor(styleElement).FetchedCssIsCrossOrigin)
+            if (state.FetchedCssIsCrossOrigin)
                 throw callRealm.DomError("SecurityError", "Cannot access rules of a cross-origin stylesheet.");
         }
 
@@ -207,7 +232,7 @@ public sealed partial class DomBridge
                 return Dom.Features.StyleSheetBinding.JsStyleSheetsDeleteRule006Core(CurrentRules, MarkRulesMutated, SyncLiveCssRulesIndices, in call);
             });
 
-        _styleSheetCache[styleElement] = sheet;
+        _styleSheetCache.AddOrUpdate(styleElement, new StrongBox<JsValue>(sheet));
         return sheet;
     }
 
@@ -332,64 +357,21 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// The URL a <c>&lt;link rel="stylesheet"&gt;</c>'s sheet is read from: a <c>data:</c> href
-    /// verbatim, anything else resolved against the <em>document base URL</em>. The verbatim case
-    /// matters — round tripping a data: URL through <see cref="Uri"/> normalizes the percent-escapes
-    /// its payload is made of, and the payload is the stylesheet.
+    /// verbatim, anything else resolved against the <em>base URL of the link's document</em>. The
+    /// verbatim case matters — round tripping a data: URL through <see cref="Uri"/> normalizes the
+    /// percent-escapes its payload is made of, and the payload is the stylesheet.
     /// <para>
-    /// The base is the document's, not the page's: a <c>&lt;base href&gt;</c> relocates a linked
+    /// The base is the document's, not the page's URL: a <c>&lt;base href&gt;</c> relocates a linked
     /// sheet (HTML §4.2.3), which is what the render-bound
     /// <see cref="RewriteLinkStyleSheetHrefs"/> pass already honours on the serialization
     /// projection. Resolving against the page URL here instead would read a *different* sheet than
     /// the one that paints whenever the document declares a base.
     /// </para>
     /// </summary>
-    private string ResolveStyleSheetLinkUrl(string href) =>
+    private string LinkedStyleSheetUrl(DomElement link, string href) =>
         href.StartsWith("data:", StringComparison.OrdinalIgnoreCase)
             ? href
-            : ResolveAgainstDocumentBaseUrl(href);
-
-    /// <summary>
-    /// Resolves a content-attribute URL against the document base URL — the document's first
-    /// <c>&lt;base href&gt;</c> resolved against the page URL when it declares one, the page URL
-    /// otherwise. Leaves the value untouched when neither is usable as a base.
-    /// </summary>
-    private string ResolveAgainstDocumentBaseUrl(string url) =>
-        Uri.TryCreate(DocumentBaseUrl(), UriKind.Absolute, out var baseUri) &&
-        Uri.TryCreate(baseUri, url, out var resolved)
-            ? resolved.AbsoluteUri
-            : url;
-
-    private ulong _documentBaseUrlVersion;
-    private string? _documentBaseUrlCache;
-    private string? _documentBaseUrlFor;
-
-    /// <summary>
-    /// The document base URL, cached against <see cref="DomDocument.Version"/>.
-    /// </summary>
-    /// <remarks>
-    /// Finding the <c>&lt;base href&gt;</c> means walking every descendant, and the overwhelming
-    /// majority of documents declare none — the same reason
-    /// <see cref="InlineStyleSheetImports(DomElement)"/> resolves its base lazily and at most once.
-    /// Here the callers are per-<c>&lt;link&gt;</c> rather than per-document, so without a cache a
-    /// page with many sheets pays that walk once for each of them. The version counter is bumped by
-    /// every tree edit and attribute write, so adding, removing or re-pointing a <c>&lt;base&gt;</c>
-    /// invalidates this on the next call.
-    /// </remarks>
-    private string DocumentBaseUrl()
-    {
-        // The document's URL as it is now: pushState moves it, and with it what a relative URL means.
-        var version = _document.Version;
-        var documentUrl = CurrentPageUrl;
-        if (_documentBaseUrlCache is null || _documentBaseUrlVersion != version || !string.Equals(_documentBaseUrlFor, documentUrl, StringComparison.Ordinal))
-        {
-            _documentBaseUrlCache = HtmlBaseHref.ResolveDocumentBaseUrl(
-                documentUrl, TryFindDocumentBaseHref(DocumentElement, out var baseHref) ? baseHref : null);
-            _documentBaseUrlVersion = version;
-            _documentBaseUrlFor = documentUrl;
-        }
-
-        return _documentBaseUrlCache;
-    }
+            : ResolveInDocumentOf(link, href);
 }
 
 /// <summary>
@@ -400,15 +382,17 @@ public sealed partial class DomBridge
 public sealed partial class DomBridge
 {
     /// <summary>
-    /// Whether the document's Content Security Policy permits fetching and applying an external stylesheet
-    /// from <paramref name="href"/> (a <c>&lt;link rel="stylesheet"&gt;</c>, whose own <c>nonce</c> attribute is
-    /// the request's nonce). When no policy is configured every stylesheet is allowed. Mirrors the script-side
+    /// Whether the document's Content Security Policy permits fetching and applying the external stylesheet
+    /// that <paramref name="href"/> names (a <c>&lt;link rel="stylesheet"&gt;</c>, whose own <c>nonce</c> attribute is
+    /// the request's nonce): the URL it is read from, which a <c>&lt;base&gt;</c> may have put on another site.
+    /// When no policy is configured every stylesheet is allowed. Mirrors the script-side
     /// <see cref="ContentSecurityPolicy.AllowsExternalScript"/> gate so DOM/CSS never fetch or apply a
     /// <c>style-src</c>-blocked external stylesheet (CSP stays in the host layer; DOM and CSS
     /// receive already-authorised content).
     /// </summary>
     private bool IsExternalStyleAllowedByCsp(DomElement linkEl, string href) =>
-        IsStyleFetchAllowedByCsp(href, TryGetAttribute(linkEl, "nonce", out var nonce) ? nonce : null);
+        Csp is null ||
+        IsStyleFetchAllowedByCsp(LinkedStyleSheetUrl(linkEl, href), TryGetAttribute(linkEl, "nonce", out var nonce) ? nonce : null);
 
     /// <summary>
     /// The check behind <see cref="IsExternalStyleAllowedByCsp"/>, for a stylesheet request that has no element
@@ -422,80 +406,6 @@ public sealed partial class DomBridge
         Csp == null || Csp.AllowsExternalStyle(url, _pageUrl, nonce);
 
     /// <summary>
-    /// Fires the <c>load</c> — or <c>error</c> — event on a <c>&lt;link rel="stylesheet"&gt;</c> whose
-    /// sheet has been fetched, per HTML §4.2.4 "link type stylesheet". Nothing dispatched these at
-    /// all, so a page that waits for <c>link.onload</c> before declaring itself ready never got the
-    /// callback (WPT issue #1497 problem 26,
-    /// <c>uievents/…/UIEvent.load.stylesheet</c>).
-    /// <para>
-    /// Only a link in <em>this bridge's page document</em> fetches, so a detached one stays silent until
-    /// it is inserted. That test is deliberately not <see cref="DomNode.IsConnected"/>, which is true in
-    /// any document: HTML fetches only once the link is <em>browsing-context connected</em>, which a
-    /// link in a <c>createHTMLDocument</c> document never is, and the base URL, CSP policy and cascade
-    /// the outcome is decided against below are all the page's. So a link in a frame's document fires
-    /// neither event here either, although a browser fetches it against the frame's own base URL and
-    /// fires one. The event fires once per <c>href</c>: re-pointing the link at a different sheet
-    /// is a new fetch and fires again, while re-inserting it, or writing the same href twice, does
-    /// not. Whether the fetch succeeded is decided the same way the cascade decides it — the CSP
-    /// gate, then the resource loader — so the event never disagrees with whether the sheet applied.
-    /// </para>
-    /// </summary>
-    private void FireStylesheetLinkLoad(DomElement element)
-    {
-        if (_realm is null || !IsExternalStylesheet(element))
-            return;
-        if (!ReferenceEquals(GetTreeRoot(element), _document))
-            return;
-        if (!TryGetAttribute(element, "href", out var href) || string.IsNullOrWhiteSpace(href))
-            return;
-
-        var state = StyleSheetStateFor(element);
-        if (string.Equals(state.LoadEventFiredForHref, href, StringComparison.Ordinal))
-            return;
-        state.LoadEventFiredForHref = href;
-
-        // The resource loader only takes absolute URLs, so the content attribute is resolved against
-        // the page URL first — the same rebasing the renderer does for a linked sheet. Skipping it
-        // made every relative href look like a failed fetch and dispatched `error` for a sheet that
-        // then applied perfectly well. A data: href is already its own absolute URL and carries the
-        // sheet in it, so it is read through the same seam the cascade uses rather than rebased and
-        // handed to the loader, which knows no data: scheme and reported the sheet as failed.
-        var loaded = IsExternalStyleAllowedByCsp(element, href) &&
-                     !string.IsNullOrEmpty(FetchStyleSheetText(ResolveStyleSheetLinkUrl(href), LinkStyleSheetRequest(element)));
-
-        try
-        {
-            // The event object is built through the realm (JSEAL); the two members keep the
-            // enumerable/configurable data-property attributes they had, which is what
-            // JsPropertyFlags.Default spells. The dispatcher takes that handle as it is.
-            var evt = Realm.NewObject();
-            Realm.DefineValue(evt, "type", JsValue.String(loaded ? "load" : "error"));
-            Realm.DefineValue(evt, "bubbles", JsValue.False);
-            _eventDispatch.DispatchEventOnElement(element, evt);
-        }
-        catch (Exception ex)
-        {
-            RenderLogger.LogWarning(LogCategory.JavaScript, "DomBridge.FireStylesheetLinkLoad",
-                $"stylesheet load handler error for '{href}': {ex.Message}", ex);
-        }
-    }
-
-    /// <summary>Fires the stylesheet <c>load</c> event for <paramref name="element"/> and every
-    /// <c>&lt;link rel="stylesheet"&gt;</c> beneath it — the subtree counterpart used when a whole
-    /// fragment is inserted or the document finishes loading.</summary>
-    private void FireDescendantStylesheetLinkLoads(DomElement element)
-    {
-        FireStylesheetLinkLoad(element);
-        // Snapshot before iterating: a load handler can structurally mutate the tree mid-walk, the
-        // same hazard FireDescendantOnloads documents.
-        foreach (var child in SnapshotChildren(element))
-        {
-            if (child is DomElement childElement)
-                FireDescendantStylesheetLinkLoads(childElement);
-        }
-    }
-
-    /// <summary>
     /// Asks the loader to start fetching every external stylesheet in <paramref name="styleElements"/>
     /// that this document has not already fetched. Multithreading roadmap item #2.
     /// </summary>
@@ -503,7 +413,7 @@ public sealed partial class DomBridge
     /// <para>
     /// The URL handed over is the same string <see cref="GetStyleElementSourceText"/> will pass to
     /// <see cref="FetchExternalStylesheet"/> — the href resolved through
-    /// <see cref="ResolveStyleSheetLinkUrl"/> — because a prefetch keyed on a differently-normalized
+    /// <see cref="LinkedStyleSheetUrl"/> — because a prefetch keyed on a differently-normalized
     /// URL would simply never be consumed, silently doubling the requests instead of overlapping
     /// them. The two must be changed together; they were the raw <c>href</c> on both sides until the
     /// consuming path started resolving it.
@@ -513,7 +423,7 @@ public sealed partial class DomBridge
     /// the wire on its behalf, and the consuming path already refuses it.
     /// </para>
     /// </remarks>
-    private void PrefetchExternalStylesheets(List<DomElement> styleElements)
+    private void PrefetchExternalStylesheets(List<DomElement> styleElements, int minimumToOverlap = 2)
     {
         List<(string Url, StyleSheetRequest Request)>? requests = null;
 
@@ -539,11 +449,11 @@ public sealed partial class DomBridge
                 continue;
 
             // The request is the one the consuming path will make for this link, captured now.
-            (requests ??= []).Add((ResolveStyleSheetLinkUrl(href), LinkStyleSheetRequest(styleEl)));
+            (requests ??= []).Add((LinkedStyleSheetUrl(styleEl, href), LinkStyleSheetRequest(styleEl)));
         }
 
         if (requests is not null)
-            _resources.Prefetch(requests);
+            _resources.Prefetch(requests, minimumToOverlap);
     }
 
     /// <summary>

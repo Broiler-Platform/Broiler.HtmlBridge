@@ -160,34 +160,16 @@ public class SubDocumentContentSecurityPolicyTests
     }
 
     // ---------------------------------------------------------------------
-    //  XML sub-documents, which run against the PAGE's window
+    //  XML sub-documents, whose scripts another path runs
     // ---------------------------------------------------------------------
 
     /// <summary>
-    /// An XHTML sub-document's scripts are run by <c>DomBridge/SubDocuments.Loading.cs</c>, which — unlike
-    /// the HTML path — evaluates them without a window context, so <c>document</c> inside one of them
-    /// is the PAGE's document and not the frame's. The marker is therefore a global on the page's
-    /// window: writing into the frame's own DOM, as the HTML frames above do, would throw inside the
-    /// frame and be swallowed as a warning, which is a way for this test to pass having proved
-    /// nothing.
+    /// The same frame as XHTML. <c>DomBridge/SubDocuments.Loading.cs</c> collects and runs an XML
+    /// sub-document's scripts, as the frame's own like the HTML path. It ran them as the page's before,
+    /// so that writing into the frame's DOM threw, and the marker was a global on the page's window.
     /// </summary>
     private const string XhtmlFrame =
-        "<html xmlns='http://www.w3.org/1999/xhtml'><body>" +
-        "<p id='ran'>no</p>" +
-        "<script>window.__xmlFrameRan = 'yes';</script>" +
-        "</body></html>";
-
-    /// <remarks>
-    /// It reaches for <c>contentDocument</c> first and throws the answer away. A sub-document is
-    /// built lazily, on the first access to the frame's document, so a probe that only read the
-    /// global never caused the frame to exist and reported "did not run" for every input — a control
-    /// that fails for the same reason its prohibition passes.
-    /// </remarks>
-    private const string ReadXmlMarker =
-        "(function () {" +
-        "  var d = document.getElementById('f').contentDocument;" +
-        "  return d ? (window.__xmlFrameRan || 'no') : 'no-frame';" +
-        "})()";
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body>" + FrameBody + "</body></html>";
 
     /// <summary>
     /// CONSEQUENCE 3. That path walks the built tree and evaluates every script element's text
@@ -201,7 +183,7 @@ public class SubDocumentContentSecurityPolicyTests
             "script-src 'none'",
             $"<iframe id=\"f\" src=\"data:application/xhtml+xml,{XhtmlFrame}\"></iframe>");
 
-        Assert.Equal("no", Run(page, ReadXmlMarker));
+        Assert.Equal("no", Run(page, ReadFrameMarker));
     }
 
     /// <summary>
@@ -214,7 +196,7 @@ public class SubDocumentContentSecurityPolicyTests
     {
         var page = PageWithPolicy(null, $"<iframe id=\"f\" src=\"data:application/xhtml+xml,{XhtmlFrame}\"></iframe>");
 
-        Assert.Equal("yes", Run(page, ReadXmlMarker));
+        Assert.Equal("yes", Run(page, ReadFrameMarker));
     }
 
     // ---------------------------------------------------------------------

@@ -50,4 +50,16 @@ internal interface IFormControlHost : IRealmHost, IStyleInvalidationHost
 
     /// <summary>Sets the input's dirty IDL <c>checked</c> state.</summary>
     void SetFormControlChecked(DomElement element, bool value);
+
+    /// <summary>Whether the input's IDL <c>indeterminate</c> is set.</summary>
+    bool IsIndeterminate(DomElement input);
+
+    /// <summary>Sets the input's IDL <c>indeterminate</c>.</summary>
+    void SetIndeterminate(DomElement input, bool value);
+
+    /// <summary>Whether the sheet of a <c>&lt;style&gt;</c> is turned off.</summary>
+    bool IsStyleSheetDisabled(DomElement style);
+
+    /// <summary>Turns the sheet of a <c>&lt;style&gt;</c> off, or on again.</summary>
+    void SetStyleSheetDisabled(DomElement style, bool value);
 }

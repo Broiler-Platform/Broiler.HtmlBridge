@@ -364,23 +364,10 @@ internal sealed class BridgeModuleContext : JSModuleContext
         }
     }
 
-    private static string? ResolveKey(string dirPath, string relativePath)
-    {
-        if (relativePath.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
-            return relativePath;
-
-        // "/lib.js" resolves against the importer even where Uri.TryCreate calls it an absolute file
-        // path (Unix): see UrlResolver.IsPathAbsoluteReference.
-        if (!Internal.Scripting.UrlResolver.IsPathAbsoluteReference(relativePath) &&
-            Uri.TryCreate(relativePath, UriKind.Absolute, out var abs))
-            return abs.AbsoluteUri;
-
-        if (!string.IsNullOrEmpty(dirPath) && Uri.TryCreate(dirPath, UriKind.Absolute, out var baseUri)
-            && Uri.TryCreate(baseUri, relativePath, out var resolved))
-            return resolved.AbsoluteUri;
-
-        return null;
-    }
+    private static string? ResolveKey(string dirPath, string relativePath) =>
+        relativePath.StartsWith("data:", StringComparison.OrdinalIgnoreCase)
+            ? relativePath
+            : Internal.Scripting.UrlResolver.Resolve(relativePath, dirPath)?.AbsoluteUri;
 
     // A resolved module's own relative imports resolve against its full URL (URL relative-reference
     // semantics), not a filesystem directory; a frame root's against the base it was registered with.
@@ -450,11 +437,11 @@ internal sealed class BridgeModuleContext : JSModuleContext
 
     /// <summary>
     /// Whether the requesting document's policy admits a module script from <paramref name="url"/>: a
-    /// frame's own policies, with its base URL as <c>'self'</c>, or else the page's.
+    /// frame's own policies, with its URL as <c>'self'</c>, or else the page's.
     /// </summary>
     private bool AllowsModule(ModuleRequester requester, string url) =>
         requester.Client is { } client
-            ? client.Policies.AllowsExternalScript(url, client.BaseUrl, null)
+            ? client.Policies.AllowsExternalScript(url, client.SelfUrl, null)
             : _csp is null || _csp.AllowsExternalScript(url, _pageUrl, null);
 
     /// <summary>
@@ -480,13 +467,16 @@ internal sealed class BridgeModuleContext : JSModuleContext
 /// <summary>
 /// A document other than the top one, as the module scripts it runs and imports are requested for: a
 /// frame's request context, the Content-Security-Policies its scripts are checked against, and its base
-/// URL — what a classic script's <c>import()</c> specifier resolves against, and what those policies
-/// read as <c>'self'</c>.
+/// URL — what a classic script's <c>import()</c> specifier resolves against.
 /// </summary>
 /// <param name="Document">The frame document's request context.</param>
 /// <param name="Policies">
 /// Every policy the frame document enforces: what its response delivered or it inherited, and what its
 /// own markup declares — the set its classic scripts and module roots were already checked against.
 /// </param>
-/// <param name="BaseUrl">The frame document's base URL.</param>
-internal sealed record ModuleClient(DocumentRequestContext Document, ContentSecurityPolicySet Policies, string BaseUrl);
+/// <param name="BaseUrl">The frame document's base URL, which its <c>&lt;base&gt;</c> may have moved to any site.</param>
+internal sealed record ModuleClient(DocumentRequestContext Document, ContentSecurityPolicySet Policies, string BaseUrl)
+{
+    /// <summary>What <see cref="Policies"/> read as <c>'self'</c>: the document's URL, or its creator's when it has none.</summary>
+    public string SelfUrl => Document.DocumentUrl.AbsoluteUri;
+}

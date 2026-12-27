@@ -93,8 +93,9 @@ internal interface ISubDocumentHost : IJsObjectHost, INameValidationHost, INodeI
     DomComment CreateComment(string data);
     DomDocumentType CreateDocumentType(string name, string publicId, string systemId);
 
-    /// <summary>Mints a canonical <c>DomDocument</c> browsing-context root.</summary>
-    DomDocument CreateBrowsingContextDocument();
+    /// <summary>Mints the document a script makes through the <c>implementation</c> of the document rooted at
+    /// <paramref name="creator"/>, whose window and origin it goes by, having none of its own.</summary>
+    DomDocument CreateScriptMadeDocument(DomNode creator);
 
     // -------- collections --------
 
@@ -138,6 +139,9 @@ internal interface ISubDocumentHost : IJsObjectHost, INameValidationHost, INodeI
 
     // -------- shared document sub-surface builders --------
     IReadOnlyList<DomElement> HitTestDocumentPoint(DomNode docRoot, double x, double y);
+
+    /// <inheritdoc cref="IHitTestHost.ElementFromPoint"/>
+    DomElement? ElementFromPoint(DomNode docRoot, double x, double y);
 
     JsValue BuildRange(DomNode docRoot);
 

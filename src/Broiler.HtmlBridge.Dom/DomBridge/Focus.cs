@@ -32,6 +32,12 @@ namespace Broiler.HtmlBridge;
 /// focus answers its focused element, or its body; each document around it answers the frame element
 /// that leads to it, which is how a page sees that the user is in one of its frames.
 /// </para>
+/// <para>
+/// <b>The page scrolls to what gets the focus</b> (DomBridge/FocusScrolling.cs), before its <c>focus</c> and
+/// after the other's <c>blur</c> and <c>focusout</c> -- but not for a press, which lands on what the user sees,
+/// for <c>focus({ preventScroll: true })</c>, for what a dialog or a popover gives the focus back to, or for
+/// what has the focus already (all measured).
+/// </para>
 /// </remarks>
 public sealed partial class DomBridge
 {
@@ -55,13 +61,25 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// <c>document.activeElement</c> for <paramref name="document"/>: its focused element, the frame
-    /// element through which a document inside it has focus, or else its body.
+    /// element through which a document inside it has focus, or else its body. For one of the two in a shadow
+    /// tree it is the host, as that is all the document sees of it.
     /// </summary>
-    internal DomElement? ActiveElementOf(DomDocument document)
+    internal DomElement? ActiveElementOf(DomDocument document) =>
+        FocusedElementOrFrameIn(document) is { } focused ? (DomElement)Retarget(focused, document) : BodyOrRootOf(document);
+
+    /// <summary><c>activeElement</c> of <paramref name="shadowRoot"/>: what in its tree has focus, or the host in it that something in there does; or null.</summary>
+    internal DomElement? ActiveElementOf(DomShadowRoot shadowRoot) =>
+        FocusedElementOrFrameIn(GetOwningDocument(shadowRoot)) is { } focused &&
+        Retarget(focused, shadowRoot) is DomElement element && ReferenceEquals(element.GetRootNode(), shadowRoot)
+            ? element
+            : null;
+
+    /// <summary>The focused element of <paramref name="document"/>, or the frame element in it through which a document inside it has focus.</summary>
+    private DomElement? FocusedElementOrFrameIn(DomDocument document)
     {
         var focusedDocument = FocusedDocument;
         if (ReferenceEquals(focusedDocument, document))
-            return FocusedElementIn(document) ?? BodyOrRootOf(document);
+            return FocusedElementIn(document);
 
         for (var inner = focusedDocument; GetFrameForContentDocument(inner) is { } container;)
         {
@@ -75,7 +93,7 @@ public sealed partial class DomBridge
             inner = outer;
         }
 
-        return BodyOrRootOf(document);
+        return null;
     }
 
     /// <summary><c>document.hasFocus()</c>: whether focus is in <paramref name="document"/> or in a frame inside it.</summary>
@@ -94,8 +112,11 @@ public sealed partial class DomBridge
         return false;
     }
 
-    /// <summary><c>element.focus()</c>: focuses <paramref name="element"/> when it can be focused; nothing otherwise.</summary>
-    internal void FocusElement(DomElement element)
+    /// <summary>
+    /// <c>element.focus()</c>: focuses <paramref name="element"/> when it can be focused, and scrolls to it
+    /// unless <paramref name="preventScroll"/>; nothing otherwise.
+    /// </summary>
+    internal void FocusElement(DomElement element, bool preventScroll = false)
     {
         // A frame element's focus is its document's.
         if (IsFrameContainerElement(element) && element.IsConnected && GetContentDocument(element) is { } content)
@@ -104,36 +125,92 @@ public sealed partial class DomBridge
             return;
         }
 
-        if (IsFocusable(element))
-            MoveFocus(GetOwningDocument(element), element, FocusOrigin.Script);
+        // A host that delegates its focus does not take it itself, also when nothing in it can (measured).
+        if ((DelegatesFocus(element) ? FocusDelegateOf(element) : element) is { } target && IsFocusable(target))
+            MoveFocus(GetOwningDocument(target), target, FocusOrigin.Script, preventScroll);
     }
 
-    /// <summary><c>element.blur()</c>: takes focus from <paramref name="element"/> when it has it, leaving the body active.</summary>
+    /// <summary>Whether a focus meant for <paramref name="element"/> goes to something in its shadow tree.</summary>
+    private static bool DelegatesFocus(DomElement element) => element.InternalShadowRoot is { DelegatesFocus: true };
+
+    /// <summary>
+    /// What gets the focus that <paramref name="host"/> delegates: what has it already, when that is in the
+    /// host; or an <c>autofocus</c> element in it; or the first element in its shadow tree that can have it; or
+    /// null (HTML "focus delegate"; measured).
+    /// </summary>
+    private DomElement? FocusDelegateOf(DomElement host) =>
+        FocusedElementIn(GetOwningDocument(host)) is { } focused && IsInTreeOf(focused, host)
+            ? focused
+            : AutofocusDelegateIn(FlatDescendantsOf(host)) ?? FirstFocusableIn(host);
+
+    /// <summary>
+    /// The first element in the shadow tree of <paramref name="host"/> that can have the focus. The shadow tree
+    /// of a host in there is passed over, unless that host delegates its focus too.
+    /// </summary>
+    private DomElement? FirstFocusableIn(DomElement host)
+    {
+        // A page can nest hosts as deep as it likes: their trees wait on a stack, and not in nested calls.
+        var trees = new Stack<IEnumerator<DomElement>>([ElementsIn(host)]);
+        while (trees.TryPeek(out var tree))
+        {
+            if (!tree.MoveNext())
+                trees.Pop();
+            else if (DelegatesFocus(tree.Current))
+                trees.Push(ElementsIn(tree.Current));
+            else if (IsFocusable(tree.Current))
+                return tree.Current;
+        }
+
+        return null;
+
+        static IEnumerator<DomElement> ElementsIn(DomElement host) =>
+            host.InternalShadowRoot!.Descendants().OfType<DomElement>().GetEnumerator();
+    }
+
+    /// <summary>
+    /// HTML's "autofocus delegate": the first of <paramref name="elements"/> with an <c>autofocus</c> attribute
+    /// that can be focused, or what in it can be when it is a host that delegates its focus; or null.
+    /// </summary>
+    private DomElement? AutofocusDelegateIn(IEnumerable<DomElement> elements)
+    {
+        foreach (var candidate in elements)
+        {
+            if (HasAttr(candidate, "autofocus") &&
+                (DelegatesFocus(candidate) ? FirstFocusableIn(candidate) : IsFocusable(candidate) ? candidate : null) is { } control)
+            {
+                return control;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary><c>element.blur()</c>: takes focus from <paramref name="element"/> when it has it, or something in its shadow tree does, leaving the body active.</summary>
     internal void BlurElement(DomElement element)
     {
         var document = FocusedDocument;
-        if (ReferenceEquals(FocusedElementIn(document), element))
+        if (FocusedElementIn(document) is { } focused && ReferenceEquals(Retarget(focused, element), element))
             MoveFocus(document, null, FocusOrigin.Script);
     }
 
     /// <summary>
     /// What a press does to focus, unless it was cancelled: it focuses the nearest
-    /// element at or above the target that can be focused, or else takes focus from whatever had it
-    /// in that document.
+    /// element at or above the target that can be focused, or else takes focus from whatever had it in that
+    /// document.
     /// </summary>
+    /// <remarks>
+    /// A host that delegates its focus is one that can be, and gives it to what it delegates it to. When there is
+    /// nothing in it that can take it, nothing gets it, and nothing further up does either (measured).
+    /// </remarks>
     private void FocusForPress(DomElement target)
     {
-        DomElement? focusable = null;
-        for (var current = target; current is not null; current = ParentEl(current))
-        {
-            if (IsFocusable(current))
-            {
-                focusable = current;
-                break;
-            }
-        }
+        var nearest = target;
+        while (nearest is not null && !DelegatesFocus(nearest) && !IsFocusable(nearest))
+            nearest = FlatParentOf(nearest);
+        var delegates = nearest is not null && DelegatesFocus(nearest);
 
-        MoveFocus(GetOwningDocument(target), focusable, FocusOrigin.Pointer);
+        // What is pressed is in view as far as the user cares. What a host delegates its focus to need not be (measured).
+        MoveFocus(GetOwningDocument(target), delegates ? FocusDelegateOf(nearest!) : nearest, FocusOrigin.Pointer, preventScroll: !delegates);
     }
 
     /// <summary>What moved focus: a script, a press of a pointer, a key -- Tab -- the focus fixup, or a removal.</summary>
@@ -221,11 +298,12 @@ public sealed partial class DomBridge
     /// removal, which happens in whatever removed the node. And it decides whether the element shows
     /// its focus (<see cref="ShowsFocus"/>).
     /// </param>
+    /// <param name="preventScroll">Whether the page stays where it is, and does not scroll to the element.</param>
     /// <remarks>
     /// A text field the user edited fires <c>change</c> as it loses focus, before <c>blur</c>, with
     /// <c>activeElement</c> already the body (measured).
     /// </remarks>
-    private void MoveFocus(DomDocument document, DomElement? element, FocusOrigin origin)
+    private void MoveFocus(DomDocument document, DomElement? element, FocusOrigin origin, bool preventScroll = false)
     {
         var byUser = origin is not (FocusOrigin.Script or FocusOrigin.Removal);
         var oldDocument = FocusedDocument;
@@ -239,7 +317,7 @@ public sealed partial class DomBridge
         {
             _focusedElement = null;
             _focusVisible = false;
-            NoteUserActionStateChange();
+            NoteFocusStateChange();
             // A composition does not outlive its field's focus: what it holds is committed.
             if (_composition is { } composition && ReferenceEquals(composition.Field, oldElement))
                 EndComposition(composition, composition.Text);
@@ -263,7 +341,8 @@ public sealed partial class DomBridge
                 return;
         }
 
-        if (element is null || !element.IsConnected)
+        // The listeners so far may have left it unable to have the focus: hidden, disabled, gone (measured).
+        if (element is null || !IsFocusable(element))
             return;
 
         _focusedElement = element;
@@ -271,7 +350,14 @@ public sealed partial class DomBridge
         _changeField = IsEditableTextField(element) ? element : null;
         _changeBaseline = _changeField is null ? null : _formState.GetEffectiveValue(element);
         _fieldEditedByUser = false;
-        NoteUserActionStateChange();
+        NoteFocusStateChange();
+        if (!preventScroll)
+        {
+            ScrollToFocused(element);
+            if (generation != _focusGeneration)
+                return;
+        }
+
         FireFocusEvent(element, "focus", sameDocument ? oldElement : null, byUser);
         FireFocusEvent(element, "focusin", sameDocument ? oldElement : null, byUser);
     }
@@ -317,8 +403,12 @@ public sealed partial class DomBridge
     /// </summary>
     private bool IsFocusable(DomElement element)
     {
+        // An area of an image map has no box: whether it can have focus is up to its image (DomBridge/ImageMaps.cs).
+        if (IsAreaElement(element))
+            return IsFocusableArea(element);
+
         if (!element.IsConnected || element.TagName.StartsWith('#') || IsDisabledFormControl(element) ||
-            !IsElementRenderedForHitTesting(element) || IsInert(element))
+            !IsElementRenderedForHitTesting(element) || IsReplacedByShadowTree(element) || IsInert(element))
         {
             return false;
         }
@@ -343,6 +433,21 @@ public sealed partial class DomBridge
         return IsFocusableByDefault(element);
     }
 
+    /// <summary>
+    /// Whether <paramref name="element"/>, or an element it is in, is a child of a host that is drawn with its
+    /// shadow tree in place of its children.
+    /// </summary>
+    private static bool IsReplacedByShadowTree(DomElement element)
+    {
+        for (var current = element; current is not null; current = DrawnParentOf(current))
+        {
+            if (ParentEl(current) is { } host && DrawnContentOf(host) is DomShadowRoot)
+                return true;
+        }
+
+        return false;
+    }
+
     /// <summary>Whether <paramref name="element"/> is focusable without a <c>tabindex</c>: what <c>tabIndex</c> reports 0 for.</summary>
     internal static bool IsFocusableByDefault(DomElement element) =>
         element.TagName.ToLowerInvariant() switch
@@ -350,15 +455,12 @@ public sealed partial class DomBridge
             "a" or "area" => HasAttr(element, "href"),
             "button" or "select" or "textarea" or "iframe" or "frame" or "embed" or "object" => true,
             "input" => !(TryGetAttribute(element, "type", out var type) && type.Trim().Equals("hidden", StringComparison.OrdinalIgnoreCase)),
-            "summary" => ParentEl(element) is { } details &&
-                         details.TagName.Equals("details", StringComparison.OrdinalIgnoreCase) &&
-                         ReferenceEquals(ChildElements(details).FirstOrDefault(static child =>
-                             child.TagName.Equals("summary", StringComparison.OrdinalIgnoreCase)), element),
+            "summary" => DetailsOf(element) is not null,
             "audio" or "video" => HasAttr(element, "controls"),
             _ => false,
         };
 
-    /// <summary>A trusted <c>focus</c>, <c>blur</c>, <c>focusin</c> or <c>focusout</c> at <paramref name="target"/>, as its window's script.</summary>
+    /// <summary>A trusted <c>focus</c>, <c>blur</c>, <c>focusin</c> or <c>focusout</c> at <paramref name="target"/>, as its document's script.</summary>
     private void FireFocusEvent(DomElement target, string type, DomElement? related, bool byUser)
     {
         var realm = Realm;
@@ -368,7 +470,7 @@ public sealed partial class DomBridge
         Define(realm, evt, "detail", JsValue.Number(0));
         Define(realm, evt, "relatedTarget", related is null ? JsValue.Null : WrapNode(related));
 
-        RunFocusEvent(window, () => _eventDispatch.DispatchEventOnElement(target, evt), byUser);
+        RunFocusEvent(() => DispatchAsScriptOfTarget(target, evt), byUser);
     }
 
     /// <summary>A trusted <c>focus</c> or <c>blur</c> at the window of <paramref name="document"/>, when it has one.</summary>
@@ -384,17 +486,14 @@ public sealed partial class DomBridge
         Define(realm, evt, "detail", JsValue.Number(0));
         Define(realm, evt, "relatedTarget", JsValue.Null);
 
-        RunFocusEvent(window, () => _eventDispatch.DispatchEventOnWindow(window, evt), byUser);
+        RunFocusEvent(() => RunAsScriptOf(document, () => _eventDispatch.DispatchEventOnWindow(window, evt)), byUser);
     }
 
-    private void RunFocusEvent(JsValue window, Action dispatch, bool byUser)
+    private void RunFocusEvent(Action dispatch, bool byUser)
     {
         try
         {
-            if (window.IsObject && _browsingContexts.IsSubWindow(window))
-                RunWithWindowContext(window, dispatch);
-            else
-                dispatch();
+            dispatch();
         }
         catch (Exception ex)
         {

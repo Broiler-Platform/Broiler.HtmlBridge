@@ -237,7 +237,8 @@ internal sealed class ComputedStyleEngineScope(CssStyleScopeBuilder scopeBuilder
 /// A scope's <c>&lt;style&gt;</c>/<c>&lt;link&gt;</c> elements together with the
 /// <see cref="DomDocument.Version"/> they were collected at, which is what makes them reusable.
 /// </summary>
-internal sealed record StyleSheetCandidateSnapshot(ulong Version, List<DomElement> Elements);
+/// <param name="HasShadowTrees">Whether there is a shadow tree in the scope, with a sheet or without one.</param>
+internal sealed record StyleSheetCandidateSnapshot(ulong Version, List<DomElement> Elements, bool HasShadowTrees);
 
 /// <summary>
 /// Everything a scope's sheets are read from. The document's <see cref="DomDocument.Version"/> covers

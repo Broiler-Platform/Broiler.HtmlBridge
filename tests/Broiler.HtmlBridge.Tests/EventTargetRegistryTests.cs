@@ -110,8 +110,9 @@ public class EventTargetRegistryTests
         var registry = new EventTargetRegistry();
         var listener = realm.Callback(() => { });
 
-        registry.AddVisualViewportScrollListener(listener);
-        registry.AddVisualViewportScrollListener(listener); // duplicate ignored
+        var document = new DomDocument();
+        registry.AddVisualViewportScrollListener(listener, document);
+        registry.AddVisualViewportScrollListener(listener, document); // duplicate ignored
 
         Assert.Single(registry.VisualViewportScrollListeners);
         registry.RemoveVisualViewportScrollListener(listener);
@@ -133,7 +134,7 @@ public class EventTargetRegistryTests
         registry.WindowListenersForAdd("load").Add(NewRegistration(realm));
         registry.TargetListenersForAdd(target)["message"] = [NewRegistration(realm)];
         registry.SetOwnerWindow(target, realm.NewObject());
-        registry.AddVisualViewportScrollListener(realm.Callback(() => { }));
+        registry.AddVisualViewportScrollListener(realm.Callback(() => { }), new DomDocument());
 
         registry.Clear();
 

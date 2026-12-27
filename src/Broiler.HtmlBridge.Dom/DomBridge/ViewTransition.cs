@@ -132,8 +132,11 @@ public sealed partial class DomBridge
         // render snapshot but ApplyViewTransitionRendering skips geometry passes).
         try
         {
-            ApplyActiveViewTransitionTypeRules(DocumentElement);
-            CaptureOldViewTransitionState(state);
+            if (DocumentElement is { } root)
+            {
+                ApplyActiveViewTransitionTypeRules(root);
+                CaptureOldViewTransitionState(root, state);
+            }
         }
         catch (System.Exception ex)
         {
@@ -250,10 +253,6 @@ public sealed partial class DomBridge
     {
         var realm = Realm;
 
-        bool ScreenshotPending() =>
-            (GetAttr(DocumentElement, "class") ?? string.Empty)
-                .Contains("reftest-wait", System.StringComparison.Ordinal);
-
         void Run(JsValue cb)
         {
             bool waitBefore = ScreenshotPending();
@@ -295,10 +294,6 @@ public sealed partial class DomBridge
         // cleanup and left reftest-wait pending (the screenshot comes later from a `ready` chain — WPT
         // css-view-transitions-2 nested tests via compute-test.js), keep the transition so the pseudo
         // tree still bakes.
-        bool ScreenshotPending() =>
-            (GetAttr(DocumentElement, "class") ?? string.Empty)
-                .Contains("reftest-wait", System.StringComparison.Ordinal);
-
         void RunAndMaybeFinish(JsValue cb)
         {
             bool waitBefore = ScreenshotPending();
@@ -347,6 +342,12 @@ public sealed partial class DomBridge
             (in call) => { RunAndMaybeFinish(ThenCallback(in call)); return thenable; });
         return thenable;
     }
+
+    /// <summary>Whether the page still has its screenshot to be taken: its root element, as it is now, has the reftests' <c>reftest-wait</c> class.</summary>
+    private bool ScreenshotPending() =>
+        DocumentElement is { } root &&
+        (GetAttr(root, "class") ?? string.Empty).Contains("reftest-wait", System.StringComparison.Ordinal);
+
     // ── Serialize-time rendering ────────────────────────────────────────────
 
     /// <summary>
@@ -369,8 +370,7 @@ public sealed partial class DomBridge
         // the running transition and the missing `reftest-wait` says nothing about `finished`.
         if (_activeViewTransition.FinishedObserved
             && !_activeViewTransition.ScreenshotReleasedByReady
-            && !(GetAttr(DocumentElement, "class") ?? string.Empty)
-                .Contains("reftest-wait", System.StringComparison.Ordinal))
+            && !ScreenshotPending())
         {
             _activeViewTransition = null;
             return;
@@ -383,25 +383,25 @@ public sealed partial class DomBridge
     /// <summary>Records the geometry and background of every element with a used
     /// <c>view-transition-name</c> (plus the implicit root) as it stands now — the "old" snapshot
     /// captured before the update callback runs.</summary>
-    private void CaptureOldViewTransitionState(ViewTransitionState state)
+    private void CaptureOldViewTransitionState(DomElement root, ViewTransitionState state)
     {
-        var rootStyle = UsedStyleForCapture(DocumentElement);
+        var rootStyle = UsedStyleForCapture(root);
         var rootName = ResolveRootViewTransitionName(rootStyle);
         if (rootName is not null)
         {
-            var (l, t, w, h) = GetBoundingClientRectForDomElement(DocumentElement, isRoot: true);
+            var (l, t, w, h) = ViewportRectOf(root);
             // Content-less unless the live page provably cannot stand in for this snapshot — see
             // RootSnapshotNeedsContent. The fallback fill stays exactly what it was:
             // AttachSnapshotPaint only uses it when there is no content box, i.e. on the ungated
             // path, which must keep behaving as before.
             state.OldCaptures[rootName] = new NamedSnapshot(l, t, w, h,
                 rootStyle.GetValueOrDefault("background-color") ?? "transparent",
-                RootSnapshotNeedsContent(DocumentElement, "old")
-                    ? BuildRootViewTransitionSnapshotContent(rootStyle)
+                RootSnapshotNeedsContent(root, "old")
+                    ? BuildRootViewTransitionSnapshotContent(root, rootStyle)
                     : null);
         }
 
-        foreach (var element in DocumentElement.Descendants().OfType<DomElement>())
+        foreach (var element in root.Descendants().OfType<DomElement>())
         {
             var style = UsedStyleForCapture(element);
             var name = ResolveUsedViewTransitionName(element, style.GetValueOrDefault("view-transition-name"));
@@ -410,8 +410,7 @@ public sealed partial class DomBridge
             if (name is null || string.Equals(name, rootName, System.StringComparison.Ordinal))
                 continue;
 
-            var (l, t, w, h) = GetBoundingClientRectForDomElement(element, isRoot: false);
-            (l, t) = ToSnapshotContainingBlockCoordinates(element, l, t);
+            var (l, t, w, h) = SnapshotRectOf(element);
             // Snapshot the old content now, before the update callback mutates (or removes) the
             // element — the "old" image must show its pre-callback state.
             state.OldCaptures[name] = new NamedSnapshot(l, t, w, h,
@@ -419,7 +418,7 @@ public sealed partial class DomBridge
                 BuildViewTransitionSnapshotContent(element));
         }
 
-        CaptureFrameMarkup(state);
+        CaptureFrameMarkup(root, state);
     }
 
     /// <summary>
@@ -436,9 +435,9 @@ public sealed partial class DomBridge
     /// old snapshot while pinning the named frames to their <em>new</em> state, and say so in their
     /// comments ("the iframe is showing the live screenshot").</para>
     /// </summary>
-    private void CaptureFrameMarkup(ViewTransitionState state)
+    private void CaptureFrameMarkup(DomElement root, ViewTransitionState state)
     {
-        foreach (var element in DocumentElement.Descendants().OfType<DomElement>())
+        foreach (var element in root.Descendants().OfType<DomElement>())
         {
             if (!string.Equals(element.TagName, "iframe", System.StringComparison.OrdinalIgnoreCase)
                 || !HasAttr(element, "srcdoc"))
@@ -459,54 +458,22 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Converts a captured rect's origin from the live layout's document coordinates into the
-    /// snapshot containing block — i.e. subtracts the page scroll.
-    /// <para>
-    /// The old and new captures both call <see cref="GetBoundingClientRectForDomElement"/>, but at
-    /// different moments against different layouts, and only one of them has the scroll folded in.
-    /// The new capture runs on the render projection, where the scroll is already baked into box
-    /// positions; the old one runs during script, against a layout where it is not. So a page that
-    /// scrolls and *then* starts a transition captured its old geometry unscrolled while the new
-    /// geometry was correct — measured on WPT
-    /// <c>massive-element-left-of-viewport-partially-onscreen</c> (issue #1538 problems 22/23/25/26)
-    /// as <c>old=(8,8,…)</c> against <c>new=(-38986,8,…)</c>, where the page had scrolled 38 994px.
-    /// The <c>-old</c> variants paint <c>::view-transition-old</c>, so they showed the element's
-    /// leading edge where the reference shows its trailing one.
-    /// </para>
-    /// <para>
-    /// A <c>position: fixed</c> element — or anything inside one — does not move with the page, so
-    /// its document coordinates are already viewport coordinates and subtracting the scroll would
-    /// push it off by the scroll amount. Measured: without this exception
-    /// <c>new-content-transform-position-fixed</c> falls from 100% to 98.73%.
-    /// </para>
-    /// <para>
-    /// Only the page scroll is subtracted, which is what these tests exercise and what the render
-    /// bake accounts for. An element inside a scrolled sub-container is not adjusted here.
-    /// </para>
+    /// Where a snapshot of <paramref name="element"/> goes in the snapshot containing block, which is the window: where
+    /// <c>getBoundingClientRect()</c> has the element (measured), as far up as the page and the boxes around it are
+    /// scrolled, and not at all for what is fixed.
     /// </summary>
-    private (double Left, double Top) ToSnapshotContainingBlockCoordinates(DomElement element, double left, double top)
+    /// <remarks>
+    /// An old snapshot is captured while the script runs, over a layout in which nothing is scrolled, and a new one in a
+    /// render projection over the same: the scrolls are to be counted for each. In the capture path the layout of the
+    /// projection has them in it already (<see cref="ApplyScrollSimulation"/>), and they must not count twice. The old
+    /// one went without them once, on a page that had scrolled by 38 994 pixels: WPT
+    /// <c>massive-element-left-of-viewport-partially-onscreen</c> (issue #1538 problems 22/23/25/26) had it at
+    /// <c>(8,8)</c> and the new one at <c>(-38986,8)</c>.
+    /// </remarks>
+    private (double Left, double Top, double Width, double Height) SnapshotRectOf(DomElement element)
     {
-        if (DocumentElement is not { } documentElement || HasFixedPositionAncestorOrSelf(element))
-            return (left, top);
-
-        return (left - GetElementScrollOffset(documentElement, vertical: false),
-                top - GetElementScrollOffset(documentElement, vertical: true));
-    }
-
-    private bool HasFixedPositionAncestorOrSelf(DomElement element)
-    {
-        for (DomNode? node = element; node is not null; node = node.ParentNode)
-        {
-            if (node is not DomElement ancestor)
-                continue;
-            if (string.Equals(
-                    UsedStyleForCapture(ancestor).GetValueOrDefault("position"),
-                    "fixed",
-                    System.StringComparison.OrdinalIgnoreCase))
-                return true;
-        }
-
-        return false;
+        var rect = DocumentRectOf(element);
+        return _anchorPassAppliedToLiveTree ? rect : InViewport(ResolveRenderSource(element), rect, Shifts.ForScripts(this));
     }
 
     /// <summary>

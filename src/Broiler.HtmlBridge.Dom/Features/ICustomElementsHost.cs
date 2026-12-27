@@ -4,9 +4,10 @@ using Broiler.JSeal;
 namespace Broiler.HtmlBridge.Dom.Features;
 
 /// <summary>
-/// The bridge services <see cref="CustomElementsBinding"/> consumes: the DOM half — mint an element,
-/// ask whether one is in the tree, find a node behind a wrapper, read a control's form owner and
-/// disabled state — plus JS-wrapper identity and the realm the registry calls page code back through.
+/// The bridge services <see cref="CustomElementsBinding"/> consumes: the DOM half — ask whether an element
+/// is in the tree and which document's definitions are its, find a node behind a wrapper, read a control's
+/// form owner and disabled state — plus JS-wrapper identity, the document whose script is running, and the
+/// realm the registry calls page code back through.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -15,9 +16,9 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// operations with no bridge state behind them, so the registry asks the realm directly through
 /// <see cref="IJsCalls.Construct"/>, <see cref="IJsCalls.Invoke"/> and
 /// <see cref="IJsJobs.NewPromise"/>; <see cref="IRealmHost.Realm"/> is the only member this contract
-/// needs for them.
+/// needs for them. Whose script those calls run as is the bridge's to say:
+/// <see cref="IScriptDocumentHost.RunAsScriptOf"/>.
 /// </para>
-/// <para>The inherited <see cref="IElementsHost.Elements"/> is the set an upgrade sweeps.</para>
 /// <para>
 /// <b><c>whenDefined</c>'s pending promise is the case worth naming.</b>
 /// <see cref="IJsJobs.NewPromise"/> hands the settle functions back, so the registry stores an
@@ -26,16 +27,20 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// nothing.
 /// </para>
 /// </remarks>
-internal interface ICustomElementsHost : IElementsHost, INodeWrapperHost, IRealmHost
+internal interface ICustomElementsHost : INodeWrapperHost, IRealmHost, IScriptDocumentHost
 {
+    /// <summary>
+    /// The document whose definitions apply to <paramref name="element"/>: its own, or, in a document a script
+    /// made, which has no window and so no definitions, those of the document that one goes by.
+    /// </summary>
+    DomDocument DefiningDocumentOf(DomElement element);
+
     /// <summary>The wrapper already minted for <paramref name="element"/>, if any. A reaction is
     /// only ever dispatched to an element a page has seen, so this never mints one.</summary>
     bool TryGetWrapper(DomElement element, out JsValue wrapper);
 
     /// <summary>The node behind a wrapper, for <c>customElements.upgrade(root)</c>.</summary>
     DomNode? FindNode(JsValue wrapper);
-
-    DomElement CreateBridgeElement(string tagName);
 
     /// <summary>Whether the element is connected — its shadow-including root is a document, any
     /// document rather than only the page's (DOM §4.2.2) — which is what decides

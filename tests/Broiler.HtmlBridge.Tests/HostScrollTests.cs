@@ -85,6 +85,25 @@ public class HostScrollTests
     }
 
     /// <summary>
+    /// The host shows the page at the position it is told, in the pixels it draws: a page that its <c>zoom</c> makes twice
+    /// as high, and that scrolled itself to its end, at the end, where it was shown half of the way.
+    /// </summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("document.documentElement.style.zoom = 0.5;")]
+    [InlineData("document.documentElement.style.zoom = 2;")]
+    public void TheHostShowsAZoomedPageWhereItIs(string zoom)
+    {
+        // The root is 5,000 pixels high as it is drawn, whatever it is zoomed by, and the window 768.
+        using var session = Start(zoom + "scrollTo(0, 99999);", new LayoutCount());
+        session.SettleLoadWindow();
+        Assert.Equal((0, 4232), session.ViewportScroll);
+
+        session.ScrollViewportTo(0, 3000);
+        Assert.Equal((0, 3000), session.ViewportScroll);
+    }
+
+    /// <summary>
     /// A page that listens for neither <c>scroll</c> nor <c>scrollend</c> is not stepped for the user's
     /// scroll, nor are the timers past its load window run for it -- and it still reads where it is
     /// scrolled to at its next task.

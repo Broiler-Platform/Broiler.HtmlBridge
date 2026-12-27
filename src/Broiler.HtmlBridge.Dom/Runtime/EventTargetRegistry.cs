@@ -40,7 +40,7 @@ internal sealed class EventTargetRegistry
     private readonly Dictionary<string, List<EventListenerRegistration>> _windowListeners = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<JsValue, Dictionary<string, List<EventListenerRegistration>>> _targetListeners = [];
     private readonly Dictionary<JsValue, JsValue> _ownerWindows = [];
-    private readonly List<JsValue> _visualViewportScrollListeners = [];
+    private readonly List<(JsValue Listener, DomDocument Document)> _visualViewportScrollListeners = [];
 
     // ------------------------------------------------------------------
     //  Node listeners (per DOM node, by event type)
@@ -93,6 +93,13 @@ internal sealed class EventTargetRegistry
 
     public void SetOwnerWindow(JsValue target, JsValue window) => _ownerWindows[target] = window;
 
+    /// <summary>Forgets a frame's window: its listeners, and that it is a target that a window owns.</summary>
+    public void ForgetWindow(JsValue window)
+    {
+        ForgetTargetListeners(window);
+        _ownerWindows.Remove(window);
+    }
+
     /// <summary>The window that owns <paramref name="target"/>, if one was recorded.</summary>
     /// <remarks>
     /// A miss leaves <paramref name="window"/> at <see cref="JsValue.Missing"/>, which is
@@ -106,23 +113,28 @@ internal sealed class EventTargetRegistry
     //  Visual-viewport scroll listeners
     // ------------------------------------------------------------------
 
-    /// <summary>Registers a visual-viewport <c>scroll</c> listener (no-op if already registered).</summary>
-    public void AddVisualViewportScrollListener(JsValue listener)
+    /// <summary>
+    /// Registers a visual-viewport <c>scroll</c> listener (no-op if already registered) that a script of
+    /// <paramref name="document"/> added. Every document has the one viewport object, so the listener does not
+    /// say whose it is.
+    /// </summary>
+    public void AddVisualViewportScrollListener(JsValue listener, DomDocument document)
     {
-        if (!_visualViewportScrollListeners.Contains(listener))
-            _visualViewportScrollListeners.Add(listener);
+        if (!_visualViewportScrollListeners.Exists(added => added.Listener == listener))
+            _visualViewportScrollListeners.Add((listener, document));
     }
 
-    public void RemoveVisualViewportScrollListener(JsValue listener) => _visualViewportScrollListeners.Remove(listener);
+    public void RemoveVisualViewportScrollListener(JsValue listener) =>
+        _visualViewportScrollListeners.RemoveAll(added => added.Listener == listener);
 
-    /// <summary>The registered visual-viewport scroll listeners: the list itself, not a snapshot.</summary>
+    /// <summary>The registered visual-viewport scroll listeners, each with the document whose script added it: the list itself, not a snapshot.</summary>
     /// <remarks>
     /// Taking a snapshot is the reader's job, and the only reader does it:
     /// <c>DispatchVisualViewportScrollEvent</c> in <c>DomBridge/LayoutMetrics.Scrolling.cs</c> copies
     /// the list before invoking anything, which is what lets a listener remove itself mid-dispatch
     /// without changing the list the loop is walking.
     /// </remarks>
-    public IReadOnlyList<JsValue> VisualViewportScrollListeners => _visualViewportScrollListeners;
+    public IReadOnlyList<(JsValue Listener, DomDocument Document)> VisualViewportScrollListeners => _visualViewportScrollListeners;
 
     // ------------------------------------------------------------------
 

@@ -66,11 +66,11 @@ internal static class ElementGeometryBinding
 
         // getBoundingClientRect() — returns DOMRect-like object
         realm.DefineMethod(target, "getBoundingClientRect", 0,
-            (in call) => Rect(call.Realm, host, element(in call, "getBoundingClientRect"), GetBoundingClientRect));
+            (in call) => GetBoundingClientRect(call.Realm, host, element(in call, "getBoundingClientRect")));
 
-        // getClientRects() — returns array with one DOMRect for root elements
+        // getClientRects() — a list with that one DOMRect, or an empty one
         realm.DefineMethod(target, "getClientRects", 0,
-            (in call) => Rect(call.Realm, host, element(in call, "getClientRects"), GetClientRects));
+            (in call) => GetClientRects(call.Realm, host, element(in call, "getClientRects")));
 
         realm.DefineMethod(target, "scrollIntoView", 1,
             (in call) => ScrollIntoView(host, element(in call, "scrollIntoView"), in call));
@@ -118,11 +118,6 @@ internal static class ElementGeometryBinding
     private static JsValue Metric(IElementGeometryHost host, DomElement element, Func<DomElement, bool, double> read) =>
         JsValue.Number(read(element, host.IsViewportElementForMetrics(element)));
 
-    /// <summary>The same, for the two rect readers.</summary>
-    private static JsValue Rect(IJsRealm realm, IElementGeometryHost host, DomElement element,
-        Func<IJsRealm, IElementGeometryHost, DomElement, bool, JsValue> read) =>
-        read(realm, host, element, host.IsViewportElementForMetrics(element));
-
     private static JsValue GetScrollTop(IElementGeometryHost host, DomElement element)
     {
         if (host.GetElementScrollOffset(element, vertical: true) is double sv)
@@ -157,15 +152,15 @@ internal static class ElementGeometryBinding
         return offsetParent != null ? host.WrapNode(offsetParent) : JsValue.Null;
     }
 
-    private static JsValue GetBoundingClientRect(IJsRealm realm, IElementGeometryHost host, DomElement element, bool isViewportElement)
+    private static JsValue GetBoundingClientRect(IJsRealm realm, IElementGeometryHost host, DomElement element)
     {
-        var (Left, Top, Width, Height) = host.GetBoundingClientRectForDomElement(element, isViewportElement);
+        var (Left, Top, Width, Height) = host.ClientRectOf(element);
         return GeometryBinding.CreateDomRect(realm, Left, Top, Width, Height);
     }
 
-    private static JsValue GetClientRects(IJsRealm realm, IElementGeometryHost host, DomElement element, bool isViewportElement)
+    private static JsValue GetClientRects(IJsRealm realm, IElementGeometryHost host, DomElement element)
     {
-        var rects = host.GetClientRectsForDomElement(element, isViewportElement);
+        var rects = host.ClientRectsOf(element);
         return GeometryBinding.CreateDomRectList(realm, rects);
     }
 

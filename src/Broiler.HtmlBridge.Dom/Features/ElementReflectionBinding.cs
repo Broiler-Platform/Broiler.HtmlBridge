@@ -1,5 +1,6 @@
 ﻿using System;
 using Broiler.Dom;
+using Broiler.HtmlBridge.Internal.Scripting;
 using Broiler.JSeal;
 
 namespace Broiler.HtmlBridge.Dom.Features;
@@ -12,9 +13,9 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// <c>&lt;a&gt;/&lt;area&gt;/&lt;base&gt;/&lt;link&gt;.href</c> and
 /// <c>&lt;script&gt;/&lt;img&gt;.src</c>, with <c>&lt;img&gt;.currentSrc</c> alongside it), which
 /// resolve their relative content
-/// attribute against the live page URL. Content-attribute reads/writes use the bridge's neutral
-/// <c>internal static</c> <c>TryGetAttribute</c>/<c>SetAttr</c> helpers directly; only the page URL — read
-/// at call time — comes through the one-member <see cref="IElementReflectionHost"/> contract. The
+/// attribute against the base URL of the element's document. Content-attribute reads/writes use the bridge's neutral
+/// <c>internal static</c> <c>TryGetAttribute</c>/<c>SetAttr</c> helpers directly; only that base URL — read
+/// at call time — comes through the <see cref="IElementReflectionHost"/> contract. The
 /// byte-identical href get/set pairs are deduplicated here.
 /// </summary>
 /// <remarks>
@@ -58,21 +59,22 @@ internal static class ElementReflectionBinding
 
     // <object>.data getter — reflected URL, resolved against the document's base URL.
     public static JsValue GetData(IElementReflectionHost host, DomElement element)
-        => JsValue.String(ResolveReflectedUrl(host.DocumentBaseUrl, element, "data"));
+        => JsValue.String(ResolveReflectedUrl(host.BaseUrlOf(element), element, "data"));
 
     // <a>/<area>/<link>.href getter — reflected URL, resolved against the document's base URL: its
     // <base href>, or the URL it has now. It used the URL the page was loaded from, so neither a <base>
-    // nor a pushState moved what a relative link names. A <base>'s own href resolves against the
-    // document's URL, since it is what sets the base.
+    // nor a pushState moved what a relative link names. A <base>'s own href resolves against what the
+    // base is without it, since it is what sets the base.
     public static JsValue GetHref(IElementReflectionHost host, DomElement element)
         => JsValue.String(ResolveReflectedUrl(
-            element.TagName.Equals("base", StringComparison.OrdinalIgnoreCase) ? host.DocumentUrl : host.DocumentBaseUrl, element, "href"));
+            element.TagName.Equals("base", StringComparison.OrdinalIgnoreCase) ? host.FallbackBaseUrlOf(element) : host.BaseUrlOf(element),
+            element, "href"));
 
     // <script>/<img>.src getter — reflected URL, resolved against the document's base URL like href/data.
     // Absolute is what the IDL returns even when the content attribute is relative, which is what a
     // page comparing script.src against a known URL — or handing img.src to a URL parser — expects.
     public static JsValue GetSrc(IElementReflectionHost host, DomElement element)
-        => JsValue.String(ResolveReflectedUrl(host.DocumentBaseUrl, element, "src"));
+        => JsValue.String(ResolveReflectedUrl(host.BaseUrlOf(element), element, "src"));
 
     // <img>.currentSrc getter — read-only, the URL the element settled on. Srcset candidate selection
     // happens in layout and is not visible from here, so a src is reported as the URL that was chosen
@@ -132,13 +134,10 @@ internal static class ElementReflectionBinding
     private static string StringArgument(in JsCall call, string missing = "")
         => call.Length > 0 ? call.Realm.ToJsString(call[0]) : missing;
 
-    private static string ResolveReflectedUrl(string pageUrl, DomElement element, string attribute)
-    {
-        if (!DomBridgeUtils.TryGetAttribute(element, attribute, out var value))
-            return string.Empty;
-        // Resolve the relative content attribute against the page URL, mirroring the browser IDL getter.
-        if (Uri.TryCreate(pageUrl, UriKind.Absolute, out var baseUri) && Uri.TryCreate(baseUri, value, out var resolved))
-            return resolved.AbsoluteUri;
-        return value;
-    }
+    // The content attribute as the absolute URL it names, or as it is written when it names none -- a
+    // relative one in a data: document does not -- mirroring the browser's IDL getter.
+    private static string ResolveReflectedUrl(string baseUrl, DomElement element, string attribute)
+        => DomBridgeUtils.TryGetAttribute(element, attribute, out var value)
+            ? UrlResolver.Resolve(value, baseUrl)?.AbsoluteUri ?? value
+            : string.Empty;
 }

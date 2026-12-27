@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Broiler.Dom;
 using static Broiler.HtmlBridge.DomBridgeUtils;
 
@@ -28,8 +29,9 @@ public sealed partial class DomBridge
     // The dialogs open as modal ones: what blocks their documents, looked up without walking a document.
     private readonly HashSet<DomElement> _modalDialogs = new(ReferenceEqualityComparer.Instance);
 
-    // What had focus when each open dialog opened, which its close gives focus back to.
-    private readonly Dictionary<DomElement, DomElement?> _dialogPreviouslyFocused = new(ReferenceEqualityComparer.Instance);
+    // What had focus when each open dialog opened, which its close gives focus back to. An entry goes with its dialog, which may
+    // leave the page without a close.
+    private readonly ConditionalWeakTable<DomElement, DomElement?> _dialogPreviouslyFocused = [];
 
     /// <summary>
     /// Whether <paramref name="element"/> is inert: in what an <c>inert</c> attribute covers, or in a document
@@ -60,7 +62,7 @@ public sealed partial class DomBridge
     /// <summary>Whether <paramref name="element"/> or an element it is in has an <c>inert</c> attribute -- short of a modal dialog, which escapes it.</summary>
     private bool HasInertAttributeAbove(DomElement element)
     {
-        for (var current = element; current is not null; current = ParentEl(current))
+        for (var current = element; current is not null; current = FlatParentOf(current))
         {
             if (HasAttr(current, "inert"))
                 return true;
@@ -75,7 +77,7 @@ public sealed partial class DomBridge
     private bool EscapesModalInertness(DomElement element, DomElement dialog)
     {
         var dialogOrder = DialogStateFor(dialog).TopLayerOrder.Value;
-        for (var current = element; current is not null; current = ParentEl(current))
+        for (var current = element; current is not null; current = FlatParentOf(current))
         {
             if (ReferenceEquals(current, dialog))
                 return true;
@@ -92,20 +94,25 @@ public sealed partial class DomBridge
     /// <paramref name="dialog"/>, else its first focusable one, else the dialog; what had focus is
     /// remembered for its close.
     /// </summary>
+    /// <remarks>
+    /// It is looked for in the flat tree, so in components in the dialog and in its slots too. An
+    /// <c>autofocus</c> on a host that delegates its focus counts, as in the standard. Chromium passes over that
+    /// one in a dialog, and not in a popover.
+    /// </remarks>
     private void RunDialogFocusingSteps(DomElement dialog)
     {
         var document = GetOwningDocument(dialog);
-        _dialogPreviouslyFocused[dialog] = FocusedElementIn(document);
+        _dialogPreviouslyFocused.AddOrUpdate(dialog, FocusedElementIn(document));
 
-        var control = AutofocusDelegateOf(dialog) ??
-                      dialog.Descendants().OfType<DomElement>().FirstOrDefault(IsFocusable) ??
+        var control = AutofocusDelegateIn(FlatDescendantsOf(dialog)) ??
+                      FlatDescendantsOf(dialog).FirstOrDefault(IsFocusable) ??
                       dialog;
         FocusElement(control);
     }
 
     /// <summary>
     /// What a dialog's close does to focus: what had it before the dialog opened gets it back, when focus is in
-    /// the dialog or the dialog was modal.
+    /// the dialog or the dialog was modal. The page does not scroll to it (measured).
     /// </summary>
     private void RestoreFocusAfterDialog(DomElement dialog, bool wasModal)
     {
@@ -114,7 +121,7 @@ public sealed partial class DomBridge
 
         var focused = FocusedElementIn(GetOwningDocument(dialog));
         if (wasModal || focused is not null && IsInclusiveAncestor(dialog, focused))
-            FocusElement(previous);
+            FocusElement(previous, preventScroll: true);
     }
 
     /// <summary>
@@ -130,7 +137,7 @@ public sealed partial class DomBridge
 
         foreach (var dialog in _modalDialogs.ToList())
         {
-            if (!ReferenceEquals(dialog, removed) && !(removed is DomElement root && IsInclusiveAncestor(root, dialog)))
+            if (!IsInTreeOf(dialog, removed))
                 continue;
 
             _modalDialogs.Remove(dialog);

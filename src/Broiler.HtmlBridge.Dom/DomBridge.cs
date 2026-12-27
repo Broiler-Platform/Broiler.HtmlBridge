@@ -66,6 +66,8 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
     // (see DomBridge/Hosts.Nodes.cs).
     private readonly Dom.Features.TraversalBinding _traversal;
     private readonly DomDocument _document;
+    // The <html> that ParseHtml fills with a page. A script can have given the page another root since (DocumentElement).
+    private readonly DomElement _parsedRoot;
     // Per-element inline-style runtime state; reached via InlineStyleStateFor.
     private readonly ConditionalWeakTable<DomNode, InlineStyleRuntimeState> _inlineStyleStates = [];
     private JSContext? _jsContext;
@@ -122,7 +124,7 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
     // frame action only commits if it is still the active scroll for that element. Touched by
     // scroll/frame-action callbacks that can run on ThreadPool threads, so keep it concurrent.
     private int _smoothScrollTokenCounter;
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<DomElement, int> _smoothScrollTokens = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<DomNode, int> _smoothScrollTokens = new();
     // The event-listener stores (per-node addEventListener listeners, window listeners, generic
     // JS-target listeners, target→owner-window map, and visual-viewport scroll listeners) live in
     // EventTargetRegistry, the single listener owner.
@@ -191,7 +193,28 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
     /// content at the correct DOM position.  Set to &lt;0 when no script is
     /// running.
     /// </summary>
-    internal int CurrentScriptIndex { get; set; } = -1;
+    internal int CurrentScriptIndex
+    {
+        get => _currentScriptIndex;
+        set
+        {
+            _currentScriptIndex = value;
+            CurrentScript = value < 0 ? null : _document.InclusiveDescendants().OfType<DomElement>().ElementAtOrDefault(value);
+        }
+    }
+
+    private int _currentScriptIndex = -1;
+
+    /// <summary>
+    /// The <c>&lt;script&gt;</c> that <see cref="CurrentScriptIndex"/> named when it was set, or null when no script is
+    /// running.
+    /// </summary>
+    /// <remarks>
+    /// It is that one whatever the script does to the tree since (measured). It was looked up by its index each time, which
+    /// is that of another element once the script has taken out something before it, or given the page another root. Then
+    /// <c>document.currentScript</c> was null, and <c>document.write()</c> wrote next to whatever that element was.
+    /// </remarks>
+    internal DomElement? CurrentScript { get; private set; }
 
     int IDomBridgeRuntime.CurrentScriptIndex
     {
@@ -202,7 +225,7 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
     /// <summary>
     /// The script-inserted <c>&lt;script&gt;</c> whose program is running now, or null. While it is
     /// set, <c>document.currentScript</c> is this element rather than the parser's script
-    /// (<see cref="CurrentScriptIndex"/>), which only the document's own scripts set.
+    /// (<see cref="CurrentScript"/>), which only the document's own scripts set.
     /// </summary>
     /// <remarks>
     /// HTML §4.12.1.1, "execute the script element": a classic script is its document's
@@ -235,22 +258,30 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
     public int ViewportWidth
     {
         get => _viewportWidth;
-        set => _viewportWidth = value > 0 ? value : DefaultViewportWidth;
+        set
+        {
+            _scrollsInDoubt |= value != _viewportWidth;
+            _viewportWidth = value > 0 ? value : DefaultViewportWidth;
+        }
     }
 
     /// <inheritdoc cref="ViewportWidth"/>
     public int ViewportHeight
     {
         get => _viewportHeight;
-        set => _viewportHeight = value > 0 ? value : DefaultViewportHeight;
+        set
+        {
+            _scrollsInDoubt |= value != _viewportHeight;
+            _viewportHeight = value > 0 ? value : DefaultViewportHeight;
+        }
     }
 
     /// <summary>The event loop's virtual clock: ms from document start, as far as its timers have run.</summary>
     internal double VirtualNowMs => _eventLoop.VirtualNowMs;
 
     // Changes to what this page renders that its DOM does not record -- a form control's state, a
-    // style sheet's rules -- and how deep the bridge is in building a render projection, whose copies
-    // of that state are not changes.
+    // style sheet's rules, where a box is scrolled to -- and how deep the bridge is in building a render
+    // projection, whose copies of that state are not changes.
     private long _renderStateChanges;
     private long _userActionRenderChanges;
     private int _renderProjectionDepth;
@@ -270,7 +301,10 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
         if (userActionOnly)
             _userActionRenderChanges++;
         if (affectsLayout)
+        {
+            _scrollsInDoubt = true;
             BridgeRuntimeStateEpoch.Bump();
+        }
     }
 
     /// <summary>
@@ -405,14 +439,16 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
         _document.Mutated += OnStyleSheetSourceMutation;
         // A popover removed, or its attribute changed, and a select's options moved (DomBridge/ElementStateMutations.cs).
         _document.Mutated += OnElementStateMutation;
+        // What is assigned to a slot of a component (DomBridge/Slots.cs).
+        _document.Mutated += OnSlotMutation;
         // A focused element about to leave the document is blurred first (DomBridge/Focus.cs).
         _document.Removing += OnRemoving;
-        DocumentElement = CreateBridgeElement("html");
+        _parsedRoot = CreateBridgeElement("html");
         // The canonical DomDocument is the document root — the JS `document` object maps to it and
         // <html>/doctype are its direct children (no #document wrapper element).
         // DomDocument enforces DOM child validity (one documentElement, doctype
         // first); the constructor's single <html> child satisfies it.
-        _document.AppendChild(DocumentElement);
+        _document.AppendChild(_parsedRoot);
     }
 
     /// <summary>
@@ -421,9 +457,41 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
     public DomDocument Document => _document;
 
     /// <summary>
-    /// The current document title, kept in sync with JavaScript reads/writes.
+    /// The title of the page, which <c>document.title</c> answers: the text of the first <c>&lt;title&gt;</c> in it, without
+    /// the white space around that and with one space for any in it. A page without one has an empty title.
     /// </summary>
-    public string Title { get; private set; } = string.Empty;
+    /// <remarks>
+    /// It is read from the tree each time (measured). It was a copy of what the page had been parsed with, or of what a script
+    /// had assigned to <c>document.title</c> since. So it stayed what it was when a script changed the element or gave the page
+    /// another root, and what a script assigned did not get into the page.
+    /// </remarks>
+    public string Title => TitleElement() is { } title
+        ? string.Join(' ', string.Concat(title.ChildNodes.OfType<DomText>().Select(static text => text.Data))
+            .Split([' ', '\t', '\n', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries))
+        : string.Empty;
+
+    /// <summary>
+    /// Writes <paramref name="title"/> into the page's <c>&lt;title&gt;</c>, or into a new one in its head. A page with
+    /// neither keeps none (measured).
+    /// </summary>
+    private void SetTitle(string title)
+    {
+        if (TitleElement() is not { } element)
+        {
+            if (_document.Head is not { } head)
+                return;
+
+            element = CreateBridgeElement("title");
+            head.AppendChild(element);
+        }
+
+        element.TextContent = title;
+    }
+
+    // The title of an SVG image is another element.
+    private DomElement? TitleElement() =>
+        _document.Descendants().OfType<DomElement>()
+            .FirstOrDefault(static element => element is { LocalName: "title", NamespaceUri: DomNamespaces.Html });
 
     /// <summary>
     /// All elements parsed from the HTML source.
@@ -486,10 +554,10 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
         NodeFactoryDocument.CreateDocumentType(name.ToLowerInvariant(), publicId, systemId);
 
     /// <summary>Mints a canonical <see cref="DomDocumentFragment"/>.
-    /// The single funnel for fragment construction over
-    /// the canonical document factory (used by <c>createDocumentFragment</c>, Range clone/extract
-    /// results, and a template's contents). A parsed HTML fragment is the shared parser's own
-    /// fragment instead.</summary>
+    /// The funnel for the page's <c>createDocumentFragment</c> over the canonical document factory. The
+    /// fragment of <c>new DocumentFragment()</c> or of a range is made by the document it belongs to, which
+    /// a frame's script makes another than the page's (DomBridge/DocumentOwnership.cs), and a parsed HTML
+    /// fragment is the shared parser's own.</summary>
     private DomDocumentFragment CreateBridgeDocumentFragment() => NodeFactoryDocument.CreateDocumentFragment();
 
     /// <summary>Mints a canonical <see cref="DomDocument"/> for a detached browsing context
@@ -504,6 +572,7 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
         // Its sheets resolve through the same computed-style memo as the page's.
         document.Mutated += OnStyleSheetSourceMutation;
         document.Mutated += OnElementStateMutation;
+        document.Mutated += OnSlotMutation;
         document.Removing += OnRemoving;
         // Custom element reactions are dispatched off each document's mutation stream, and adoption
         // publishes on the document a node moves *to* — so a document that can receive one has to be

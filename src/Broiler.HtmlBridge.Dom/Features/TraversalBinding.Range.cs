@@ -449,7 +449,8 @@ internal sealed partial class TraversalBinding
     /// <c>createContextualFragment</c> (HTML §3.5): parse a markup string as if it were being written
     /// into the range's start node, and hand back the result as a document fragment. It is how a page
     /// turns a string into nodes with the *surrounding* element's content model applied, which
-    /// <c>innerHTML</c> on a detached container cannot do.
+    /// <c>innerHTML</c> on a detached container cannot do. The fragment, and so what is parsed into it,
+    /// belongs to the start node's document.
     /// </summary>
     private JsValue RangeCreateContextualFragment(BridgeDomRange state, in JsCall call)
     {
@@ -458,11 +459,12 @@ internal sealed partial class TraversalBinding
         // The parsing context is the start node if it is an element, otherwise its parent element.
         // `html` is excluded deliberately: parsing into it would run the "before head" rules and
         // discard ordinary flow content, so HTML §3.5 substitutes a body element, and so does this.
+        var document = state.Document;
         var context = state.StartContainer as DomElement ?? state.StartContainer.ParentNode as DomElement;
         if (context is null || string.Equals(context.LocalName, "html", StringComparison.OrdinalIgnoreCase))
-            context = state.StartContainer.OwnerDocument?.Body ?? _host.CreateBridgeElement("body");
+            context = document.Body ?? document.CreateElementNS(DomNamespaces.Html, "body");
 
-        var fragment = _host.CreateRangeResultFragment();
+        var fragment = document.CreateDocumentFragment();
         foreach (var node in _host.ParseHtmlFragment(context, html))
             fragment.AppendChild(node);
 

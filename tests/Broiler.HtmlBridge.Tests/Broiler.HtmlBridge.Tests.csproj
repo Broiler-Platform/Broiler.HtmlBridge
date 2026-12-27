@@ -53,6 +53,16 @@
   </ItemGroup>
 
 
+  <!--
+    The thread pool starts with a thread per core, and the test classes that run side by side take as many. It adds
+    another only after a while, so whatever needs one, such as the end of an aborted request, waited for up to two
+    seconds on a machine with four cores, which is as long as AsyncFetchTests waits. With a higher minimum the pool adds
+    one at once. It still runs about a dozen.
+  -->
+  <PropertyGroup>
+    <ThreadPoolMinThreads>64</ThreadPoolMinThreads>
+  </PropertyGroup>
+
   <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>

@@ -1,8 +1,8 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using Broiler.CSS;
 using Broiler.CSS.Dom;
 using Broiler.Dom;
-using Broiler.Dom.Html;
 using Broiler.HtmlBridge.Dom.Runtime;
 using Broiler.JSeal;
 using Broiler.HtmlBridge.Logging;
@@ -48,7 +48,7 @@ public sealed partial class DomBridge
         {
             if (text.ParentElement is DomElement parent)
             {
-                var parentRects = GetClientRectsForDomElement(parent, isRoot: false);
+                var parentRects = ClientRectsOf(parent);
                 foreach (var r in parentRects)
                 {
                     if (!rects.Contains(r))
@@ -70,7 +70,7 @@ public sealed partial class DomBridge
             return;
         }
 
-        var clientRects = GetClientRectsForDomElement(element, isRoot: false);
+        var clientRects = ClientRectsOf(element);
         rects.AddRange(clientRects);
     }
 
@@ -148,27 +148,12 @@ public sealed partial class DomBridge
 
 /// <summary>
 /// Sibling partial of <c>SubDocuments.cs</c>: the generic HTML-fragment DOM-mutation helpers that
-/// are not sub-document-specific. Covers per-node cache teardown
-/// (<see cref="RemoveElementsRecursive"/>), <c>normalize()</c> text coalescing, indexed child
+/// are not sub-document-specific. Covers <c>normalize()</c> text coalescing, indexed child
 /// removal/insertion, and the <c>innerHTML</c> / <c>outerHTML</c> / <c>insertAdjacentHTML</c> /
 /// child-node argument fragment builders.
 /// </summary>
 public sealed partial class DomBridge
 {
-    // Unregister the whole node subtree from the bridge's per-node caches when a sub-document root
-    // is torn down (raw ChildNodes so canonical text/comment nodes are released too). There is no
-    // register-on-build counterpart: node membership is read from the canonical tree.
-    private void RemoveElementsRecursive(DomNode node)
-    {
-        _jsObjects.Remove(node);
-
-        if (node is DomElement element)
-            _styleSheetCache.Remove(element);
-
-        foreach (var child in node.ChildNodes)
-            RemoveElementsRecursive(child);
-    }
-
     private void NormalizeNode(DomElement node)
     {
         // Text-node coalescing is delegated to canonical DomNode.Normalize(). Its internal
@@ -213,16 +198,7 @@ public sealed partial class DomBridge
             }
         }
 
-        List<DomElement>? fragmentElements = null;
-        if (node is DomDocumentFragment fragment && fragment.ChildNodes.Count > 0)
-        {
-            fragmentElements = new List<DomElement>(fragment.ChildNodes.Count);
-            foreach (var child in fragment.ChildNodes)
-            {
-                if (child is DomElement childEl)
-                    fragmentElements.Add(childEl);
-            }
-        }
+        DomElement[] inserted = node is DomElement element ? [element] : node is DomDocumentFragment ? [.. node.ChildNodes.OfType<DomElement>()] : [];
 
         // A single canonical insert. The prior
         // SetParent(node, parent) appended node at the end first, so the InsertChildAt below then
@@ -234,21 +210,38 @@ public sealed partial class DomBridge
         if (parent is DomElement parentElement)
             InvalidateStyleScope(parentElement);
 
-        if (fragmentElements is not null)
-        {
-            foreach (var insertedElement in fragmentElements)
-            {
-                var insertedTag = insertedElement.TagName?.ToLowerInvariant();
-                if (IsNestedBrowsingContextContainer(insertedTag))
-                    _eventLoop.QueueTask(() => FireInsertedContainerOnloads(insertedElement));
-                else
-                    _eventLoop.QueueTask(() => FireDescendantOnloads(insertedElement));
+        OnInserted(inserted);
+    }
 
-                FireDescendantStylesheetLinkLoads(insertedElement);
-                EnforceRadioGroupExclusivityForInsertion(insertedElement);
-            }
-        }
-        else if (node is DomElement insertedElement)
+    /// <summary>
+    /// <c>replaceChildren</c>: every child of <paramref name="parent"/> goes and <paramref name="nodes"/> come, in one change
+    /// of the tree, so that a component that hears it goes or came finds the new children there. The caller has seen to
+    /// it that <paramref name="parent"/> is in none of them.
+    /// </summary>
+    private void ReplaceChildren(DomNode parent, List<DomNode> nodes)
+    {
+        parent.ReplaceChildren(nodes);
+
+        // What came from elsewhere, and what it left behind there, had its style by where it was.
+        if (parent is DomElement element)
+            InvalidateStyleScope(element);
+        else
+            ClearComputedPropsCache();
+
+        OnInserted([.. parent.ChildNodes.OfType<DomElement>()]);
+    }
+
+    /// <summary>What elements that were just put somewhere start there, besides what the change of the tree does.</summary>
+    private void OnInserted(IReadOnlyList<DomElement> inserted)
+    {
+        // An already-checked radio joining a group is the other way the "at most one checked"
+        // invariant breaks — the property setter's own exclusivity walk never runs, because the
+        // element was checked while it was still detached and in a group of one. Left alone, the
+        // group held two checked members: a state no interaction can produce, and one that
+        // submits two values for a single field.
+        EnforceRadioGroupExclusivityForInsertion(inserted);
+
+        foreach (var insertedElement in inserted)
         {
             var insertedTag = insertedElement.TagName?.ToLowerInvariant();
             if (IsNestedBrowsingContextContainer(insertedTag))
@@ -256,17 +249,8 @@ public sealed partial class DomBridge
             else
                 _eventLoop.QueueTask(() => FireDescendantOnloads(insertedElement));
 
-            // A <link rel=stylesheet> only fetches once it is in the page's document, so insertion — not
-            // createElement — is when its load event becomes due (HTML §4.2.4). The page's, not any
-            // document's: FireStylesheetLinkLoad says why that is not isConnected.
-            FireDescendantStylesheetLinkLoads(insertedElement);
-
-            // An already-checked radio joining a group is the other way the "at most one checked"
-            // invariant breaks — the property setter's own exclusivity walk never runs, because the
-            // element was checked while it was still detached and in a group of one. Left alone, the
-            // group held two checked members: a state no interaction can produce, and one that
-            // submits two values for a single field.
-            EnforceRadioGroupExclusivityForInsertion(insertedElement);
+            // As with frames (QueueFrameLoadsIn), for what comes into a shadow tree that was written in the page.
+            QueueLinkLoadsIn(insertedElement);
         }
     }
 
@@ -296,6 +280,9 @@ public sealed partial class DomBridge
         // Read before the move, which is when it stops being the *old* parent.
         var oldParent = node.ParentNode;
 
+        // What is moved can be a component, and its script moves another node meanwhile.
+        var movedNode = _movedNode;
+        _movedNode = node;
         try
         {
             parent.MoveBefore(node, reference);
@@ -303,6 +290,10 @@ public sealed partial class DomBridge
         catch (DomException ex)
         {
             ThrowDOMException(Realm, ex.Message, ex.Name);
+        }
+        finally
+        {
+            _movedNode = movedNode;
         }
 
         if (oldParent is DomElement oldParentElement && !ReferenceEquals(oldParent, parent))
@@ -318,7 +309,7 @@ public sealed partial class DomBridge
         if (string.IsNullOrEmpty(html))
             return nodes;
 
-        if (!TryBuildInnerHtmlFragmentContainer(contextElement, html, out var fragmentContainer))
+        if (!TryParseFragment(contextElement, html, out var fragmentContainer))
             return nodes;
 
         // Move ALL children (raw ChildNodes) so text/comment
@@ -345,22 +336,10 @@ public sealed partial class DomBridge
         // The parsing context stays the element — the fragment has no tag to parse `<td>` against.
         DomNode target = element.TemplateContents ?? (DomNode)element;
 
-        foreach (var child in target.ChildNodes.ToArray())
-            RemoveElementsRecursive(child);
-
-        ClearChildren(target);
-
-        if (!string.IsNullOrEmpty(html) &&
-            TryBuildInnerHtmlFragmentContainer(element, html, out var fragmentContainer))
-        {
-            // Move ALL children so parsed text/comment survive.
-            foreach (var child in fragmentContainer.ChildNodes.ToArray())
-            {
-                // One canonical move: AppendChild removes the child from the parsed fragment and
-                // appends it to the target in a single operation.
-                target.AppendChild(child);
-            }
-        }
+        DomDocumentFragment? content = null;
+        if (!string.IsNullOrEmpty(html))
+            TryParseFragment(element, html, out content);
+        ReplaceContent(target, content);
 
         ResetComputedStyleEngines();
         InvalidateStyleScope(element);
@@ -370,23 +349,32 @@ public sealed partial class DomBridge
     {
         html ??= string.Empty;
 
-        foreach (var child in shadowRoot.ChildNodes.ToArray())
-            RemoveElementsRecursive(child);
-
-        ClearChildren(shadowRoot);
-
         var contextElement = shadowRoot.Host;
-        if (!string.IsNullOrEmpty(html) &&
-            TryBuildInnerHtmlFragmentContainer(contextElement, html, out var fragmentContainer))
-        {
-            foreach (var child in fragmentContainer.ChildNodes.ToArray())
-                shadowRoot.AppendChild(child);
-        }
+        DomDocumentFragment? content = null;
+        if (!string.IsNullOrEmpty(html))
+            TryParseFragment(contextElement, html, out content);
+        ReplaceContent(shadowRoot, content);
 
         ResetComputedStyleEngines();
         if (contextElement != null)
             InvalidateStyleScope(contextElement);
     }
+
+    /// <summary>
+    /// Puts <paramref name="content"/>, or nothing, in the place of all that is in <paramref name="target"/>.
+    /// </summary>
+    /// <remarks>
+    /// What is there goes in one step. A field in it that has the focus hears a <c>blur</c> before that, whose handler may change
+    /// <paramref name="target"/>. One by one, the next child was not there any more then, and the setter threw with half of its
+    /// work done.
+    /// </remarks>
+    private void ReplaceContent(DomNode target, DomDocumentFragment? content) => ChangeChildren(target, () =>
+    {
+        target.ReplaceChildren();
+        // Each is moved in one step, out of the parsed fragment and to the end of the target.
+        foreach (var child in content?.ChildNodes.ToArray() ?? [])
+            target.AppendChild(child);
+    });
 
     private void SetElementOuterHtml(DomElement element, string html)
     {
@@ -406,25 +394,28 @@ public sealed partial class DomBridge
             var parsingContext = parent.TagName.StartsWith('#')
                 ? CreateBridgeElement("body")
                 : parent;
-            if (TryBuildInnerHtmlFragmentContainer(parsingContext, html, out var fragmentContainer))
+            if (TryParseFragment(parsingContext, html, out var fragmentContainer))
                 parsedContainer = fragmentContainer;
         }
 
-        RemoveNthChild(parent, index);
-        SetParent(element, null);
-
-        if (parsedContainer != null)
+        ChangeChildren(parent, () =>
         {
-            var insertIndex = index;
-            foreach (var child in parsedContainer.ChildNodes.ToArray())
+            RemoveNthChild(parent, index);
+            SetParent(element, null);
+
+            if (parsedContainer != null)
             {
-                // Single canonical insert (InsertChildAt moves child out of the parsed fragment and
-                // into parent at insertIndex); the prior SetParent-append + reposition fired spurious
-                // records.
-                InsertChildAt(parent, insertIndex, child);
-                insertIndex++;
+                var insertIndex = index;
+                foreach (var child in parsedContainer.ChildNodes.ToArray())
+                {
+                    // Single canonical insert (InsertChildAt moves child out of the parsed fragment and
+                    // into parent at insertIndex); the prior SetParent-append + reposition fired spurious
+                    // records.
+                    InsertChildAt(parent, insertIndex, child);
+                    insertIndex++;
+                }
             }
-        }
+        });
 
         ResetComputedStyleEngines();
         InvalidateStyleScope(parent);
@@ -434,22 +425,9 @@ public sealed partial class DomBridge
     {
         text ??= string.Empty;
 
-        DomNode target = element.TemplateContents ?? (DomNode)element;
-
-        foreach (var child in target.ChildNodes.ToArray())
-            RemoveElementsRecursive(child);
-
-        ClearChildren(target);
-
-        if (!string.IsNullOrEmpty(text))
-        {
-            var document = DomBridgeUtils.GetOwningDocument(element) ?? _document;
-            var fragment = BuildRenderedTextFragment(document, text);
-            foreach (var child in fragment.ChildNodes.ToArray())
-            {
-                target.AppendChild(child);
-            }
-        }
+        ReplaceContent(
+            element.TemplateContents ?? (DomNode)element,
+            text.Length > 0 ? BuildRenderedTextFragment(DomBridgeUtils.GetOwningDocument(element) ?? _document, text) : null);
 
         ResetComputedStyleEngines();
         InvalidateStyleScope(element);
@@ -475,20 +453,22 @@ public sealed partial class DomBridge
         var previous = element.PreviousSibling;
         var next = element.NextSibling;
 
-        RemoveElementsRecursive(element);
-        parent.RemoveChild(element);
-
-        var insertIndex = index;
-        foreach (var child in fragment.ChildNodes.ToArray())
+        ChangeChildren(parent, () =>
         {
-            InsertChildAt(parent, insertIndex, child);
-            insertIndex++;
-        }
+            parent.RemoveChild(element);
 
-        if (next != null && next.PreviousSibling is DomText)
-            MergeWithNextTextNode(next.PreviousSibling);
-        if (previous is DomText)
-            MergeWithNextTextNode(previous);
+            var insertIndex = index;
+            foreach (var child in fragment.ChildNodes.ToArray())
+            {
+                InsertChildAt(parent, insertIndex, child);
+                insertIndex++;
+            }
+
+            if (next != null && next.PreviousSibling is DomText)
+                MergeWithNextTextNode(next.PreviousSibling);
+            if (previous is DomText)
+                MergeWithNextTextNode(previous);
+        });
 
         ResetComputedStyleEngines();
         if (parent is DomElement parentElement)
@@ -537,10 +517,6 @@ public sealed partial class DomBridge
             nextText.ParentNode?.RemoveChild(nextText);
         }
     }
-
-    private static bool TryBuildInnerHtmlFragmentContainer(DomElement contextElement, string html, out DomDocumentFragment container) =>
-        HtmlFragmentParsing.TryBuildFragment(contextElement, html, out container!);
-
 }
 
 /// <summary>
@@ -566,7 +542,7 @@ public sealed partial class DomBridge
 
         _customElementReactionsSubscribed = true;
         _document.Mutated += OnCustomElementRelevantMutation;
-        foreach (var other in _browsingContextDocuments)
+        foreach (var (other, _) in _browsingContextDocuments)
             other.Mutated += OnCustomElementRelevantMutation;
     }
 
@@ -577,18 +553,19 @@ public sealed partial class DomBridge
     /// <remarks>
     /// Adoption publishes its record on the document the node is moving to, not the one it is leaving
     /// — so listening to the main document alone hears an adoption into the page and misses the
-    /// symmetric one out of it. There is one registry across every document this bridge owns, so the
-    /// same handler serves them all.
+    /// symmetric one out of it. One binding keeps the definitions of every document this bridge owns, so
+    /// the same handler serves them all.
     /// </remarks>
     private void SubscribeBrowsingContextDocument(DomDocument document)
     {
-        if (!_browsingContextDocuments.Add(document) || !_customElementReactionsSubscribed)
+        if (!_browsingContextDocuments.TryAdd(document, document) || !_customElementReactionsSubscribed)
             return;
 
         document.Mutated += OnCustomElementRelevantMutation;
     }
 
-    private readonly HashSet<DomDocument> _browsingContextDocuments = [];
+    // An entry goes with its document, which its frame may have left long ago.
+    private readonly ConditionalWeakTable<DomDocument, object> _browsingContextDocuments = [];
 
     private bool _customElementReactionsSubscribed;
 
@@ -606,10 +583,17 @@ public sealed partial class DomBridge
         if (record.Type == DomMutationType.ChildList)
         {
             // Both lists are optional on the record, and a childList record normally carries only
-            // one of them.
-            registry.OnChildListMutation(
-                record.AddedNodes ?? [],
-                record.RemovedNodes ?? []);
+            // one of them. What was in no document does not leave one, such as a node that comes from a fragment.
+            var added = record.AddedNodes ?? [];
+            var removed = record.RemovedNodes is { Count: > 0 } gone && record.Target.IsConnected ? gone : [];
+            if (_childrenChange is { } change && ReferenceEquals(change.Parent, record.Target))
+            {
+                change.Added.AddRange(added);
+                change.Removed.AddRange(removed);
+                return;
+            }
+
+            registry.OnChildListMutation(added, removed);
             // A move changes a form-associated custom element's owner and can change its disabled
             // state (an ancestor fieldset), and both are computed from the tree rather than stored.
             registry.SyncFormState();
@@ -623,6 +607,43 @@ public sealed partial class DomBridge
             // `disabled`, `form` and `id` each move a form-associated custom element between states;
             // the sweep costs one pass over the elements a page actually upgraded.
             registry.SyncFormState();
+        }
+    }
+
+    /// <summary>The node whose children a setter is changing, and what has come and gone there so far.</summary>
+    private sealed class ChildrenChange(DomNode parent)
+    {
+        public DomNode Parent { get; } = parent;
+
+        public List<DomNode> Added { get; } = [];
+
+        public List<DomNode> Removed { get; } = [];
+    }
+
+    private ChildrenChange? _childrenChange;
+
+    /// <summary>
+    /// Makes <paramref name="change"/>, with which a setter such as <c>innerHTML</c> puts something else in the place of children
+    /// of <paramref name="parent"/>, and tells the components in what came and went when it is complete, those that came first
+    /// (measured). They find the new content there, and what they change in turn does not get into the setter's way.
+    /// </summary>
+    private void ChangeChildren(DomNode parent, Action change)
+    {
+        var around = _childrenChange;
+        var current = _childrenChange = new ChildrenChange(parent);
+        try
+        {
+            change();
+        }
+        finally
+        {
+            _childrenChange = around;
+            if (_customElements is { } registry)
+            {
+                registry.OnChildListMutation(current.Added, []);
+                registry.OnChildListMutation([], current.Removed);
+                registry.SyncFormState();
+            }
         }
     }
 

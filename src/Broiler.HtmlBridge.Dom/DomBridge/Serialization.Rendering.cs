@@ -49,8 +49,15 @@ public sealed partial class DomBridge
     /// retained geometry snapshot is keyed on (<see cref="BridgeRuntimeStateEpoch.EnterProjection"/>)
     /// counts it.
     /// </remarks>
-    private RenderProjection CreateRenderProjection()
+    /// <param name="drawn">
+    /// Whether the projection is for a host to draw, and says where its boxes and frames are scrolled to. A geometry
+    /// snapshot's does not (DomBridge/Serialization.Scrolling.cs).
+    /// </param>
+    private RenderProjection CreateRenderProjection(bool drawn = true)
     {
+        // One that is drawn can have a snapshot laid out while it is built, whose markup says nothing of a scroll.
+        var previousScrolls = _drawnScrolls;
+        _drawnScrolls = drawn ? FindDrawnScrolls() : null;
         _renderProjectionDepth++;
         using var projecting = BridgeRuntimeStateEpoch.EnterProjection();
         try
@@ -60,6 +67,8 @@ public sealed partial class DomBridge
         finally
         {
             _renderProjectionDepth--;
+            if (!drawn)
+                _drawnScrolls = previousScrolls;
         }
     }
 
@@ -72,7 +81,7 @@ public sealed partial class DomBridge
         if (_document.DocumentType is { } documentType)
             projectedDocument.AppendChild(projectedDocument.ImportNode(documentType));
 
-        var sourceRoot = RenderedDocumentElement;
+        var sourceRoot = DocumentElement;
         if (sourceRoot is null)
             return new RenderProjection(projectedDocument, projectedToSource);
 
@@ -106,6 +115,7 @@ public sealed partial class DomBridge
                     ApplySvgSerializationAttributes(projectedRoot);
             }
 
+            StampDrawnScrolls(sourceToProjected);
             ApplySerializationTransforms(projectedRoot);
             ApplyViewTransitionRendering(projectedRoot);
             WithUserActionStates(() => ReflectRenderState(projectedRoot));
@@ -138,6 +148,7 @@ public sealed partial class DomBridge
             projectedToSource[projectedElement] = sourceElement;
             sourceToProjected[sourceElement] = projectedElement;
             CopyBridgeRuntimeStateTo(sourceElement, projectedElement);
+            ProjectStyleSheet(sourceElement, projectedElement);
 
             if (sourceElement.LocalName.Equals("canvas", StringComparison.OrdinalIgnoreCase))
             {
@@ -221,13 +232,13 @@ public sealed partial class DomBridge
     private readonly Dictionary<DomDocument, string> _subDocumentDoctype = [];
 
     // Set while a frame's live document is serialized for the renderer, so that it carries the user's
-    // state of its elements (GetSerializableAttributes).
+    // state of its elements, and which of its style sheets are on (GetSerializableAttributes).
     private bool _stampUserActionInMarkup;
 
     /// <summary>
-    /// The markup a frame renders, with what the user is doing to its elements stamped on them: a frame
-    /// nobody scripted, but whose element the pointer is over, then differs from its resource, and is
-    /// rendered from its live document.
+    /// The markup a frame renders, with what the user is doing to its elements stamped on them, and what it
+    /// and the boxes in it are scrolled to: a frame nobody scripted, but whose element the pointer is over or
+    /// which is scrolled, then differs from its resource, and is rendered from its live document.
     /// </summary>
     private string? RenderedFrameMarkup(DomDocument subDocumentRoot)
     {
@@ -248,6 +259,11 @@ public sealed partial class DomBridge
     /// rendering mode once it is stamped.</summary>
     /// <remarks>
     /// <para>
+    /// It is recorded in the words that the renderer is told the live document in. These say of each style
+    /// sheet whether it is on, which would otherwise make a frame with a titled one differ from its resource
+    /// for good.
+    /// </para>
+    /// <para>
     /// The mode is the one the renderer gives the resource itself. An unscripted frame is rendered
     /// straight from its file, and Broiler.HTML's <c>SetHtmlWithStyleSet</c> classifies that markup
     /// with <see cref="HtmlDocumentQueries.IsQuirksMode"/>. Before it moved there, Layout's copy did,
@@ -267,7 +283,7 @@ public sealed partial class DomBridge
     /// </remarks>
     private void RecordSubDocumentSourceMarkup(DomDocument document, string html)
     {
-        if (SerializeSubDocumentChildren(document) is { } markup)
+        if (RenderedFrameMarkup(document) is { } markup)
             _subDocumentSourceMarkup[document] = markup;
         _subDocumentDoctype[document] = HtmlDocumentQueries.IsQuirksMode(html) ? string.Empty : "<!DOCTYPE html>";
     }
@@ -328,7 +344,7 @@ public sealed partial class DomBridge
         SetAttr(element, FrameDocumentAttr,
             _subDocumentDoctype.GetValueOrDefault(subDocumentRoot, string.Empty) + markup);
 
-        if (GetSubDocumentBaseUrl(source) is { Length: > 0 } baseUrl)
+        if (FallbackBaseUrlOf(subDocumentRoot) is { Length: > 0 } baseUrl)
             SetAttr(element, FrameDocumentBaseAttr, baseUrl);
     }
 
@@ -603,7 +619,8 @@ public sealed partial class DomBridge
         {
             foreach (var property in ZoomScaledSerializationProperties)
             {
-                if (!TryGetZoomSerializableValue(element, props, property, out var value))
+                if (!TryGetWrittenForAnchor(element, property, out var value) &&
+                    !TryGetZoomSerializableValue(element, props, property, out value))
                     continue;
 
                 if (CssLengthScaler.TryScaleValue(value, usedZoom, out var scaled))
@@ -919,7 +936,7 @@ public sealed partial class DomBridge
     }
 
     private double ResolveOriginalRootSpecifiedFontSizePx() =>
-        TryGetSpecifiedFontSizePx(DocumentElement, out var fontSize) ? fontSize : 16;
+        DocumentElement is { } root && TryGetSpecifiedFontSizePx(root, out var fontSize) ? fontSize : 16;
 
     private bool TryGetSpecifiedFontSizePx(DomElement element, out double fontSize)
     {
@@ -975,9 +992,9 @@ public sealed partial class DomBridge
 
     private double GetRootFontSizeOwnerZoom()
     {
-        var props = GetComputedProps(DocumentElement);
-        if (props.TryGetValue("font-size", out var fontSize) && !string.IsNullOrWhiteSpace(fontSize))
-            return GetUsedZoomForElement(DocumentElement);
+        if (DocumentElement is { } root &&
+            GetComputedProps(root).TryGetValue("font-size", out var fontSize) && !string.IsNullOrWhiteSpace(fontSize))
+            return GetUsedZoomForElement(root);
 
         return 1.0;
     }

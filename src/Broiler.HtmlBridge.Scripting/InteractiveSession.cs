@@ -81,7 +81,9 @@ public sealed class InteractiveSession : IDisposable
     /// given (<see cref="SetViewport"/>), and followed into a frame. A press is <c>pointerdown</c> and
     /// <c>mousedown</c>, and moves focus; a release is <c>pointerup</c>, <c>mouseup</c> and then
     /// <c>click</c> (with a checkbox's, a radio button's or a label's activation), <c>dblclick</c> after
-    /// a double click's second, or <c>auxclick</c> for another button. A move is the boundary events of
+    /// a double click's second, or <c>auxclick</c> for another button. A link is the host's to follow, by
+    /// its box, but for one in an image map, which has none: the page follows that itself, and says so
+    /// (<see cref="PointerInputResult.Handled"/>). A move is the boundary events of
     /// what the pointer left and reached, then <c>pointermove</c> and <c>mousemove</c>; a leave, the
     /// boundary events alone. Every one has <c>isTrusted</c> true.
     /// </para>
@@ -89,8 +91,8 @@ public sealed class InteractiveSession : IDisposable
     /// What the scripts then schedule is due within <see cref="DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs"/>
     /// of now on the virtual clock, so <see cref="HasWorkDueInLoadWindow"/> answers for it and a host
     /// steps it as it steps the load window. Read the document with <see cref="CurrentHtml"/> after --
-    /// for a move, only when <see cref="RenderVersion"/> says it changed -- and the navigation it may
-    /// have asked for with <see cref="TakePendingNavigation"/>.
+    /// for a move, only when <see cref="RenderVersion"/> says it changed -- and the navigation and the file
+    /// picker it may have asked for with <see cref="TakePendingNavigation"/> and <see cref="TakePendingFilePick"/>.
     /// </para>
     /// </remarks>
     public PointerInputResult DispatchPointer(PointerInput input)
@@ -117,6 +119,55 @@ public sealed class InteractiveSession : IDisposable
     }
 
     /// <summary>
+    /// Delivers a user's turn of the mouse wheel over the page: to its scripts, as a trusted <c>wheel</c> event that they
+    /// can cancel, and then to the box or the frame under the pointer that has some way left to go, and to what is around
+    /// that once it has none. Answers how far the host is to scroll the page itself, when the turn is for that.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The page's own viewport stays the host's to scroll, by <see cref="WheelInputResult.PageDeltaX"/> and
+    /// <see cref="WheelInputResult.PageDeltaY"/> and with <see cref="ScrollViewportTo"/> as ever. Both are 0 when it is not
+    /// to scroll. Where there is no page to give the turn to, all of it is left to the host.
+    /// </para>
+    /// <para>
+    /// A box or a frame that has scrolled is drawn from a new document: read it with <see cref="CurrentHtml"/> when
+    /// <see cref="RenderVersion"/> says so. When all that changed is that what is in it moved,
+    /// <see cref="WheelInputResult.Scrolled"/> says by how much, and a host can move that on the screen instead.
+    /// </para>
+    /// <para>
+    /// Its scripts hear <c>scroll</c> and <c>scrollend</c> in a task the host's next steps run, and what the listeners of
+    /// <c>wheel</c> scheduled is due then, as after <see cref="DispatchPointer"/>. A page that listens for none of these is
+    /// given no task, and so no step.
+    /// </para>
+    /// </remarks>
+    public WheelInputResult DispatchWheel(WheelInput input)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_bridge is not DomBridge bridge)
+            return new WheelInputResult(false, false) { PageDeltaX = input.DeltaX, PageDeltaY = input.DeltaY };
+
+        WheelInputResult result;
+        bool isHeard;
+        ScriptEngine.StartTask(bridge);
+        try
+        {
+            result = bridge.DispatchWheelInput(input, out isHeard);
+            var version = bridge.RenderVersion;
+            _microTasks.Drain();
+            if (bridge.RenderVersion != version)
+                result = result with { Scrolled = null };
+        }
+        finally
+        {
+            ScriptEngine.EndTask(bridge);
+        }
+
+        if (isHeard)
+            _horizonMs = Math.Max(_horizonMs, bridge.VirtualNowMs + DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs);
+        return result;
+    }
+
+    /// <summary>
     /// Delivers a user's press or release of a key to the page's scripts, as a browser delivers it.
     /// Answers whether they were given it, whether they cancelled what it does by default, and whether
     /// the page acted on it itself.
@@ -133,7 +184,7 @@ public sealed class InteractiveSession : IDisposable
     /// <para>
     /// The characters a press types follow it with <see cref="DispatchText"/>; a host's editor's other
     /// changes to a field with <see cref="DispatchEdit"/>. Read the document after, as for
-    /// <see cref="DispatchPointer"/>, and the navigation the key may have asked for.
+    /// <see cref="DispatchPointer"/>, and the navigation or the file picker the key may have asked for.
     /// </para>
     /// </remarks>
     public KeyboardInputResult DispatchKey(KeyboardInput input) =>
@@ -216,7 +267,9 @@ public sealed class InteractiveSession : IDisposable
     /// <summary>
     /// Where the page's viewport is scrolled to, as its <c>window.scrollX</c> and <c>scrollY</c> say. A host
     /// compares it with what it last saw, and follows the page when it scrolled itself -- <c>scrollTo</c>,
-    /// <c>scrollIntoView</c>, a fragment navigation.
+    /// <c>scrollIntoView</c>, a fragment navigation, or what got the focus, by a key or a press the host delivered too.
+    /// It is in the pixels of the host's view, however the page zooms itself, and below zero across on a page that
+    /// runs from right to left, which starts at its right end.
     /// </summary>
     public (double X, double Y) ViewportScroll => _disposed || _bridge is not DomBridge bridge ? (0, 0) : bridge.ViewportScroll;
 
@@ -330,10 +383,32 @@ public sealed class InteractiveSession : IDisposable
     }
 
     /// <summary>
+    /// Takes the page's request to show the host's file picker, clearing it, or returns <c>null</c> if it made
+    /// none: a click of the user's or a script's reached a file input -- the user's on its label, a script's
+    /// <c>click()</c> on one that is not displayed -- or a script called <c>showPicker()</c> on it.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Ask after every input delivered and every step, as for <see cref="TakePendingNavigation"/>. The request
+    /// comes once for a press of the user's, whatever the page's scripts do with it, and never without one, as
+    /// Chromium has it. A host answers it with <see cref="SetFilesByUser"/>, or with
+    /// <see cref="CancelFilePickByUser"/> when the user chose nothing, by the number the request gives. The page
+    /// runs on in between.
+    /// </para>
+    /// <para>
+    /// The click on an input the host draws a control of its own for asks too, unless the page cancelled it, and
+    /// so do Enter and Space there. A host that takes the requests shows no picker of its own accord for them.
+    /// </para>
+    /// </remarks>
+    public FilePickRequest? TakePendingFilePick() =>
+        _disposed || _bridge is not DomBridge bridge ? null : bridge.TakePendingFilePick();
+
+    /// <summary>
     /// The user chose <paramref name="files"/> in the host's picker for the page's file input
-    /// <paramref name="fileInputIndex"/>, counted in tree order among the page's file inputs: <c>input.files</c>
-    /// lists them, a <c>FormData</c> and the bridge's own submissions carry them, and the input hears
-    /// <c>input</c> and <c>change</c>. Answers whether the choice changed what the input held.
+    /// <paramref name="fileInputIndex"/>, counted in tree order among the page's file inputs, or for the one whose
+    /// request the host took last, when it gave that number (<see cref="FilePickRequest.FileInputIndex"/>):
+    /// <c>input.files</c> lists them, a <c>FormData</c> and the bridge's own submissions carry them, and the input
+    /// hears <c>input</c> and <c>change</c>. Answers whether the choice changed what the input held.
     /// </summary>
     public bool SetFilesByUser(int fileInputIndex, IReadOnlyList<ChosenFile> files)
     {
@@ -348,8 +423,9 @@ public sealed class InteractiveSession : IDisposable
     }
 
     /// <summary>
-    /// The user closed the host's picker for the page's file input <paramref name="fileInputIndex"/> without
-    /// choosing: the input hears <c>cancel</c>. Answers whether there was such an input to hear it.
+    /// The user closed the host's picker for the page's file input <paramref name="fileInputIndex"/>, numbered as
+    /// for <see cref="SetFilesByUser"/>, without choosing: the input hears <c>cancel</c>. Answers whether there was
+    /// such an input to hear it.
     /// </summary>
     public bool CancelFilePickByUser(int fileInputIndex)
     {
@@ -387,8 +463,9 @@ public sealed class InteractiveSession : IDisposable
     /// <summary>
     /// A number that changes whenever what the page renders may have: its document or one of its
     /// frames' changed, or the bridge's own state the renderer is handed -- inline styles, form values,
-    /// style sheets. A host compares it across the input it delivers, a move above all, to serialize
-    /// and render the page again only when there is something new to show.
+    /// style sheets, what a box or a frame is scrolled to. A host compares it across the input it delivers,
+    /// a move above all, to serialize and render the page again only when there is something new to show. The
+    /// page's own viewport, which the host scrolls (<see cref="ViewportScroll"/>), does not count.
     /// </summary>
     public long RenderVersion => _disposed || _bridge is not DomBridge bridge ? 0 : bridge.RenderVersion;
 
@@ -524,7 +601,9 @@ public sealed class InteractiveSession : IDisposable
     }
 
     /// <summary>
-    /// Serialises the current DOM state without executing any callbacks.
+    /// Serialises the current DOM state without executing any callbacks. Where boxes and frames are scrolled
+    /// to is in it, for the renderer to draw them so; the page's own viewport is the host's to scroll
+    /// (<see cref="ViewportScroll"/>).
     /// </summary>
     public string CurrentHtml()
     {

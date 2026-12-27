@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -47,6 +48,12 @@ public sealed partial class DomBridge
 
         try
         {
+            if (owner)
+            {
+                BringScrollsIntoRange();
+                BringPageIntoRange();
+            }
+
             return evaluate();
         }
         finally
@@ -70,7 +77,7 @@ public sealed partial class DomBridge
             // reported in the element's own unzoomed CSS pixels (the shared snapshot is
             // in zoom-baked space, so divide out the element's own used zoom). An element
             // with no shared box (detached / display:none) reports zero.
-            if (TryGetSharedLayoutGeometry(element, out var shared))
+            if (TryGetDisplayedBox(element, out var shared))
                 return UnzoomSharedExtent(shared.PaddingBox.Width, element);
 
             return 0;
@@ -85,7 +92,7 @@ public sealed partial class DomBridge
             // clientHeight is the padding-box height (content + padding),
             // reported in the element's own unzoomed CSS pixels (see GetClientWidth). An
             // element with no shared box (detached / display:none) reports zero.
-            if (TryGetSharedLayoutGeometry(element, out var shared))
+            if (TryGetDisplayedBox(element, out var shared))
                 return UnzoomSharedExtent(shared.PaddingBox.Height, element);
 
             return 0;
@@ -115,7 +122,7 @@ public sealed partial class DomBridge
             // Anchor sizing (position-area / anchor-size() / position-try / opposing-inset auto) is
             // resolved natively in the shared snapshot (HeadlessLayoutView's NativeAnchorPlacement pass),
             // so the snapshot border box already carries the used size.
-            if (TryGetSharedLayoutGeometry(element, out var shared))
+            if (TryGetDisplayedBox(element, out var shared))
                 return UnzoomSharedExtent(shared.BorderBox.Width, element);
 
             return 0;
@@ -131,7 +138,7 @@ public sealed partial class DomBridge
                 return 0;
 
             // See GetOffsetWidthForDomElement: anchor sizing is resolved natively in the shared snapshot.
-            if (TryGetSharedLayoutGeometry(element, out var shared))
+            if (TryGetDisplayedBox(element, out var shared))
                 return UnzoomSharedExtent(shared.BorderBox.Height, element);
 
             return 0;
@@ -173,16 +180,22 @@ public sealed partial class DomBridge
     private bool TryGetSharedOffset(DomElement element, DomElement offsetParent, bool vertical, out double offset)
     {
         offset = 0;
-        if (!UseSharedLayoutGeometry || !TryGetSharedLayoutGeometry(element, out var elementGeometry))
+        if (!UseSharedLayoutGeometry || !TryGetDisplayedBox(element, out var elementGeometry))
             return false;
 
         double elementEdge = vertical ? elementGeometry.BorderBox.Top : elementGeometry.BorderBox.Left;
-        double parentEdge = 0;
+        double parentEdge;
         if (offsetParent != null)
         {
             if (!TryGetSharedLayoutGeometry(offsetParent, out var parentGeometry))
                 return false;
             parentEdge = vertical ? parentGeometry.PaddingBox.Top : parentGeometry.PaddingBox.Left;
+        }
+        else
+        {
+            // In a frame that block is where the frame is on the page.
+            var viewport = ViewportOf(GetOwningDocumentElement(element));
+            parentEdge = vertical ? viewport.Top : viewport.Left;
         }
 
         // The snapshot delta is in zoom-baked document space (the element's own edge and
@@ -192,15 +205,21 @@ public sealed partial class DomBridge
         // zoom-chain-aware reconciliation: both edges are in the same baked space, so a
         // single division by the element's own zoom recovers the offset-parent-relative
         // value for the common, middle-ancestor-zoom, and own-zoom cases alike.
+        //
+        // A box that sticks is that much further from its offset parent, and so is one that goes with an anchor (measured).
+        // What sticks around it takes both along.
+        var own = Shifts.ForScripts(this).OwnShiftOf(element);
+        var distance = elementEdge - parentEdge + (vertical ? own.Y : own.X);
         var zoom = GetUsedZoomForElement(element);
-        offset = zoom > 0.0001 ? (elementEdge - parentEdge) / zoom : (elementEdge - parentEdge);
+        offset = zoom > 0.0001 ? distance / zoom : distance;
         return true;
     }
 
     private DomElement? GetOffsetParentForDomElement(DomElement element)
     {
-        if (ParentEl(element) == null ||
-            ReferenceEquals(element, DocumentElement) ||
+        // An element in no document has none (measured). It had the page's body, and so had one of a frame's.
+        if (!element.IsConnected ||
+            ParentEl(element) == null ||
             string.Equals(element.TagName, "html", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(element.TagName, "body", StringComparison.OrdinalIgnoreCase))
         {
@@ -235,8 +254,10 @@ public sealed partial class DomBridge
 
     private DomElement? GetScrollParentForDomElement(DomElement element)
     {
+        // An element in no document has no box, and so no scroll parent. It had the page's root element, and so had
+        // one of a frame's.
         var documentElement = GetOwningDocumentElement(element);
-        if (!HasAssociatedLayoutBox(element))
+        if (!element.IsConnected || !HasAssociatedLayoutBox(element))
             return null;
 
         if (ReferenceEquals(element, documentElement) || ReferenceEquals(element, GetDocumentScrollingElement(documentElement)))
@@ -277,10 +298,7 @@ public sealed partial class DomBridge
             if (ReferenceEquals(current, documentElement))
                 return GetDocumentScrollingElement(documentElement);
 
-            if (IsViewportBodyElement(current, documentElement) || !HasAssociatedLayoutBox(current))
-                continue;
-
-            if (CssOverflow.ClipsOverflow(GetComputedProps(current)))
+            if (HasAssociatedLayoutBox(current) && IsScrollContainer(current, GetComputedProps(current)))
                 return current;
         }
 
@@ -348,16 +366,35 @@ public sealed partial class DomBridge
     /// falls back to the estimator.
     ///
     /// <para>The snapshot is in zoom-baked space, so the raw extent is divided by the
-    /// element's own used zoom (<see cref="UnzoomSharedExtent"/>) to report the
+    /// element's own used zoom (<see cref="ScrollZoomOf"/>) to report the
     /// element's own unzoomed CSS pixels; a zoomed descendant keeps its larger baked
-    /// extent, which correctly counts as scrollable overflow.</para>
+    /// extent, which correctly counts as scrollable overflow. The root element's is the
+    /// viewport's scrolling area: at least the viewport, and in its pixels, which a
+    /// <c>zoom</c> on the root is not divided out of.</para>
     /// </summary>
     private bool TryGetSharedScrollExtent(DomElement element, bool vertical, out double extent)
     {
         extent = 0;
-        if (!TryGetSharedLayoutGeometry(element, out var box))
+        if (!TryGetDisplayedBox(element, out var box))
             return false;
 
+        if (!ReferenceEquals(_scrollExtentsOf, _sharedGeometrySnapshot))
+        {
+            _scrollExtents.Clear();
+            _scrollExtentsOf = _sharedGeometrySnapshot;
+        }
+
+        extent = _scrollExtents.GetOrAdd((element, vertical), _ => MeasureScrollExtent(element, vertical, box));
+        return true;
+    }
+
+    // The scrolling areas by the layout that is _scrollExtentsOf, whose styles and boxes alone they go by. All that is on
+    // a page has a say in how far it goes, and each scrollTo() of a script is kept in range by that.
+    private readonly ConcurrentDictionary<(DomElement Element, bool Vertical), double> _scrollExtents = new();
+    private object? _scrollExtentsOf;
+
+    private double MeasureScrollExtent(DomElement element, bool vertical, Broiler.Layout.BoxGeometry box)
+    {
         var paddingBox = box.PaddingBox;
         var contentBox = box.ContentBox;
 
@@ -372,16 +409,35 @@ public sealed partial class DomBridge
         // A reversed axis measures BOTH ways and takes the larger, rather than simply measuring the
         // other way, because this engine's layout is not consistent about which side it mirrors:
         // `direction: rtl` in a horizontal writing mode lays the overflow out to the right (the
-        // bridge mirrors it later, in the scroll-coordinate conversion), while `vertical-rl` lays it
-        // out to the left. Measuring only the reversed side fixes the second and breaks the first.
-        // Taking the larger is right whichever side the engine chose, and it cannot regress a
-        // forward axis, which is measured exactly as before.
+        // bridge moves it later, see LaidOutTooFar), while `vertical-rl` lays it out to the left.
+        // Measuring only the reversed side fixes the second and breaks the first. Taking the larger
+        // is right whichever side the engine chose, and it cannot regress a forward axis, which is
+        // measured exactly as before. Only what is in the flow is laid out on the wrong side, though:
+        // a box that is placed there is there in Chromium too, where nothing scrolls to it (measured).
         var reversed = AxisUsesReversedScrollDirection(element, vertical);
-        var origin = vertical ? paddingBox.Top : paddingBox.Left;
-        var reversedOrigin = vertical ? paddingBox.Bottom : paddingBox.Right;
+        double origin = vertical ? paddingBox.Top : paddingBox.Left;
+        double reversedOrigin = vertical ? paddingBox.Bottom : paddingBox.Right;
         // The scrolling area is at least the padding-box (client) extent, and the
         // scrollable overflow region includes the container's end padding.
         var max = vertical ? (double)paddingBox.Height : paddingBox.Width;
+        var fillsWindow = vertical && !SelectsStandardsMode() && GetOuterFrameElement(element) is not null;
+        if (IsDocumentElement(element) && ViewOf(element) is { } view)
+        {
+            var viewport = vertical ? view.Down : view.Across;
+            var start = viewport.Start;
+
+            // The layout has a document that begins with a margin start that far above its frame, what is in it twice as far
+            // too high, and each box in it one margin too short: its end is three of them further down. This goes when
+            // Broiler.Layout keeps the margin in the frame, as it does unreleased. Then nothing is above the frame.
+            if (vertical && GetOuterFrameElement(element) is not null)
+                start -= 3 * Math.Max(0, start - origin);
+
+            max = fillsWindow && FillsWindow(element, box) ? viewport.Length : Math.Max(viewport.Length, reversedOrigin - start);
+            if (reversed)
+                max = Math.Max(max, viewport.End - origin);
+            (origin, reversedOrigin) = (start, viewport.End);
+        }
+
         var endPadding = vertical
             ? Math.Max(0, paddingBox.Bottom - contentBox.Bottom)
             : Math.Max(0, paddingBox.Right - contentBox.Right);
@@ -395,19 +451,22 @@ public sealed partial class DomBridge
         var includeEndMargins = IsViewportElementForMetrics(element);
         var marginPercentageBasis = (double)contentBox.Width;
 
-        foreach (var descendant in EnumerateScrollableOverflowDescendants(element))
+        foreach (var (descendant, inFlow) in EnumerateScrollableOverflowDescendants(element, vertical))
         {
-            if (!TryGetSharedLayoutGeometry(descendant, out var childBox))
+            if (!TryGetSharedLayoutGeometry(descendant, out var childBox) || fillsWindow && FillsWindow(descendant, childBox))
                 continue;
 
-            double childEnd = vertical ? childBox.BorderBox.Bottom : childBox.BorderBox.Right;
-            if (includeEndMargins)
+            if (inFlow || !reversed)
             {
-                childEnd += GetScrollableOverflowEndMargin(
-                    descendant, vertical, reversed: false, marginPercentageBasis);
-            }
+                double childEnd = vertical ? childBox.BorderBox.Bottom : childBox.BorderBox.Right;
+                if (includeEndMargins)
+                {
+                    childEnd += GetScrollableOverflowEndMargin(
+                        descendant, vertical, reversed: false, marginPercentageBasis);
+                }
 
-            max = Math.Max(max, (childEnd - origin) + endPadding);
+                max = Math.Max(max, (childEnd - origin) + endPadding);
+            }
 
             if (!reversed)
                 continue;
@@ -425,9 +484,19 @@ public sealed partial class DomBridge
         // The snapshot is in zoom-baked space; report the extent in the element's own
         // unzoomed CSS pixels. Only the element's own used zoom is divided out, so a
         // zoomed descendant's larger baked extent still counts as overflow.
-        extent = UnzoomSharedExtent(max, element);
-        return true;
+        return max / ScrollZoomOf(element);
     }
+
+    /// <summary>
+    /// Whether <paramref name="element"/>, in a frame on a page in quirks mode, is a root or a body that is as high as it is to
+    /// fill its viewport. The layout engine takes the window of the page for that (<c>CssBox</c>), in each frame too, where a
+    /// short document went on into nothing. So what is in it counts, but for text that is directly there, of which the layout
+    /// does not say where it ends.
+    /// </summary>
+    private bool FillsWindow(DomElement element, Broiler.Layout.BoxGeometry box) =>
+        (IsDocumentElement(element) || IsViewportBodyElement(element, GetOwningDocumentElement(element))) &&
+        box.BorderBox.Height <= _viewportHeight && IsAutoLength(GetComputedProps(element).GetValueOrDefault("height")) &&
+        !element.ChildNodes.Any(static node => node is DomText text && !string.IsNullOrWhiteSpace(text.Data));
 
     /// <summary>
     /// Whether this axis's scroll coordinates run backwards — the axis grows toward smaller physical
@@ -435,22 +504,54 @@ public sealed partial class DomBridge
     /// start edge.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// The single owner of that question. <see cref="GetScrollBounds"/> asked it to decide the sign
     /// of the scroll range and <see cref="TryGetSharedScrollExtent"/> has to ask it to decide which
     /// way to measure overflow; the two disagreeing is exactly the bug that made a `vertical-rl`
     /// container report a scroll range of zero while its bounds were ready to go negative.
+    /// </para>
+    /// <para>
+    /// The styles leave out what nothing declares, and a box without a <c>writing-mode</c> is a horizontal one:
+    /// asking for the keyword made <c>direction: rtl</c> alone count for nothing. The viewport runs as the
+    /// body does, not as the root element (CSS Writing Modes 4 §8, "the principal writing mode"; measured).
+    /// </para>
+    /// <para>
+    /// A flex box whose items follow each other backwards has the first of them at the other end, and overflows at this
+    /// one. So a chat with <c>flex-direction: column-reverse</c> shows its end, and is scrolled up from there (measured).
+    /// The layout has <c>row-reverse</c> overflow to the left from right to left as well, where Chromium has it the other
+    /// way, and <c>wrap-reverse</c> not at all, so that does not count here.
+    /// </para>
     /// </remarks>
     private bool AxisUsesReversedScrollDirection(DomElement element, bool vertical)
     {
-        var props = GetComputedProps(element);
-        var writingMode = props.GetValueOrDefault("writing-mode")?.Trim().ToLowerInvariant();
-        var isRtl = string.Equals(props.GetValueOrDefault("direction"), "rtl", StringComparison.OrdinalIgnoreCase);
-        var isVertical = CssWritingMode.IsVertical(writingMode);
+        var isViewport = IsDocumentElement(element);
+        if (isViewport)
+            element = DomBridgeUtils.FindBodyElement(element) ?? element;
 
-        return vertical
-            ? isVertical && isRtl
-            : (isVertical && writingMode?.EndsWith("-rl", StringComparison.Ordinal) == true)
-                || (string.Equals(writingMode, "horizontal-tb", StringComparison.OrdinalIgnoreCase) && isRtl);
+        var props = GetComputedProps(element);
+        var writingMode = CssWritingMode.Normalize(props.GetValueOrDefault("writing-mode"));
+        if (!isViewport && !CssWritingMode.IsVertical(writingMode) && DisplayOf(props) is "flex" or "inline-flex" &&
+            (props.GetValueOrDefault("flex-direction") ?? props.GetValueOrDefault("flex-flow")) is { } direction &&
+            direction.Contains(vertical ? "column-reverse" : "row-reverse", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return vertical == CssWritingMode.IsVertical(writingMode)
+            ? IsRightToLeft(element)
+            : writingMode is "vertical-rl" or "sideways-rl";
+    }
+
+    /// <summary>How many pixels of the page's layout, in which every <c>zoom</c> is baked, one of <paramref name="scroller"/>'s scroll positions is.</summary>
+    /// <remarks>
+    /// A box counts its scroll positions in its own CSS pixels. The viewport, which is the root element's to
+    /// scroll, does not follow a <c>zoom</c> on that: a page zoomed to twice its size scrolls twice as far
+    /// (measured). It is only the zoom of the frame it is in that a frame's viewport follows.
+    /// </remarks>
+    private double ScrollZoomOf(DomElement scroller)
+    {
+        var zoom = IsDocumentElement(scroller) ? GetUsedZoomAround(scroller) : GetUsedZoomForElement(scroller);
+        return zoom > 0.0001 ? zoom : 1;
     }
 
     /// <summary>
@@ -480,22 +581,16 @@ public sealed partial class DomBridge
         DomElement descendant, bool vertical, bool reversed, double percentageBasis)
     {
         var props = GetComputedProps(descendant);
-
-        // position: fixed boxes are anchored to the viewport, not to the scroll container's
-        // content, so they contribute no scrollable overflow at all (and neither do their
-        // margins). The border-box union above predates this helper and still includes them;
-        // this only avoids *growing* that pre-existing behaviour.
-        if (string.Equals(props.GetValueOrDefault("position"), "fixed", StringComparison.OrdinalIgnoreCase))
-            return 0;
+        var zoom = GetUsedZoomForElement(descendant);
 
         // The margin on the axis's END side, which a reversed axis puts on the opposite physical
-        // edge from a forward one.
-        var margin = ParseCssLengthToPixelsWithViewport(
+        // edge from a forward one. The boxes it is added to are zoomed, and so has it to be.
+        var margin = zoom * ParseCssLengthToPixelsWithViewport(
             props.GetValueOrDefault(vertical
                 ? (reversed ? "margin-top" : "margin-bottom")
                 : (reversed ? "margin-left" : "margin-right")),
             descendant,
-            percentageBasis: percentageBasis);
+            percentageBasis: percentageBasis / zoom);
 
         return double.IsFinite(margin) ? Math.Max(0, margin) : 0;
     }
@@ -512,21 +607,6 @@ public sealed partial class DomBridge
     {
         var zoom = GetUsedZoomForElement(element);
         return zoom > 0.0001 ? extent / zoom : extent;
-    }
-
-    /// <summary>
-    /// <paramref name="element"/>'s border-box extent along the axis from
-    /// the shared renderer layout, in the element's own unzoomed CSS pixels. Returns
-    /// <c>false</c> (caller falls back to the estimator) when the shared path is off or the
-    /// element has no box.
-    /// </summary>
-    private bool TrySharedBorderBoxExtent(DomElement element, bool vertical, out double extent)
-    {
-        extent = 0;
-        if (!UseSharedLayoutGeometry || !TryGetSharedLayoutGeometry(element, out var box))
-            return false;
-        extent = UnzoomSharedExtent(vertical ? box.BorderBox.Height : box.BorderBox.Width, element);
-        return true;
     }
 
     private double GetScrollWidthForDomElement(DomElement element, bool isRoot) =>
@@ -559,12 +639,18 @@ public sealed partial class DomBridge
             return 0;
         });
 
-    private (double Left, double Top, double Width, double Height) GetBoundingClientRectForDomElement(DomElement element, bool isRoot) =>
+    /// <summary>The viewport of the document of <paramref name="root"/>, by its own coordinates.</summary>
+    private (double Left, double Top, double Width, double Height) ViewportRectOf(DomElement root) =>
+        (0, 0, GetViewportReferenceLength(root, vertical: false), GetViewportReferenceLength(root, vertical: true));
+
+    /// <summary>
+    /// Where <paramref name="element"/> is on the page, transforms included, in the coordinates of the layout: those of
+    /// the whole page, frames too, of which nothing is scrolled. What a script is told, and where the user sees it, is
+    /// shifted from there (DomBridge/ScrolledPositions.cs).
+    /// </summary>
+    private (double Left, double Top, double Width, double Height) DocumentRectOf(DomElement element) =>
         WithLayoutGeometryCache(() =>
         {
-            if (isRoot)
-                return (0, 0, GetViewportReferenceLength(element, vertical: false), GetViewportReferenceLength(element, vertical: true));
-
             // An SVG shape is not in the CSS box tree, so the layout rect below is 0×0 for it. Its
             // geometry comes from its own attributes instead — the same resolution hit testing uses,
             // so the two cannot disagree about where a shape is (see LayoutMetrics.Svg.cs).
@@ -574,52 +660,13 @@ public sealed partial class DomBridge
             return ComputeRenderedRect(element);
         });
 
-    private IReadOnlyList<(double Left, double Top, double Width, double Height)> GetClientRectsForDomElement(DomElement element, bool isRoot) =>
-        WithLayoutGeometryCache(() =>
-        {
-            if (isRoot)
-            {
-                return new (double, double, double, double)[]
-                {
-                    (0, 0, GetViewportReferenceLength(element, vertical: false), GetViewportReferenceLength(element, vertical: true))
-                };
-            }
-
-            if (TryGetSvgClientRect(element, out var svgRect))
-                return new (double, double, double, double)[] { svgRect };
-
-            if (TryGetSharedLayoutGeometry(element, out var sharedGeometry))
-            {
-                var zoom = GetUsedZoomForElement(element);
-                var inverseZoom = zoom > 0.0001 ? 1.0 / zoom : 1.0;
-                var unzoomed = (
-                    (double)sharedGeometry.BorderBox.Left,
-                    (double)sharedGeometry.BorderBox.Top,
-                    sharedGeometry.BorderBox.Width * inverseZoom,
-                    sharedGeometry.BorderBox.Height * inverseZoom);
-                var rendered = ApplyTransformChain(element, (unzoomed.Item1, unzoomed.Item2, unzoomed.Item3 * zoom, unzoomed.Item4 * zoom));
-                return new (double, double, double, double)[] { rendered };
-            }
-
-            // Attached elements with an active box (not display: none) return their
-            // rendered bounding client rect even when zero-sized or when the renderer
-            // layout omitted an individual box.
-            if (element.IsConnected && !string.Equals(GetComputedProps(element).GetValueOrDefault("display"), "none", StringComparison.OrdinalIgnoreCase))
-            {
-                var fallbackRect = ComputeRenderedRect(element);
-                return new (double, double, double, double)[] { fallbackRect };
-            }
-
-            return Array.Empty<(double, double, double, double)>();
-        });
-
     private (double Left, double Top, double Width, double Height) ComputeRenderedRect(DomElement element)
     {
         var (Left, Top, Width, Height) = ComputeUnzoomedLayoutRect(element);
         var zoom = GetUsedZoomForElement(element);
 
-        // getBoundingClientRect returns the VISUAL rect: the element's border box after every
-        // CSS transform on it and its ancestors (offsetWidth/offset* stay the untransformed layout
+        // The VISUAL rect: the element's border box after every CSS transform on it and
+        // its ancestors (offsetWidth/offset* stay the untransformed layout
         // box and read the snapshot directly). Apply the own+ancestor transform chain to the box
         // corners; an untransformed chain returns the box unchanged, byte-identical to before.
         return ApplyTransformChain(element, (Left, Top, Width * zoom, Height * zoom));
@@ -632,11 +679,11 @@ public sealed partial class DomBridge
         // the engine's NativeAnchorPlacement post-pass, so the snapshot already carries their placed/sized
         // geometry. No bridge live resolver is needed; the plain snapshot path below serves every element.
         // the element's rect comes from the renderer's real layout (border
-        // box, document coords), which powers getBoundingClientRect and offset top/left.
+        // box, document coords), which getBoundingClientRect is worked out from.
         // The snapshot is in zoom-baked space and ComputeRenderedRect re-applies zoom to
         // the SIZE, so the size is divided back to the element's own unzoomed CSS pixels
-        // here; the position stays in the rendered document coordinate space, which is
-        // what getBoundingClientRect wants (a no-op for unzoomed elements). An element with
+        // here; the position stays in the rendered document coordinate space (a no-op for
+        // unzoomed elements). An element with
         // no shared box (detached / display:none) reports a zero rect.
         if (TryGetSharedLayoutGeometry(element, out var sharedGeometry))
         {

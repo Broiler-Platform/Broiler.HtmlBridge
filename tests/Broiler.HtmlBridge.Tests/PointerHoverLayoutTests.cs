@@ -87,11 +87,15 @@ public class PointerHoverLayoutTests
     /// test and not again, through two changes of row, the host's serialization after each, and a move
     /// within the row -- and the page still sees each row it enters hovered.
     /// </summary>
-    [Fact]
-    public void AHoverTheSheetsOnlyPaintLaysNothingOut()
+    [Theory]
+    [InlineData("tr:hover > td { background-color: rgb(238, 238, 238); }")]
+    [InlineData("@scope (tr:hover) { td { background-color: rgb(238, 238, 238); } } @scope (tr) { td { padding: 10px; } }")]
+    // This one is about the device, and a hover changes nothing in it.
+    [InlineData("tr:hover > td { background-color: rgb(238, 238, 238); } @media (hover:hover) { td { padding: 10px; } }")]
+    public void AHoverTheSheetsOnlyPaintLaysNothingOut(string hoverRule)
     {
         var count = new LayoutCount();
-        using var session = Start("tr:hover > td { background-color: rgb(238, 238, 238); }", count);
+        using var session = Start(hoverRule, count);
 
         Move(session, 10, 10);
         session.CurrentHtml();
@@ -109,13 +113,19 @@ public class PointerHoverLayoutTests
 
     /// <summary>
     /// A hover the page's sheets style with a padding can move every box after it, so the move after the
-    /// change of row lays the page out again -- with no serialization in between to do it.
+    /// change of row lays the page out again -- with no serialization in between to do it. The hover can also
+    /// be what an <c>@scope</c> starts from or ends at, and then no rule in it mentions it.
     /// </summary>
-    [Fact]
-    public void AHoverThatCanMoveABoxLaysThePageOutAgain()
+    [Theory]
+    [InlineData("tr:hover > td { padding: 10px; }")]
+    [InlineData("@scope (tr:hover) { td { padding: 10px; } }")]
+    [InlineData("@scope (table) to (tr:hover) { td { padding: 10px; } }")]
+    [InlineData("tr:hover { @scope (& > td) { padding: 10px; } }")]
+    [InlineData("@media all { @scope (tr:hover) { @scope (td) { @media all { :scope { padding: 10px; } } } } }")]
+    public void AHoverThatCanMoveABoxLaysThePageOutAgain(string hoverRule)
     {
         var count = new LayoutCount();
-        using var session = Start("tr:hover > td { padding: 10px; }", count);
+        using var session = Start(hoverRule, count);
 
         Move(session, 10, 10);
         Move(session, 20, 15);

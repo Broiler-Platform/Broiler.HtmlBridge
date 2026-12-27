@@ -90,7 +90,7 @@ public sealed partial class DomBridge
             if (FocusedElementIn(FocusedDocument) is not null && !_focusVisible)
             {
                 _focusVisible = true;
-                NoteUserActionStateChange();
+                NoteFocusStateChange();
             }
 
             if (input.Key != "Escape")
@@ -177,7 +177,7 @@ public sealed partial class DomBridge
         if (!FireKeyEvent(focused, "keypress", input, 13, charCode: 13, "Enter"))
             return new KeyboardInputResult(true, true);
 
-        if (IsButtonLike(focused))
+        if (IsButtonLike(focused) || DetailsOf(focused) is not null)
         {
             ClickByKeyboard(focused, input);
             return new KeyboardInputResult(true, false) { Handled = true };
@@ -280,7 +280,10 @@ public sealed partial class DomBridge
             _changeBaseline = _formState.GetEffectiveValue(field);
         }
 
+        // What is typed into a field makes no box another size, so no scrolled one has to be looked at for it.
+        var scrollsInDoubt = _scrollsInDoubt;
         _formState.SetDirtyValue(field, value);
+        _scrollsInDoubt = scrollsInDoubt;
         _fieldEditedByUser = true;
         MarkUserEdited(field);
         PlaceCaretAfterUserEdit(field);
@@ -347,7 +350,7 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// A click a key made -- Enter, or Space released -- at <paramref name="element"/>, with the click's
-    /// activation: a checkbox or a radio button changes, a label clicks its control, and, which a
+    /// activation: a checkbox or a radio button changes, a summary opens its details, and, which a
     /// pointer's click leaves to the host, a submit or reset button acts on its form and a link is
     /// followed.
     /// </summary>
@@ -356,7 +359,8 @@ public sealed partial class DomBridge
         var document = GetOwningDocument(element);
         var frame = GetFrameForContentDocument(document);
         var window = WindowOfDocument(document);
-        var hit = new InputHit(element, frame, 0, 0, 0, 0) { Window = window };
+        // At the corner of the window, which is as far down the page as that is scrolled (measured).
+        var hit = new InputHit(element, frame, Affine.Identity, 0, 0) { FrameScroll = DocumentScrollOf(element), Window = window };
         var input = new PointerInput(PointerInputKind.Up, 0, 0)
         {
             CtrlKey = key.CtrlKey,
@@ -365,29 +369,24 @@ public sealed partial class DomBridge
             MetaKey = key.MetaKey,
         };
 
-        if (!FireClick(hit, input, detail: 0, labelDepth: 0) || !element.IsConnected)
+        if (FireClick(hit, input, detail: 0).Keeper is not { } keeper)
             return;
 
-        if (IsHyperlink(element))
-            FollowHyperlink(element);
-        else if (IsSubmitButton(element) && FormOwnerOf(element) is { } form)
-            SubmitForm(form, element);
-        else if (IsResetButton(element) && FormOwnerOf(element) is { } resetForm)
-            ResetForm(resetForm);
-
-        // A button's popovertarget acts after its click, as a pointer's does (DomBridge/Popovers.cs).
-        if (element.TagName.ToLowerInvariant() is "button" or "input")
-            ActivatePopoverTarget(element, element);
+        if (IsHyperlink(keeper))
+            FollowHyperlink(keeper);
+        else
+            ActivateFormButton(keeper);
     }
 
     /// <summary>
-    /// Follows a link the user activated from the keyboard: its document's location -- or for
-    /// <c>target="_top"</c> and <c>"_parent"</c> those windows' -- is assigned its URL, as that
-    /// document's script, so a frame's link navigates the frame.
+    /// Follows a link the user activated from the keyboard, in an image map or at a control in it: its
+    /// document's location -- or for <c>target="_top"</c> and <c>"_parent"</c> those windows' -- is assigned
+    /// its URL, as that document's script, so a frame's link navigates the frame. A link is followed also when a
+    /// listener of the click took it out of the page, and an area of an image map is not (measured).
     /// </summary>
     private void FollowHyperlink(DomElement link)
     {
-        if (!TryGetAttribute(link, "href", out var href))
+        if (!TryGetAttribute(link, "href", out var href) || IsAreaElement(link) && !link.IsConnected)
             return;
 
         // A javascript: URL is the target location's to run, as the link's document's script
@@ -436,8 +435,7 @@ public sealed partial class DomBridge
     /// </summary>
     private void NavigateSequentially(bool backward)
     {
-        var order = new List<DomElement>();
-        CollectTabOrder(_document, order, depth: 0);
+        var order = TabOrder();
         var current = FocusedElementIn(FocusedDocument);
         var index = current is null ? -1 : order.IndexOf(current);
 
@@ -470,39 +468,88 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// The tab order of <paramref name="document"/>: its elements a Tab stops at -- those with a
-    /// positive <c>tabindex</c> first, by it, then those with 0 or focusable by what they are, in tree
-    /// order -- with each frame standing for its own document's order.
+    /// The tab order of the page: the elements a Tab stops at, scope by scope.
     /// </summary>
-    private void CollectTabOrder(DomNode document, List<DomElement> order, int depth)
+    /// <remarks>
+    /// The document is a scope, and so is each frame's, each shadow tree and what is in each slot (HTML "focus
+    /// navigation scope owner"; measured). Their frame, host or slot has a place in the order of the scope
+    /// around it, and what is in them follows there. The scopes wait on a stack here, and not in nested calls:
+    /// a page can nest them as deep as it likes.
+    /// </remarks>
+    private List<DomElement> TabOrder()
+    {
+        var order = new List<DomElement>();
+        var scopes = new Stack<(Queue<DomElement> Elements, int FrameDepth)>();
+        scopes.Push((TabScope(_document.ChildNodes), 0));
+        while (scopes.TryPeek(out var scope))
+        {
+            if (!scope.Elements.TryDequeue(out var element))
+            {
+                scopes.Pop();
+            }
+            else if (IsFrameContainerElement(element))
+            {
+                if (scope.FrameDepth < MaxInputFrameDepth && GetContentDocument(element) is { } content)
+                    scopes.Push((TabScope(content.ChildNodes), scope.FrameDepth + 1));
+            }
+            else if (IsSlot(element))
+            {
+                scopes.Push((TabScope(DomSlotting.GetAssignedNodes(element)), scope.FrameDepth));
+            }
+            else
+            {
+                // A host that delegates its focus is no stop of its own.
+                if (!DelegatesFocus(element) && IsTabStop(element))
+                    order.Add(element);
+                if (element.InternalShadowRoot is { } shadowRoot)
+                    scopes.Push((TabScope(shadowRoot.ChildNodes), scope.FrameDepth));
+            }
+        }
+
+        return order;
+    }
+
+    /// <summary>
+    /// The elements of one scope of the tab order, which has <paramref name="nodes"/> at its top: those with a
+    /// positive <c>tabindex</c> first, by it, then those with 0 or focusable by what they are, in tree order.
+    /// The frames, hosts and slots in it are among them. One with a negative <c>tabindex</c> is not, and is
+    /// passed with all that is in it.
+    /// </summary>
+    private Queue<DomElement> TabScope(IEnumerable<DomNode> nodes)
     {
         var positive = new List<(int TabIndex, int Position, DomElement Element)>();
         var normal = new List<DomElement>();
         var position = 0;
-        foreach (var element in document.Descendants().OfType<DomElement>())
+        var pending = new Stack<DomNode>(nodes.Reverse());
+        while (pending.TryPop(out var node))
         {
-            position++;
-            if (!IsFocusable(element) || TabIndexOf(element) is not { } tabIndex || tabIndex < 0 || IsSkippedRadio(element))
+            if (node is not DomElement element)
                 continue;
 
-            if (tabIndex > 0)
+            // The children of a host are in its slots, or nowhere.
+            var isHost = element.InternalShadowRoot is not null;
+            for (var i = element.ChildNodes.Count - 1; !isHost && i >= 0; i--)
+                pending.Push(element.ChildNodes[i]);
+
+            position++;
+            var isScope = isHost || IsSlot(element);
+
+            // The tabindex of a hidden host does not count, unless it delegates its focus: what is visible in it
+            // comes where the host is on the page (measured).
+            var tabIndex = isHost && !DelegatesFocus(element) && !IsElementRenderedForHitTesting(element)
+                ? 0
+                : TabIndexOf(element) ?? (isScope ? 0 : -1);
+            if (tabIndex > 0 && (isScope || IsTabStop(element)))
                 positive.Add((tabIndex, position, element));
-            else
+            else if (tabIndex == 0 && (isScope || IsTabStop(element)))
                 normal.Add(element);
         }
 
-        foreach (var element in positive.OrderBy(static p => p.TabIndex).ThenBy(static p => p.Position).Select(static p => p.Element).Concat(normal))
-        {
-            if (IsFrameContainerElement(element))
-            {
-                if (depth < MaxInputFrameDepth && GetContentDocument(element) is { } content)
-                    CollectTabOrder(content, order, depth + 1);
-                continue;
-            }
-
-            order.Add(element);
-        }
+        return new([.. positive.OrderBy(static p => p.TabIndex).ThenBy(static p => p.Position).Select(static p => p.Element), .. normal]);
     }
+
+    private bool IsTabStop(DomElement element) =>
+        IsFocusable(element) && TabIndexOf(element) is >= 0 && !IsSkippedRadio(element);
 
     /// <summary>An element's <c>tabindex</c>, or 0 for one focusable by what it is, or <see langword="null"/> for one a Tab skips.</summary>
     private static int? TabIndexOf(DomElement element)
@@ -598,22 +645,16 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Dispatches <paramref name="evt"/> at <paramref name="target"/> as its window's script, as the end of
+    /// Dispatches <paramref name="evt"/> at <paramref name="target"/> as its document's script, as the end of
     /// a task: the microtask checkpoint follows, unless a script's call fired it (DomBridge/ScriptActivation.cs).
     /// Answers whether it was not cancelled.
     /// </summary>
     private bool DispatchKeyboardEvent(DomElement target, JsValue evt)
     {
         var allowed = true;
-        void Dispatch() => allowed = _eventDispatch.DispatchEventOnElement(target, evt).AsBoolean;
-
-        var window = WindowOfDocument(GetOwningDocument(target));
         try
         {
-            if (window.IsObject && _browsingContexts.IsSubWindow(window))
-                RunWithWindowContext(window, Dispatch);
-            else
-                Dispatch();
+            allowed = DispatchAsScriptOfTarget(target, evt);
         }
         catch (Exception ex)
         {
@@ -648,7 +689,8 @@ public sealed partial class DomBridge
         var type = field.TagName.Equals("textarea", StringComparison.OrdinalIgnoreCase)
             ? "textarea"
             : TryGetAttribute(field, "type", out var declared) && declared.Trim().Length > 0 ? declared.Trim().ToLowerInvariant() : "text";
-        var (left, top, width, height) = WithLayoutGeometryCache(() => GetBoundingClientRectForDomElement(field, isRoot: false));
+        var (left, top, width, height) = WithLayoutGeometryCache(() =>
+            WhereDrawnOnPage(field, Shifts.AsDrawn(this, ViewportScroll.X, ViewportScroll.Y)));
         var inFrame = GetFrameForContentDocument(GetOwningDocument(field)) is not null;
         var selection = SelectionOf(field);
         return new FocusedTextField(type, _formState.GetEffectiveValue(field), inFrame)
@@ -709,35 +751,33 @@ public sealed partial class DomBridge
             ? TryGetAttribute(element, "type", out var type) && type.Trim().Equals("reset", StringComparison.OrdinalIgnoreCase)
             : element.TagName.Equals("input", StringComparison.OrdinalIgnoreCase) && InputTypeOf(element) == "reset";
 
-    /// <summary>A control Enter clicks: a button, or an input that is one.</summary>
+    /// <summary>A control Enter clicks: a button, or an input that is one, a file input's among them.</summary>
     private static bool IsButtonLike(DomElement element) =>
         element.TagName.Equals("button", StringComparison.OrdinalIgnoreCase) ||
-        element.TagName.Equals("input", StringComparison.OrdinalIgnoreCase) && InputTypeOf(element) is "submit" or "reset" or "button" or "image";
+        element.TagName.Equals("input", StringComparison.OrdinalIgnoreCase) && InputTypeOf(element) is "submit" or "reset" or "button" or "image" or "file";
 
-    /// <summary>A control Space clicks when it comes up: a button, an input that is one, a checkbox or a radio button.</summary>
+    /// <summary>A control Space clicks when it comes up: a button, an input that is one, a checkbox, a radio button or the summary of a details.</summary>
     private static bool ActivatedBySpace(DomElement element) =>
-        IsButtonLike(element) || IsCheckable(element, out _) ||
-        element.TagName.Equals("summary", StringComparison.OrdinalIgnoreCase);
+        IsButtonLike(element) || IsCheckable(element, out _) || DetailsOf(element) is not null;
 
     private static bool IsModifierKey(string key) =>
         key is "Shift" or "Control" or "Alt" or "AltGraph" or "Meta" or "CapsLock" or "NumLock" or "ScrollLock" or "Fn" or "OS";
 
-    /// <summary>The form a control belongs to: the one its <c>form</c> attribute names, or the one around it.</summary>
+    /// <summary>
+    /// The form a control belongs to: the one its <c>form</c> attribute names, or the one around it. The attribute
+    /// names the first element with that id, and when that is no form -- the root, say -- the control belongs to none.
+    /// </summary>
     private static DomElement? FormOwnerOf(DomElement control)
     {
         if (TryGetAttribute(control, "form", out var id) && id.Length > 0)
-        {
-            return GetOwningDocument(control).Descendants().OfType<DomElement>().FirstOrDefault(element =>
-                element.TagName.Equals("form", StringComparison.OrdinalIgnoreCase) &&
-                TryGetAttribute(element, "id", out var formId) && formId == id);
-        }
+            return FindElementById(control.GetRootNode(), id) is { } named && IsFormElement(named) ? named : null;
 
         return NearestAncestor(control, "form");
     }
 
     /// <summary>The controls of <paramref name="form"/>, in tree order: those inside it that no <c>form</c> attribute takes elsewhere, and those elsewhere whose attribute names it.</summary>
     private static List<DomElement> FormControlsOf(DomElement form) =>
-        GetOwningDocument(form).Descendants().OfType<DomElement>()
+        form.GetRootNode().Descendants().OfType<DomElement>()
             .Where(element => element.TagName.ToLowerInvariant() is "input" or "button" or "select" or "textarea" &&
                               ReferenceEquals(FormOwnerOf(element), form))
             .ToList();

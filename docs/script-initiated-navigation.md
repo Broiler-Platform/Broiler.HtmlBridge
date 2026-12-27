@@ -41,10 +41,11 @@ it must not tear down the JavaScript context it is running inside — the script
 
 So the work is split, and the split is the design:
 
-- **The binding resolves and records.** `location.*` resolves the target against the document's own
-  URL and hands the host a `NavigationRequest` — the URL and which method was called. Then it
-  returns. Returning rather than throwing is the original point of these methods existing at all:
-  a throw aborts the caller exactly as `undefined is not a function` did.
+- **The binding resolves and records.** `location.*` resolves the target against the base URL of the
+  document whose script gives it and hands the host a `NavigationRequest` — the URL and which method
+  was called. Then it returns. Returning rather than throwing is the original point of these methods
+  existing at all: a throw aborts the caller exactly as `undefined is not a function` did. A target
+  that names nothing there, as a relative one in a `data:` document does, is logged and dropped.
 - **The host decides and performs.** `IDomBridgeRuntime.TakePendingNavigation` carries the request
   out; `InteractiveSession.TakePendingNavigation` is where a browser reads it. Following is policy, and
   policy differs: an interactive browser navigates, a capture pinned to one document may not.
@@ -233,10 +234,12 @@ Two things are specific to it:
 **Frames navigate in the bridge, not through the host.** A frame's Location has a host of its own
 (`DomBridge.FrameLocationHost`): a navigation loads the frame's next document in a later task, in
 place of its `src` or `srcdoc`, and fires the frame element's `load`; a fragment navigation fires
-`popstate` and, in a later task, `hashchange` at the frame's window. A frame that asks for the URL it shows more than three times in a
-row is left alone. The frame keeps its window: the old document's members, expandos and listeners are
-taken off it and the new document is built into it, so a `contentWindow` the page kept is still the
-frame's, as a browsing context keeps its WindowProxy.
+`popstate` and, in a later task, `hashchange` at the frame's window. A document around the frame that is
+still loading waits for it, and does not get its `load` before the frame is where it was sent. A frame that asks
+for the URL it shows more than three times in a row is left alone, and one that is sent to the URL that two
+documents around it have stays where it is, as in Chromium. The frame keeps its window: the old document's
+members, expandos and listeners are taken off it and the new document is built into it, so a `contentWindow`
+the page kept is still the frame's, as a browsing context keeps its WindowProxy.
 
 **A frame's `top` and `parent` are a view of the top window.** Every document shares one global
 object, and in a frame's script it answers for the frame, so handing it over as `top` made
@@ -247,6 +250,14 @@ frame of another origin gets the top window's cross-origin view, whose `location
 and only within five seconds of the user pressing something in it (`DomBridge.HasTransientActivation`),
 as Chromium allows; otherwise the request is logged and dropped. A message the page posts to a frame
 names that view as its `source`, so `e.source === parent` holds in the frame.
+
+**A URL goes by the document that says it, not by the one it moves.** `frames[0].location = "next.html"`
+in the page's script is a file beside the page, and `top.location = "next.html"` in a frame's one beside
+the frame's document; a `<base>` of the one that says it counts (Chromium, measured). It was the
+document the Location is of, so a frame of another origin sent the page to a file beside the page, whose
+address it cannot read, and a `srcdoc` frame's own `location = "next.html"` went to `about:next.html`,
+which is nothing. A bare fragment is the exception: it moves the document in hand. In a browser it goes by
+the base too, and so takes a `srcdoc` frame to the page's address.
 
 **A link into the page the host followed.** The host scrolls to the fragment; the page hears it as
 its own fragment navigation (`InteractiveSession.NavigateToFragment`): `location.hash` moves,

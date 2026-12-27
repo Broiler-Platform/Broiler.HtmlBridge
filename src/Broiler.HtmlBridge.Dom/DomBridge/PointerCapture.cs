@@ -103,13 +103,13 @@ public sealed partial class DomBridge
         if (previous is not null)
         {
             if (previous.IsConnected)
-                FireInputEvent(LevelsFor(previous)[^1], input, "lostpointercapture", detail: 0);
+                FireInputEvent(LevelsFor(previous, input)[^1], input, "lostpointercapture", detail: 0);
             else
                 FireLostCaptureAtDocument(GetOwningDocument(previous));
         }
 
         if (_pointerCaptureTarget is { } next)
-            FireInputEvent(LevelsFor(next)[^1], input, "gotpointercapture", detail: 0);
+            FireInputEvent(LevelsFor(next, input)[^1], input, "gotpointercapture", detail: 0);
     }
 
     /// <summary>Releases the capture a gesture held once its button came up (Pointer Events "implicit release").</summary>
@@ -123,11 +123,11 @@ public sealed partial class DomBridge
     private void FireLostCaptureAtDocument(DomDocument document)
     {
         var realm = Realm;
-        var evt = NewTrustedEvent(realm, "lostpointercapture", bubbles: true, cancelable: false, composed: false, PointerEventPrototype(realm));
+        var evt = NewTrustedEvent(realm, "lostpointercapture", bubbles: true, cancelable: false, composed: true, PointerEventPrototype(realm));
         Define(realm, evt, "pointerId", JsValue.Number(MousePointerId));
         Define(realm, evt, "pointerType", JsValue.String("mouse"));
         Define(realm, evt, "isPrimary", JsValue.True);
-        _eventDispatch.DispatchEventOnElement(document, evt);
+        DispatchAsScriptOfTarget(document, evt);
     }
 
     /// <summary>
@@ -135,7 +135,7 @@ public sealed partial class DomBridge
     /// frame's inward -- as a hit test would report them, so a captured pointer's events go where they would
     /// go with the pointer over the element.
     /// </summary>
-    private List<InputHit> LevelsFor(DomElement element)
+    private List<InputHit> LevelsFor(DomElement element, PointerInput input)
     {
         var chain = new List<DomElement> { element };
         for (var document = GetOwningDocument(element); GetFrameForContentDocument(document) is { } container; document = GetOwningDocument(container))
@@ -146,19 +146,19 @@ public sealed partial class DomBridge
         // building one can run the frame's scripts (as DispatchPointerInput does for a hit test).
         var levels = WithLayoutGeometryCache(() =>
         {
+            var shifts = Shifts.AsDrawn(this, input.ScrollX, input.ScrollY);
             var measured = new List<InputHit>(chain.Count);
             DomElement? frame = null;
-            double originX = 0, originY = 0;
+            var intoDocument = Affine.Identity;
             foreach (var target in chain)
             {
-                var (left, top, _, _) = GetBoundingClientRectForDomElement(target, isRoot: false);
-                measured.Add(new InputHit(target, frame, originX, originY, left, top));
+                measured.Add(HitAt(target, target, frame, intoDocument, shifts));
 
-                if (IsFrameContainerElement(target) && TryGetSharedLayoutGeometry(target, out var geometry))
+                if (IsFrameContainerElement(target) && GetContentDocument(target) is { } content &&
+                    GetDocumentElement(content) is { } frameRoot && IntoFrame(target, frameRoot, shifts) is { } intoFrame)
                 {
                     frame = target;
-                    originX = geometry.ContentBox.Left;
-                    originY = geometry.ContentBox.Top;
+                    intoDocument = intoDocument.Then(intoFrame);
                 }
             }
 
@@ -171,8 +171,8 @@ public sealed partial class DomBridge
     }
 
     /// <summary>The levels of the element that has captured the mouse, or null when nothing has.</summary>
-    private List<InputHit>? CapturedLevels() =>
-        _pointerCaptureTarget is { IsConnected: true } captured ? LevelsFor(captured) : null;
+    private List<InputHit>? CapturedLevels(PointerInput input) =>
+        _pointerCaptureTarget is { IsConnected: true } captured ? LevelsFor(captured, input) : null;
 
     /// <summary><c>PointerEvent.prototype</c>, so a pointer event is a <c>PointerEvent</c> to <c>instanceof</c>; missing when there is none.</summary>
     private static JsValue PointerEventPrototype(IJsRealm realm) => InterfacePrototype(realm, "PointerEvent");

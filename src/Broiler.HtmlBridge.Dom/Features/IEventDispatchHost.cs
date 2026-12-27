@@ -44,6 +44,9 @@ internal interface IEventDispatchHost : IDocumentNodeHost, INodeWrapperHost, IRe
     /// the window global is installed.</summary>
     JsValue WindowWrapper { get; }
 
+    /// <summary>The node <paramref name="wrapper"/> is the object of, or null: an event's <c>relatedTarget</c>.</summary>
+    DomNode? FindNode(JsValue wrapper);
+
     /// <summary>The per-event-type registered listeners for <paramref name="node"/> (live store).</summary>
     Dictionary<string, List<EventListenerRegistration>> GetEventListeners(DomNode node);
 
@@ -57,6 +60,9 @@ internal interface IEventDispatchHost : IDocumentNodeHost, INodeWrapperHost, IRe
     /// the stored handle's kind. See the remarks on this interface.
     /// </remarks>
     JsValue InlineEventHandler(DomNode node, string eventType);
+
+    /// <summary>Whether that handler is passive, and cancels nothing.</summary>
+    bool IsInlineEventHandlerPassive(DomNode node, string eventType);
 
     /// <summary>
     /// The JS object of <paramref name="document"/> -- the top document or a frame's -- and of the

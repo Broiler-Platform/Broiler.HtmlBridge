@@ -33,6 +33,8 @@ public sealed partial class DomBridge : Dom.Features.ILocationHost
         return pending;
     }
 
+    string Dom.Features.ILocationHost.BaseUrl => CurrentScriptBaseUrl();
+
     void Dom.Features.ILocationHost.RequestNavigation(NavigationRequest request)
         => RequestNavigation(request);
 
@@ -174,7 +176,7 @@ public sealed partial class DomBridge : Dom.Features.IVisualViewportEventTargetH
     void Dom.Features.IVisualViewportEventTargetHost.AddVisualViewportScrollListener(JsValue listener)
     {
         if (listener.IsFunction)
-            _eventTargets.AddVisualViewportScrollListener(listener);
+            _eventTargets.AddVisualViewportScrollListener(listener, CurrentScriptDomDocument());
     }
 
     void Dom.Features.IVisualViewportEventTargetHost.RemoveVisualViewportScrollListener(JsValue listener)
@@ -202,6 +204,8 @@ public sealed partial class DomBridge : IWindowContextHost
     JsValue IWindowContextHost.WindowObject => WindowHandle;
 
     JsValue IWindowContextHost.TopWindowAsSeenBy(JsValue window) => _subWindows.TopWindowAsSeenBy(window);
+
+    bool IWindowContextHost.IsFrameGone(DomElement container) => IsFrameGone(container);
 
     // Undefined rather than the Missing the root holds, as the member's name says: its one consumer,
     // WindowContextManager.GetWindowDocument, answers undefined on its other branch too.
@@ -304,8 +308,12 @@ public sealed partial class DomBridge : IMessagingHost
 
     JsValue IMessagingHost.ResolveOwnerWindow(JsValue target) => ResolveOwnerWindow(target);
 
-    void IMessagingHost.RunWithWindowContext(JsValue targetWindow, Action callback) =>
-        RunWithWindowContext(targetWindow, callback);
+    // A message, or any other event, on its way to a frame that has left the page since reaches nobody.
+    void IMessagingHost.RunWithWindowContext(JsValue targetWindow, Action callback)
+    {
+        if (!IsWindowGone(targetWindow))
+            RunWithWindowContext(targetWindow, callback);
+    }
 
     void IMessagingHost.QueueFrameAction(Action callback) => QueueFrameAction(callback);
 
@@ -316,8 +324,8 @@ public sealed partial class DomBridge : IMessagingHost
             ? FrameDocumentContext(container).Origin.ToString()
             : null;
 
-    bool IMessagingHost.AreWindowsCrossOrigin(JsValue first, JsValue second) =>
-        AreCrossOriginForAccess(DocumentContextOfWindow(first), DocumentContextOfWindow(second));
+    bool IMessagingHost.IsWindowCrossOriginTo(JsValue window, JsValue reader) =>
+        IsRefused(target: DocumentContextOfWindow(window), script: DocumentContextOfWindow(reader));
 
     JsValue IMessagingHost.CrossOriginViewOf(JsValue window) => _subWindows.CrossOriginViewOf(window);
 
@@ -399,10 +407,10 @@ public sealed partial class DomBridge : IWorkerHost
     // The top window's script needs no switch: a frame action already runs as the page's.
     void IWorkerHost.RunInWindow(JsValue window, Action action)
     {
-        if (window.IsObject && _browsingContexts.IsSubWindow(window))
-            RunWithWindowContext(window, action);
-        else
+        if (!window.IsObject || !_browsingContexts.IsSubWindow(window))
             action();
+        else if (!IsWindowGone(window))
+            RunWithWindowContext(window, action);
     }
 
     bool IWorkerHost.IsMessagePort(JsValue value) => _messaging.IsMessagePort(value);
@@ -498,8 +506,7 @@ public sealed partial class DomBridge : IWorkerHost
     WorkerScriptSource IWorkerHost.ResolveWorkerSource(string specifier)
     {
         var client = CurrentScriptDocumentContext();
-        var baseUrl = CurrentScriptBaseUrl();
-        var url = Internal.Scripting.UrlResolver.Resolve(specifier, baseUrl);
+        var url = Internal.Scripting.UrlResolver.Resolve(specifier, CurrentScriptBaseUrl());
         if (url is null)
             return new WorkerScriptSource.LocalFile();
 
@@ -511,7 +518,7 @@ public sealed partial class DomBridge : IWorkerHost
                     $"Script at '{url.AbsoluteUri}' cannot be accessed from origin '{client.Origin}'.");
             }
 
-            return AllowsWorker(url.AbsoluteUri, baseUrl)
+            return AllowsWorker(url.AbsoluteUri)
                 ? new WorkerScriptSource.Network(url, client)
                 : new WorkerScriptSource.Refused(
                     $"Creating a worker from '{url.AbsoluteUri}' violates the document's Content Security Policy.");
@@ -519,7 +526,7 @@ public sealed partial class DomBridge : IWorkerHost
 
         if (string.Equals(url.Scheme, "data", StringComparison.OrdinalIgnoreCase))
         {
-            if (!AllowsWorker(url.AbsoluteUri, baseUrl))
+            if (!AllowsWorker(url.AbsoluteUri))
                 return new WorkerScriptSource.Refused("Creating a worker from a data: URL violates the document's Content Security Policy.");
 
             // A data: worker has an opaque origin of its own, so what it imports is never its
@@ -531,7 +538,7 @@ public sealed partial class DomBridge : IWorkerHost
 
         if (string.Equals(url.Scheme, "blob", StringComparison.OrdinalIgnoreCase))
         {
-            if (!AllowsWorker(url.AbsoluteUri, baseUrl))
+            if (!AllowsWorker(url.AbsoluteUri))
                 return new WorkerScriptSource.Refused("Creating a worker from a blob: URL violates the document's Content Security Policy.");
 
             // A blob: URL is the page's own object URL; its origin is its creator's.
@@ -541,16 +548,17 @@ public sealed partial class DomBridge : IWorkerHost
         }
 
         // A file, read by ResolveWorkerScript -- and only for a document that may read local files.
-        return AllowsWorker(url.AbsoluteUri, baseUrl)
+        return AllowsWorker(url.AbsoluteUri)
             ? new WorkerScriptSource.LocalFile()
             : new WorkerScriptSource.Refused(
                 $"Creating a worker from '{url.AbsoluteUri}' violates the document's Content Security Policy.");
 
-        // The running document's policies: a frame's own, or the page's.
-        bool AllowsWorker(string workerUrl, string documentUrl) =>
+        // The running document's policies: a frame's own, or the page's. 'self' is the document's URL, and
+        // not its base, which a <base> may have moved.
+        bool AllowsWorker(string workerUrl) =>
             CurrentScriptModuleClient() is { } frame
-                ? frame.Policies.AllowsWorker(workerUrl, frame.BaseUrl)
-                : Csp is null || Csp.AllowsWorker(workerUrl, documentUrl);
+                ? frame.Policies.AllowsWorker(workerUrl, frame.SelfUrl)
+                : Csp is null || Csp.AllowsWorker(workerUrl, client.DocumentUrl.AbsoluteUri);
     }
 
     /// <summary>
@@ -833,6 +841,8 @@ public sealed partial class DomBridge : IEventDispatchHost
 
     JsValue IEventDispatchHost.WindowWrapper => WindowHandle;
 
+    DomNode? IEventDispatchHost.FindNode(JsValue wrapper) => FindDomNodeByJSObject(wrapper);
+
     Dictionary<string, List<EventListenerRegistration>> IEventDispatchHost.GetEventListeners(DomNode node) =>
         GetEventListeners(node);
 
@@ -845,6 +855,9 @@ public sealed partial class DomBridge : IEventDispatchHost
         GetInlineEventHandlers(node).TryGetValue(eventType, out var handler) && handler.IsFunction
             ? handler
             : JsValue.Missing;
+
+    bool IEventDispatchHost.IsInlineEventHandlerPassive(DomNode node, string eventType) =>
+        InlineStyleStateFor(node).PassiveEventHandlers?.Contains(eventType) == true;
 
     bool IEventDispatchHost.TryGetDocumentTargets(DomDocument document, out JsValue documentWrapper, out JsValue window)
     {
@@ -903,7 +916,7 @@ public sealed partial class DomBridge : Dom.Features.IEventTargetHost
 
     JsValue Dom.Features.IEventTargetHost.WindowWrapper => WindowHandle;
 
-    void Dom.Features.IEventTargetHost.FocusElement(DomElement element) => FocusElement(element);
+    void Dom.Features.IEventTargetHost.FocusElement(DomElement element, bool preventScroll) => FocusElement(element, preventScroll);
 
     void Dom.Features.IEventTargetHost.BlurElement(DomElement element) => BlurElement(element);
 }
@@ -944,7 +957,7 @@ public sealed partial class DomBridge : Dom.Features.IEventHandlerReflectorHost
         if (IsWindowReflectingBodyHandler(node, eventName))
             SetPageWindowHandler("on" + eventName, handler);
         else
-            GetInlineEventHandlers(node)[eventName] = handler;
+            SetInlineEventHandler(node, eventName, handler, Dom.Features.EventListenerBinding.IsPassiveByDefault(eventName, node));
     }
 
     void Dom.Features.IEventHandlerReflectorHost.RemoveInlineEventHandler(DomNode node, string eventName)

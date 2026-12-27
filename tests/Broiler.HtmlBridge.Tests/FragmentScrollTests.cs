@@ -63,6 +63,22 @@ public class FragmentScrollTests
     }
 
     /// <summary>
+    /// Across, the element a fragment names comes into view: to the middle when it is out of it, by as little as shows
+    /// the rest of it when a part is in it, and not at all when it is in view.
+    /// </summary>
+    [Theory]
+    [InlineData(900, 0, "0,2000")]
+    [InlineData(980, 0, "56,2000")]
+    [InlineData(3000, 0, "2538,2000")]
+    [InlineData(100, 2000, "0,2000")]
+    [InlineData(1950, 2000, "1950,2000")]
+    public void AFragmentScrollsAcross(int left, int from, string expected) =>
+        Assert.Equal(expected, LaidOutPage.Run(
+            $"<div id=\"w\" style=\"position: relative; width: 6000px; height: 5000px\"><button id=\"c\" style=\"position: absolute; left: {left}px; top: 2000px\">x</button></div>",
+            $"root 0,0,1024,5000 body 0,0,1024,5000 w 0,0,6000,5000 c {left},2000,100,20",
+            $"scrollTo({from}, 0); location.hash = '#c'; return page();"));
+
+    /// <summary>
     /// The page hears its own scroll in the next frame, as Chromium fires it in its rendering update: one
     /// <c>scroll</c> and one <c>scrollend</c> for two <c>scrollTo</c> calls, after the script, its microtasks
     /// and a timer it queued -- not in the call that scrolled, which fired them synchronously before.

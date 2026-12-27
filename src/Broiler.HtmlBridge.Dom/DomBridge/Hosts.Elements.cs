@@ -31,9 +31,9 @@ public sealed partial class DomBridge : IFormHost
 }
 
 // Explicit IFormAssociationHost implementation for the FormAssociationBinding feature module: the
-// by-id lookup and the live NodeList a control's `labels` is, with the realm, the wrapper factory
-// and the document-order element list inherited from the shared primitives. Explicit interface
-// members, so these seams do not widen the public DomBridge surface.
+// live NodeList a control's `labels` is, with the realm and the wrapper factory inherited from the
+// shared primitives. Explicit interface members, so these seams do not widen the public DomBridge
+// surface.
 //
 // The whole seam is spelled in JSEAL now. The collection was minted through DomCollectionBinding's
 // engine-typed entry point and unwrapped back across JsInterop while that module was unmigrated; it
@@ -41,9 +41,6 @@ public sealed partial class DomBridge : IFormHost
 // conversion.
 public sealed partial class DomBridge : Dom.Features.IFormAssociationHost
 {
-    DomElement? Dom.Features.IFormAssociationHost.GetElementById(string id) =>
-        FindInSubTree(DocumentElement, element => element.Id == id);
-
     JsValue Dom.Features.IFormAssociationHost.LiveNodeList(Func<List<DomElement>> contents) =>
         Dom.Features.DomCollectionBinding.NodeList(
             Realm,
@@ -68,19 +65,19 @@ public sealed partial class DomBridge : Dom.Features.IFormAssociationHost
 public sealed partial class DomBridge : Dom.Features.IFormControlHost
 {
     /// <summary>One <c>FileList</c> per file input, cached so <c>input.files === input.files</c>, live over
-    /// the files the user chose for it (DomBridge/FileInputs.cs).</summary>
-    private readonly Dictionary<DomElement, JsValue> _fileLists = [];
+    /// the files the user chose for it (DomBridge/FileInputs.cs). An entry goes with its element.</summary>
+    private readonly ConditionalWeakTable<DomElement, StrongBox<JsValue>> _fileLists = [];
 
     JsValue Dom.Features.IFormControlHost.GetFileList(DomElement element)
     {
         if (_fileLists.TryGetValue(element, out var existing))
-            return existing;
+            return existing.Value;
 
         // DomCollectionBinding.FileList's only overload, which takes the realm and answers a JsValue.
         // A file input never asks the bridge for a script context, so it cannot throw "asked for
         // before the bridge was attached" when there is a realm but no context to hand it.
         var files = Dom.Features.DomCollectionBinding.FileList(Realm, () => ChosenFilesOf(element).Select(static file => file.Object).ToList());
-        _fileLists[element] = files;
+        _fileLists.Add(element, new StrongBox<JsValue>(files));
         return files;
     }
 
@@ -123,6 +120,14 @@ public sealed partial class DomBridge : Dom.Features.IFormControlHost
 
     void Dom.Features.IFormControlHost.SetFormControlChecked(DomElement element, bool value) =>
         _formState.SetDirtyChecked(element, value);
+
+    bool Dom.Features.IFormControlHost.IsIndeterminate(DomElement input) => IsIndeterminate(input);
+
+    void Dom.Features.IFormControlHost.SetIndeterminate(DomElement input, bool value) => SetIndeterminate(input, value);
+
+    bool Dom.Features.IFormControlHost.IsStyleSheetDisabled(DomElement style) => IsStyleSheetDisabled(style);
+
+    void Dom.Features.IFormControlHost.SetStyleSheetDisabled(DomElement style, bool value) => SetStyleSheetDisabledFlag(style, value);
 }
 
 // Explicit IFormSubmitHost implementation for the FormSubmitBinding feature module: form.submit() is an
@@ -132,10 +137,11 @@ public sealed partial class DomBridge : Dom.Features.IFormSubmitHost
     void Dom.Features.IFormSubmitHost.SubmitFromSubmitMethod(DomElement form) => SubmitFromSubmitMethod(form);
 
     /// <summary>
-    /// Asks the host to submit <paramref name="form"/> as <paramref name="submitter"/>, with what its
-    /// <c>formdata</c> listeners did to its entry list (<paramref name="edits"/>).
+    /// Asks the host to submit <paramref name="form"/> to <paramref name="action"/> as <paramref name="submitter"/>,
+    /// with what its <c>formdata</c> listeners did to its entry list (<paramref name="edits"/>).
     /// </summary>
-    private void RequestFormSubmission(DomElement form, DomElement? submitter, (int X, int Y) imagePoint, IReadOnlyList<FormDataEdit> edits)
+    private void RequestFormSubmission(
+        string action, DomElement form, DomElement? submitter, (int X, int Y) imagePoint, IReadOnlyList<FormDataEdit> edits)
     {
         var index = IndexOfForm(form);
         if (index < 0)
@@ -148,7 +154,6 @@ public sealed partial class DomBridge : Dom.Features.IFormSubmitHost
             return;
         }
 
-        var action = ResolveFormAction(form, submitter);
         RenderLogger.LogDebug(LogCategory.JavaScript, FormSubmitLogContext,
             $"A submission of form {index} to {action}; the host decides whether to follow it");
 
@@ -229,19 +234,22 @@ public sealed partial class DomBridge : Dom.Features.IFormSubmitHost
 
     /// <summary>
     /// The submission's action -- the submitter's <c>formaction</c>, else the form's <c>action</c> --
-    /// resolved against the document, falling back to the document's own URL — which is what an absent
-    /// or empty action means (HTML §4.10.21.3).
+    /// resolved against the form's document, the page's or a frame's, falling back to the document's own URL
+    /// — which is what an absent or empty action means (HTML §4.10.21.3). Null for one that names nothing
+    /// there, as a relative one in a <c>data:</c> document does: the form is not submitted. It is as written
+    /// only in a page that has no URL to resolve it against.
     /// </summary>
-    private string ResolveFormAction(DomElement form, DomElement? submitter = null)
+    private string? ResolveFormAction(DomElement form, DomElement? submitter)
     {
         var action = submitter?.GetAttribute("formaction") ?? form.GetAttribute("action");
         if (string.IsNullOrWhiteSpace(action))
-            return CurrentPageUrl;
+            return DocumentUrlOf(GetOwningDocument(form));
 
-        return Uri.TryCreate(DocumentBaseUrl(), UriKind.Absolute, out var baseUri)
-            && Uri.TryCreate(baseUri, action, out var resolved)
-                ? resolved.ToString()
-                : action;
+        var baseUrl = BaseUrlOf(form);
+        if (Internal.Scripting.UrlResolver.Resolve(action, baseUrl) is { } resolved)
+            return resolved.ToString();
+
+        return Uri.TryCreate(baseUrl, UriKind.Absolute, out _) ? null : action;
     }
 }
 
@@ -466,13 +474,7 @@ public sealed partial class DomBridge : IDialogHost
         NoteElementStateChange();
     }
 
-    void IDialogHost.SetFullscreen(DomElement element, bool fullscreen)
-    {
-        if (fullscreen)
-            DialogStateFor(element).Fullscreen.Set(true);
-        else
-            DialogStateFor(element).Fullscreen.Remove();
-    }
+    void IDialogHost.SetFullscreen(DomElement element, bool fullscreen) => SetFullscreen(element, fullscreen);
 
     DomElement? IDialogHost.GetFullscreenElement() => FindFullscreenElement();
 
@@ -485,7 +487,7 @@ public sealed partial class DomBridge : IDialogHost
             var evt = Realm.NewObject();
             Realm.DefineValue(evt, "type", JsValue.String("fullscreenchange"));
             Realm.DefineValue(evt, "bubbles", JsValue.True);
-            _eventDispatch.DispatchEventOnElement(target, evt);
+            DispatchAsScriptOfTarget(target, evt);
         }
         catch (Exception ex)
         {
@@ -549,6 +551,9 @@ public sealed partial class DomBridge : Dom.Features.IInlineStyleHost
     Dictionary<string, string> Dom.Features.IInlineStyleHost.InlineStyle(DomElement element)
         => InlineStyle(element);
 
+    IReadOnlyDictionary<string, string> Dom.Features.IInlineStyleHost.InlineStyleForRead(DomElement element)
+        => InlineStyleForRead(element);
+
     void Dom.Features.IInlineStyleHost.MarkInlineStylePropSetByJs(DomElement element, string property)
         => MarkInlineStylePropSetByJs(element, property);
 
@@ -586,7 +591,7 @@ public sealed partial class DomBridge : Dom.Features.IElementGeometryHost
     double Dom.Features.IElementGeometryHost.GetOffsetTopForDomElement(DomElement element) => GetOffsetTopForDomElement(element);
     double Dom.Features.IElementGeometryHost.GetOffsetLeftForDomElement(DomElement element) => GetOffsetLeftForDomElement(element);
 
-    double? Dom.Features.IElementGeometryHost.GetElementScrollOffset(DomElement element, bool vertical) => GetElementScrollOffset(element, vertical);
+    double? Dom.Features.IElementGeometryHost.GetElementScrollOffset(DomElement element, bool vertical) => GetScrollOffsetAfterLayout(element, vertical);
 
     void Dom.Features.IElementGeometryHost.SetElementScrollOffsetsWithBehavior(DomElement element,
         double? left, double? top, bool relative, bool clamp, string? behavior)
@@ -595,30 +600,20 @@ public sealed partial class DomBridge : Dom.Features.IElementGeometryHost
     DomElement? Dom.Features.IElementGeometryHost.GetOffsetParentForDomElement(DomElement element) => GetOffsetParentForDomElement(element);
     DomElement? Dom.Features.IElementGeometryHost.GetScrollParentForDomElement(DomElement element) => GetScrollParentForDomElement(element);
 
-    (double Left, double Top, double Width, double Height) Dom.Features.IElementGeometryHost.GetBoundingClientRectForDomElement(DomElement element, bool isRoot)
-        => GetBoundingClientRectForDomElement(element, isRoot);
+    (double Left, double Top, double Width, double Height) Dom.Features.IElementGeometryHost.ClientRectOf(DomElement element) => ClientRectOf(element);
 
-    IReadOnlyList<(double Left, double Top, double Width, double Height)> Dom.Features.IElementGeometryHost.GetClientRectsForDomElement(DomElement element, bool isRoot)
-        => GetClientRectsForDomElement(element, isRoot);
+    IReadOnlyList<(double Left, double Top, double Width, double Height)> Dom.Features.IElementGeometryHost.ClientRectsOf(DomElement element) => ClientRectsOf(element);
 
     /// <summary>
-    /// <c>scrollIntoView</c>'s argument, which is a dictionary, a boolean, or nothing at all.
+    /// <c>scrollIntoView</c>'s argument, which is a dictionary, a boolean, or nothing at all: which is the
+    /// same as <c>undefined</c>, to the start of the block axis and to the nearest edge of the inline one (measured).
     /// </summary>
-    /// <remarks>
-    /// The no-argument case is <see cref="JsValue.IsMissing"/> rather than a length test for the reason
-    /// the contract records: <c>scrollIntoView()</c> and <c>scrollIntoView(undefined)</c> are different
-    /// calls here — the first aligns "start-if-needed", the second aligns "nearest" — and Missing is what
-    /// tells them apart.
-    /// </remarks>
     (string Block, string Inline, string? Behavior) Dom.Features.IElementGeometryHost.GetScrollIntoViewOptions(in JsCall call)
     {
         const string defaultBlock = "start";
         const string defaultInline = "nearest";
 
         var first = call[0];
-        if (first.IsMissing)
-            return (defaultBlock, "start-if-needed", null);
-
         if (first.IsObject)
         {
             return (
@@ -637,7 +632,7 @@ public sealed partial class DomBridge : Dom.Features.IElementGeometryHost
         return (defaultBlock, defaultInline, null);
     }
 
-    void Dom.Features.IElementGeometryHost.ScrollElementIntoView(DomElement element, string? block, string? inline, string? behavior)
+    void Dom.Features.IElementGeometryHost.ScrollElementIntoView(DomElement element, string block, string inline, string? behavior)
         => ScrollElementIntoView(element, block, inline, behavior);
 
     /// <summary>
@@ -674,5 +669,8 @@ public sealed partial class DomBridge : Dom.Features.IElementGeometryHost
 public sealed partial class DomBridge : Dom.Features.IHitTestHost
 {
     IReadOnlyList<DomElement> Dom.Features.IHitTestHost.HitTestDocumentPoint(DomNode docRoot, double x, double y)
-        => HitTestDocumentPoint(docRoot, x, y);
+        => ElementsAt(docRoot, x, y);
+
+    DomElement? Dom.Features.IHitTestHost.ElementFromPoint(DomNode docRoot, double x, double y)
+        => ElementAt(docRoot, x, y);
 }

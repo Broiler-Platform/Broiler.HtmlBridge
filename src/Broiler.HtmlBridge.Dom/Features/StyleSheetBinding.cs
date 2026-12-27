@@ -25,8 +25,9 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// </para>
 /// This file holds the CSSOM view of the rule model (which parsed rules a page sees, and the
 /// <c>type</c> each answers), the rule-list and keyframe-rule builders; the per-rule <c>CSSRule</c>
-/// builder is in <c>StyleSheetBinding.Rules.cs</c> and the <c>JsStyleSheets*Core</c> callbacks in
-/// <c>StyleSheetBinding.Callbacks.cs</c>.
+/// builder is in <c>StyleSheetBinding.Rules.cs</c>, the <c>JsStyleSheets*Core</c> callbacks in
+/// <c>StyleSheetBinding.Callbacks.cs</c>, and the selectors as they are written in
+/// <c>StyleSheetBinding.Selectors.cs</c>.
 /// </summary>
 /// <remarks>
 /// The JavaScript vocabulary is JSEAL's (<see cref="IJsRealm"/>), so the realm is threaded through every
@@ -81,7 +82,8 @@ internal static partial class StyleSheetBinding
     /// Whether <paramref name="rule"/> is in the CSSOM: every kind the metadata names except
     /// <c>@charset</c>, plus the grouping and opaque at-rules above, each in the form its grammar takes —
     /// <c>@import</c> and <c>@namespace</c> without a block, <c>@layer</c> with or without one, and every
-    /// other at-rule with one. Every other at-rule is not.
+    /// other at-rule with one. Every other at-rule is not. In a style rule only the at-rules that group style
+    /// rules are (CSS Nesting 1): a browser drops an <c>@font-face</c> or an <c>@layer a;</c> there.
     /// </summary>
     /// <remarks>
     /// CSSOM "parse a CSS rule" yields no rule for an at-rule the UA does not support, or for one whose
@@ -102,7 +104,13 @@ internal static partial class StyleSheetBinding
         if (rule is not CssAtRule atRule)
             return rule is CssStyleRule;
 
-        return CssomKindOf(rule) switch
+        var kind = CssomKindOf(rule);
+        if (rule.ParentRule is not null)
+            return atRule.HasBlock &&
+                   (kind is CssomRuleType.Media or CssomRuleType.Supports or CssomRuleType.Layer ||
+                    GroupingAtRules.Contains(atRule.Name));
+
+        return kind switch
         {
             CssomRuleType.Charset => false,
             CssomRuleType.Import or CssomRuleType.Namespace => !atRule.HasBlock,
@@ -113,8 +121,54 @@ internal static partial class StyleSheetBinding
         };
     }
 
-    /// <summary>The rules of <paramref name="rules"/> a page sees, in order — see <see cref="IsCssomVisible"/>.</summary>
-    internal static List<CssRule> CssomRules(IReadOnlyList<CssRule> rules) => [.. rules.Where(IsCssomVisible)];
+    /// <summary>
+    /// A rule as a page sees it: <paramref name="Rule"/> of the model with the rules nested in it, at any depth,
+    /// which the model has right behind it.
+    /// </summary>
+    internal readonly record struct CssomRule(CssRule Rule, IReadOnlyList<CssRule> Nested);
+
+    /// <summary>
+    /// Whether the rule at <paramref name="index"/> of <paramref name="rules"/>, a sheet's list, a grouping rule's or
+    /// that of the rules nested in a style rule, is one of that list to a page: it sees the rule
+    /// (<see cref="IsCssomVisible"/>), and not as part of a style rule in front of it.
+    /// </summary>
+    /// <remarks>
+    /// The consumed parser flattens CSS Nesting: <c>.a { .b { } color: red }</c> gives <c>.a</c>, <c>.a .b</c> and
+    /// another <c>.a</c> for the color, one behind the other in the list the first is in, where the cascade and the
+    /// renderer read them. The nested ones have that rule for a <see cref="CssRule.ParentRule"/>, or one that is
+    /// nested in it itself. The first rule of a list is never nested in another one of it, so all that are in the
+    /// list itself have the parent it has: none in a sheet's list, and in that of an <c>@media</c> the style rule the
+    /// <c>@media</c> is nested in, if there is one. The same goes for the rules nested in a style rule
+    /// (<see cref="CssomRule.Nested"/>) among themselves.
+    /// </remarks>
+    private static bool IsCssomEntry(IReadOnlyList<CssRule> rules, int index) =>
+        ReferenceEquals(rules[index].ParentRule, rules[0].ParentRule) && IsCssomVisible(rules[index]);
+
+    /// <summary>The index behind the rule at <paramref name="index"/> and all that is nested in it.</summary>
+    private static int EndOf(IReadOnlyList<CssRule> rules, int index)
+    {
+        var end = index + 1;
+        while (end < rules.Count && !ReferenceEquals(rules[end].ParentRule, rules[index].ParentRule))
+            end++;
+
+        return end;
+    }
+
+    /// <summary>The rules of <paramref name="rules"/> a page sees in this list, in order — see <see cref="IsCssomEntry"/>.</summary>
+    internal static List<CssomRule> CssomRules(IReadOnlyList<CssRule> rules)
+    {
+        var visible = new List<CssomRule>();
+        for (var i = 0; i < rules.Count; i++)
+        {
+            if (!IsCssomEntry(rules, i))
+                continue;
+
+            var nested = EndOf(rules, i) - i - 1;
+            visible.Add(new CssomRule(rules[i], nested == 0 ? [] : [.. rules.Skip(i + 1).Take(nested)]));
+        }
+
+        return visible;
+    }
 
     /// <summary>The length of <see cref="CssomRules"/>, counted without building the list.</summary>
     private static int CssomRuleCount(IReadOnlyList<CssRule> rules)
@@ -122,7 +176,7 @@ internal static partial class StyleSheetBinding
         var count = 0;
         for (var i = 0; i < rules.Count; i++)
         {
-            if (IsCssomVisible(rules[i]))
+            if (IsCssomEntry(rules, i))
                 count++;
         }
 
@@ -132,14 +186,15 @@ internal static partial class StyleSheetBinding
     /// <summary>
     /// The model position of the visible rule at <paramref name="cssomIndex"/>, or the model's length when
     /// the index is one past the last visible rule. An insert there lands just before that visible rule, so
-    /// a hidden rule ahead of it — a leading <c>@charset</c> — keeps its place.
+    /// a hidden rule ahead of it — a leading <c>@charset</c>, or a rule nested in the one before — keeps its
+    /// place.
     /// </summary>
     private static int ModelIndexOf(IReadOnlyList<CssRule> rules, int cssomIndex)
     {
         var seen = 0;
         for (var i = 0; i < rules.Count; i++)
         {
-            if (!IsCssomVisible(rules[i]))
+            if (!IsCssomEntry(rules, i))
                 continue;
             if (seen == cssomIndex)
                 return i;
@@ -147,6 +202,17 @@ internal static partial class StyleSheetBinding
         }
 
         return rules.Count;
+    }
+
+    /// <summary>
+    /// Removes the visible rule at <paramref name="cssomIndex"/> of a sheet's list, with the rules nested in it. Those
+    /// stand right behind it: the parser puts them there, and every insert lands before a visible rule or at
+    /// the end (<see cref="ModelIndexOf"/>), so never between them.
+    /// </summary>
+    private static void RemoveRuleAt(List<CssRule> rules, int cssomIndex)
+    {
+        var start = ModelIndexOf(rules, cssomIndex);
+        rules.RemoveRange(start, EndOf(rules, start) - start);
     }
 
     /// <summary>
@@ -186,7 +252,7 @@ internal static partial class StyleSheetBinding
     /// The alternatives are both observable: overwriting the retired index with <c>undefined</c> leaves
     /// it present for <c>in</c> and <c>Object.keys</c>, and rebuilding the list object changes the
     /// identity of a collection the spec says is live. So the operation stays as it was, concentrated
-    /// here — three callers share this one line rather than each keeping a cast of its own — and it goes
+    /// here — its callers share this one line rather than each keeping a cast of its own — and it goes
     /// away the moment JSEAL grows the member.
     /// </para>
     /// </remarks>
@@ -194,15 +260,59 @@ internal static partial class StyleSheetBinding
         Runtime.JsInterop.ToEngineObject(list).GetElements().RemoveAt(index);
 
     /// <summary>
+    /// Has the indices of <paramref name="list"/>, the <c>cssRules</c> of <paramref name="sheet"/>, show what a page sees
+    /// of <paramref name="rules"/> (<see cref="CssomRules"/>). <paramref name="listed"/> are the rules they have shown so far.
+    /// </summary>
+    /// <remarks>
+    /// Only the indices that have another rule now are written, as this runs whenever a page reads <c>cssRules</c> or
+    /// changes them. The page cannot write to them (Chromium), or what it wrote would stay.
+    /// </remarks>
+    internal static void SyncRuleList(
+        IJsRealm realm, JsValue list, List<CssRule> listed, IReadOnlyList<CssRule> rules, JsValue sheet, StyleSheetRuleModel model)
+    {
+        var shown = CssomRules(rules);
+        for (var i = 0; i < shown.Count; i++)
+        {
+            if (i >= listed.Count || !ReferenceEquals(listed[i], shown[i].Rule))
+                realm.DefineIndex(list, (uint)i, model.ObjectFor(shown[i], Build), JsPropertyFlags.Enumerable | JsPropertyFlags.Configurable);
+        }
+
+        for (var i = shown.Count; i < listed.Count; i++)
+            RetireIndex(list, (uint)i);
+
+        listed.Clear();
+        listed.AddRange(shown.Select(static rule => rule.Rule));
+
+        JsValue Build(CssomRule rule) => BuildCssRuleObject(realm, rule, sheet, default, model);
+    }
+
+    /// <summary>
+    /// Builds a <c>CSSRuleList</c> over <paramref name="rules"/> with the members Chromium's has, which are all
+    /// for reading: the list of a style rule's nested rules.
+    /// </summary>
+    private static JsValue BuildReadOnlyCssRuleListObject(IJsRealm realm, List<JsValue> rules)
+    {
+        var cssRuleList = realm.NewObject();
+        for (var i = 0; i < rules.Count; i++)
+            realm.DefineIndex(cssRuleList, (uint)i, rules[i]);
+
+        realm.DefineAccessor(cssRuleList, "length", (in _) => JsValue.Number(rules.Count), null);
+
+        realm.DefineMethod(cssRuleList, "item", 1, (in call) => JsStyleSheetsItem008Core(rules, in call));
+
+        return cssRuleList;
+    }
+
+    /// <summary>
     /// Builds a rule's nested <c>CSSRuleList</c> over <paramref name="rules"/>. <paramref name="ruleFactory"/>
     /// builds the object for a rule a page inserts, from the rule <c>ParseSingleRule</c> parsed its text
     /// into, and answers <see cref="JsValue.Missing"/> for a rule that does not belong in this list; a list
     /// with no factory (an <c>@layer</c> statement's) accepts no inserts.
     /// </summary>
-    private static JsValue BuildCssRuleListObject(IJsRealm realm, List<JsValue> rules, Func<CssRule, JsValue>? ruleFactory = null)
+    private static JsValue BuildCssRuleListObject(IJsRealm realm, List<JsValue> rules, Func<CssomRule, JsValue>? ruleFactory = null)
     {
-        var cssRuleList = realm.NewObject();
-        var lastSyncedCount = 0;
+        var cssRuleList = BuildReadOnlyCssRuleListObject(realm, rules);
+        var lastSyncedCount = rules.Count;
 
         void SyncIndices()
         {
@@ -215,12 +325,6 @@ internal static partial class StyleSheetBinding
             lastSyncedCount = rules.Count;
         }
 
-        SyncIndices();
-
-        realm.DefineAccessor(cssRuleList, "length", (in _) => JsValue.Number(rules.Count), null);
-
-        realm.DefineMethod(cssRuleList, "item", 1, (in call) => JsStyleSheetsItem008Core(rules, in call));
-
         realm.DefineMethod(cssRuleList, "insertRule", 2,
             (in call) => JsStyleSheetsInsertRule009Core(SyncIndices, ruleFactory, rules, in call));
 
@@ -231,26 +335,28 @@ internal static partial class StyleSheetBinding
     }
 
     /// <summary>
-    /// Builds the nested rule objects for a grouping rule from its parsed children, leaving out the ones
-    /// the CSSOM does not show (<see cref="IsCssomVisible"/>) exactly as a sheet's own list does.
+    /// Builds the nested rule objects for a grouping rule from its parsed children, or for a style rule from the
+    /// rules nested in it, leaving out the ones the CSSOM does not show (<see cref="CssomRules"/>) exactly as a
+    /// sheet's own list does.
     /// </summary>
     private static List<JsValue> BuildNestedRuleObjects(IJsRealm realm, IReadOnlyList<CssRule> nested,
         JsValue parentStyleSheet,
         JsValue parentRule,
         StyleSheetRuleModel? model) =>
-        [.. nested.Where(IsCssomVisible).Select(rule => BuildCssRuleObject(realm, rule, parentStyleSheet, parentRule, model))];
+        [.. CssomRules(nested).Select(rule => BuildCssRuleObject(realm, rule, parentStyleSheet, parentRule, model))];
 
     /// <summary>
     /// Keyframe-rule variant of <see cref="BuildNestedRuleObjects"/>: a keyframe is a style rule whose
-    /// selector is the key list, and anything else in a <c>@keyframes</c> block (an <c>@media</c>, say) is
-    /// not a keyframe, so Chromium drops it and so does this.
+    /// selector is the key list, and anything else in a <c>@keyframes</c> block (an <c>@media</c>, say, or a
+    /// rule nested in a keyframe) is not a keyframe, so Chromium drops it and so does this.
     /// </summary>
     private static List<JsValue> BuildNestedKeyframeObjects(
         IJsRealm realm,
         IReadOnlyList<CssRule> nested,
         JsValue parentStyleSheet,
         JsValue parentRule) =>
-        [.. nested.OfType<CssStyleRule>().Select(keyframe => BuildCssKeyframeRuleObject(realm, keyframe, parentStyleSheet, parentRule))];
+        [.. CssomRules(nested).Select(rule => rule.Rule).OfType<CssStyleRule>()
+            .Select(keyframe => BuildCssKeyframeRuleObject(realm, keyframe, parentStyleSheet, parentRule))];
 
     private static JsValue BuildCssKeyframeRuleObject(IJsRealm realm, CssStyleRule keyframe, JsValue parentStyleSheet, JsValue parentRule)
     {

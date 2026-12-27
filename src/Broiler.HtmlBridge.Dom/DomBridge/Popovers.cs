@@ -155,7 +155,7 @@ public sealed partial class DomBridge
     private void InstallPopoverMembers(JsValue target, Dom.Features.JsElementSource element)
     {
         // popover reflects its attribute's state: absent null, empty or "auto" -> "auto", "hint", anything else
-        // -> "manual" (measured); null removes it.
+        // -> "manual" (measured); null and undefined remove it.
         Realm.DefineAccessor(target, "popover",
             (in call) => PopoverStateOf(element(in call, "popover")) switch
             {
@@ -167,7 +167,7 @@ public sealed partial class DomBridge
             (in call) =>
             {
                 var popover = element(in call, "popover");
-                if (call.Length == 0 || call[0].IsNull)
+                if (call.Length == 0 || call[0].IsNullish)
                     RemoveAttr(popover, "popover");
                 else
                     SetAttr(popover, "popover", call.Realm.ToJsString(call[0]));
@@ -298,7 +298,7 @@ public sealed partial class DomBridge
             if (!TryGetAttribute(node, "popovertarget", out var id) || id.Length == 0)
                 return null;
 
-            popover = GetOwningDocument(node).Descendants().OfType<DomElement>()
+            popover = node.GetRootNode().Descendants().OfType<DomElement>()
                 .FirstOrDefault(element => TryGetAttribute(element, "id", out var elementId) && elementId == id);
         }
 
@@ -426,7 +426,7 @@ public sealed partial class DomBridge
             NoteElementStateChange();
 
             // The popover focusing steps: an autofocus element in it takes focus; otherwise focus stays where it was (measured).
-            if (AutofocusDelegateOf(element) is { } control)
+            if (AutofocusDelegateIn(element.Descendants().OfType<DomElement>()) is { } control)
                 FocusElement(control);
 
             if (shouldRestoreFocus && PopoverStateOf(element) != PopoverState.None)
@@ -443,7 +443,8 @@ public sealed partial class DomBridge
     /// <summary>
     /// HTML "hide popover algorithm": the popovers above it closed first, then -- with
     /// <paramref name="fireEvents"/> -- a <c>beforetoggle</c> that cannot be cancelled, it closes and its
-    /// <c>toggle</c> is queued; focus goes back to what had it before its stack showed when it is inside.
+    /// <c>toggle</c> is queued; focus goes back to what had it before its stack showed when it is inside, and the
+    /// page does not scroll to that (measured).
     /// </summary>
     private void HidePopover(DomElement element, bool focusPreviousElement, bool fireEvents, IJsRealm? realm, string method = "hidePopover")
     {
@@ -509,6 +510,7 @@ public sealed partial class DomBridge
             _autoPopovers.Remove(element);
             _hintPopovers.Remove(element);
             _popoverShowings.Remove(element, out var showing);
+            _anchoredPlaces.Remove(element);
 
             // CSS Position §overlay: a popover whose `overlay` is transitioned with allow-discrete stays in the
             // top layer while it animates out, which a still render catches mid-transition -- unless it is
@@ -533,7 +535,7 @@ public sealed partial class DomBridge
             if (focusPreviousElement && showing.PreviouslyFocused is { IsConnected: true } previous &&
                 FocusedElementIn(document) is { } focused && IsInclusiveAncestor(element, focused))
             {
-                FocusElement(previous);
+                FocusElement(previous, preventScroll: true);
             }
         }
         finally
@@ -646,7 +648,7 @@ public sealed partial class DomBridge
     /// <summary>The nearest inclusive ancestor of <paramref name="node"/> that is showing as an auto or a hint popover.</summary>
     private DomElement? NearestInclusiveOpenPopover(DomElement node)
     {
-        for (var current = node; current is not null; current = ParentEl(current))
+        for (var current = node; current is not null; current = FlatParentOf(current))
         {
             if (IsOpenAutoOrHintPopover(current))
                 return current;
@@ -658,7 +660,7 @@ public sealed partial class DomBridge
     /// <summary>The showing auto or hint popover an invoker at or above <paramref name="node"/> targets, the nearest first.</summary>
     private DomElement? NearestInclusiveTargetPopover(DomElement node)
     {
-        for (var current = node; current is not null; current = ParentEl(current))
+        for (var current = node; current is not null; current = FlatParentOf(current))
         {
             if (PopoverTargetElementOf(current) is { } popover && PopoverStateOf(popover) is PopoverState.Auto or PopoverState.Hint &&
                 IsPopoverShowing(popover))
@@ -750,7 +752,7 @@ public sealed partial class DomBridge
 
         foreach (var popover in _showingPopovers.ToList())
         {
-            if (!popover.IsConnected && (ReferenceEquals(popover, removed) || removed is DomElement root && IsInclusiveAncestor(root, popover)))
+            if (!popover.IsConnected && IsInTreeOf(popover, removed))
                 ClosePopover(popover, focusPreviousElement: false, fireEvents: false);
         }
     }
@@ -785,14 +787,6 @@ public sealed partial class DomBridge
         !(_dialogRuntimeStates.TryGetValue(element, out var state) && state.PopoverOpen is { IsSet: true, Value: true }) &&
         !(element.TagName.Equals("dialog", StringComparison.OrdinalIgnoreCase) && HasAttr(element, "open"));
 
-    /// <summary>
-    /// HTML's "autofocus delegate": the first element in <paramref name="element"/> with an <c>autofocus</c>
-    /// attribute that can be focused, or null.
-    /// </summary>
-    private DomElement? AutofocusDelegateOf(DomElement element) =>
-        element.Descendants().OfType<DomElement>()
-            .FirstOrDefault(candidate => HasAttr(candidate, "autofocus") && IsFocusable(candidate));
-
     /// <summary>Forgets every popover and toggle of the document that is going away.</summary>
     private void ResetPopovers()
     {
@@ -800,6 +794,8 @@ public sealed partial class DomBridge
         _autoPopovers.Clear();
         _hintPopovers.Clear();
         _popoverShowings.Clear();
+        _anchoredPlaces.Clear();
+        _drawnAt.Clear();
         _hintStackParents.Clear();
         _documentsShowingPopover.Clear();
         _popoverHideNesting.Clear();

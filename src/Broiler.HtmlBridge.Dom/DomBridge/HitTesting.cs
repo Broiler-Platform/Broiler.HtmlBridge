@@ -21,10 +21,18 @@ public sealed partial class DomBridge
     private DocumentRuntimeState DocumentStateFor(DomNode node) =>
         _documentRuntimeStates.GetValue(node, static _ => new DocumentRuntimeState());
 
-    private IReadOnlyList<DomElement> HitTestDocumentPoint(DomNode docRoot, double x, double y)
+    /// <summary>
+    /// What <paramref name="hitTest"/> answers for a point that a script names in the viewport of the document that
+    /// <paramref name="scope"/> is, or is in, or null where that has no such point. It is given the root element, the
+    /// point in the coordinates of the layout, and how far everything is from where the layout has it.
+    /// </summary>
+    private T? HitTestDocumentPoint<T>(DomNode scope, double x, double y, Func<DomElement, double, double, Shifts, T?> hitTest)
+        where T : class
     {
         if (!double.IsFinite(x) || !double.IsFinite(y))
-            return [];
+            return null;
+
+        var docRoot = scope is DomShadowRoot ? GetOwningDocument(scope) : scope;
 
         // docRoot may be a canonical DomDocument (regime-B) — resolve the
         // documentElement from its element children; only an element docRoot can itself be one.
@@ -33,15 +41,10 @@ public sealed partial class DomBridge
             : ChildElements(docRoot).FirstOrDefault(c => !c.TagName.StartsWith('#'));
 
         if (documentElement == null)
-            return [];
+            return null;
 
         if (!DocumentHasViewport(documentElement))
-            return [];
-
-        var viewportWidth = GetViewportReferenceLength(documentElement, vertical: false);
-        var viewportHeight = GetViewportReferenceLength(documentElement, vertical: true);
-        if (viewportWidth <= 0 || viewportHeight <= 0 || x < 0 || y < 0 || x >= viewportWidth || y >= viewportHeight)
-            return [];
+            return null;
 
         // One geometry pass for the whole walk, not one per element. CollectHitTestMatches asks
         // every element in the tree for its border box, and each of those reads went through
@@ -62,54 +65,106 @@ public sealed partial class DomBridge
         // Nested calls already share the outermost pass, so every inner read now reuses this one
         // snapshot. Wrapping the private method covers both public entries (ISubDocumentHost and
         // IHitTestHost), which delegate here.
-        return WithLayoutGeometryCache<IReadOnlyList<DomElement>>(() =>
+        return WithLayoutGeometryCache(() =>
         {
-            var hits = new List<DomElement>();
-            CollectHitTestMatches(documentElement, x, y, hits);
-            return InPaintOrder(documentElement, hits);
+            var viewport = ViewportOf(documentElement);
+            return x < 0 || y < 0 || x >= viewport.Width || y >= viewport.Height
+                ? null
+                : hitTest(documentElement, viewport.Left + x * viewport.Zoom, viewport.Top + y * viewport.Zoom, Shifts.ForScripts(this));
         });
     }
 
-    private void CollectHitTestMatches(DomElement element, double x, double y, List<DomElement> hits)
+    /// <summary>
+    /// What <c>elementsFromPoint</c> of <paramref name="scope"/>, a document or a shadow root, answers: the
+    /// elements at the point as they are seen from there, topmost first.
+    /// </summary>
+    private IReadOnlyList<DomElement> ElementsAt(DomNode scope, double x, double y) =>
+    [
+        .. (HitTestDocumentPoint(scope, x, y, HitTest) ?? [])
+            .Select(hit => Retarget(hit, scope)).OfType<DomElement>().Distinct(),
+    ];
+
+    /// <summary>
+    /// What <c>elementFromPoint</c> of <paramref name="scope"/> answers: the element that a press at the point goes
+    /// to, as it is seen from there. It is the topmost one, or an area of its map (DomBridge/ImageMaps.cs).
+    /// </summary>
+    private DomElement? ElementAt(DomNode scope, double x, double y) =>
+        HitTestDocumentPoint(scope, x, y, (root, atX, atY, shifts) => TargetAt(HitTest(root, atX, atY, shifts)[0], atX, atY, shifts)) is { } target
+            ? Retarget(target, scope) as DomElement
+            : null;
+
+    /// <summary>
+    /// The elements under <paramref name="root"/> that cover a point, topmost first, those in shadow trees
+    /// included.
+    /// </summary>
+    /// <remarks>
+    /// <b>It went by the children of each element</b>, and so stopped at the host of a shadow tree: whatever of a
+    /// component was pressed, its host was hit, and no button in one could be clicked. It goes by what is drawn
+    /// now. Where the renderer draws the text of a host in place of the slot that shows it, the slot is hit.
+    /// </remarks>
+    /// <param name="shifts">How far everything is from where the layout has it, for whoever asks.</param>
+    private List<DomElement> HitTest(DomElement root, double x, double y, Shifts shifts)
     {
-        for (var i = element.ChildNodes.Count - 1; i >= 0; i--)
+        var hits = new List<DomElement>();
+        CollectHitTestMatches(root, Shown.Visible, goesByItself: false, x, y, shifts, hits);
+
+        // The root is hit where nothing else is, also when it is hidden or takes no pointer events (measured).
+        if (!hits.Contains(root))
+            hits.Add(root);
+
+        hits = InPaintOrder(root, hits);
+        if (SlotOfTextIn(hits[0]) is { } slot && IsElementRenderedForHitTesting(slot) && TakesPointerEvents(slot))
+            hits.Insert(0, slot);
+
+        return hits;
+    }
+
+    /// <param name="around">How the element that <paramref name="element"/> is drawn in is shown.</param>
+    /// <param name="goesByItself">Whether that is in anything that goes somewhere by itself (<see cref="Shifts.MayGoByItself"/>).</param>
+    private void CollectHitTestMatches(DomElement element, Shown around, bool goesByItself, double x, double y, Shifts shifts, List<DomElement> hits)
+    {
+        var shown = ShownIn(around, element);
+        goesByItself |= shifts.MayGoByItself(element);
+        var content = DrawnContentOf(element);
+        for (var i = content.ChildNodes.Count - 1; i >= 0; i--)
         {
             // Only element children are hit-test candidates (skip text/comment).
-            if (ChildAt(element, i) is DomElement child && !child.TagName.StartsWith('#'))
-                CollectHitTestMatches(child, x, y, hits);
+            if (ChildAt(content, i) is DomElement child && !child.TagName.StartsWith('#'))
+                CollectHitTestMatches(child, shown, goesByItself, x, y, shifts, hits);
         }
 
-        if (IsElementHitTestCandidate(element, x, y))
+        if (IsElementHitTestCandidate(element, shown, goesByItself, x, y, shifts))
             hits.Add(element);
     }
 
-
-    private bool IsElementHitTestCandidate(DomElement element, double x, double y)
+    private bool IsElementHitTestCandidate(DomElement element, Shown shown, bool goesByItself, double x, double y, Shifts shifts)
     {
-        if (IsAreaElement(element))
-            return IsImageMapAreaHit(element, x, y);
-
-        if (!IsElementRenderedForHitTesting(element))
+        if (shown != Shown.Visible)
             return false;
 
-        if (IsTableStructuralHitTestOnlyElement(element))
+        // A group draws nothing itself: what is in it is hit, and between that what is behind it (measured).
+        if (IsTableStructuralHitTestOnlyElement(element) || IsSvgGroupElement(element))
             return false;
 
-        var props = GetComputedProps(element);
-        if (string.Equals(props.GetValueOrDefault("pointer-events"), "none", StringComparison.OrdinalIgnoreCase))
+        if (OwnPointerEvents(element) == false)
             return false;
 
-        var rect = GetHitTestRectForElement(element);
-        if (rect.Width <= 0 || rect.Height <= 0)
+        // Every element of the page comes this far with every move of the pointer, and few of them can be at the point.
+        var rect = shifts.AsLargeAsShown(element, GetHitTestRectForElement(element));
+        if (rect.Width <= 0 || rect.Height <= 0 || !goesByItself && !shifts.CanCover(rect, x, y))
             return false;
 
-        if (!IsPointInsideRoundedHitRect(element, rect, x, y))
-            return false;
-
-        return x >= rect.Left && x < rect.Left + rect.Width &&
-               y >= rect.Top && y < rect.Top + rect.Height &&
-               !IsClippedAwayAt(element, x, y);
+        // The two that climb come last, for those that are.
+        var shift = shifts.Of(element);
+        rect = (rect.Left + shift.X, rect.Top + shift.Y, rect.Width, rect.Height);
+        return Covers(rect, x, y) &&
+               IsPointInsideRoundedHitRect(element, rect, x, y) &&
+               !IsClippedAwayAt(element, x, y, shifts) &&
+               TakesPointerEvents(element);
     }
+
+    private static bool Covers((double Left, double Top, double Width, double Height) rect, double x, double y) =>
+        x >= rect.Left && x < rect.Left + rect.Width && y >= rect.Top && y < rect.Top + rect.Height;
 
     /// <summary>How a box's containing block is found, which decides the ancestors whose clips it escapes.</summary>
     private enum ClipEscape
@@ -155,46 +210,107 @@ public sealed partial class DomBridge
     /// the padding box's rectangle.
     /// </para>
     /// </remarks>
-    private bool IsClippedAwayAt(DomElement element, double x, double y)
+    private bool IsClippedAwayAt(DomElement element, double x, double y, Shifts shifts)
     {
-        var escape = ClipEscapeOf(GetComputedProps(element));
-        for (var ancestor = ParentEl(element); ancestor is not null && !IsDocumentElement(ancestor); ancestor = ParentEl(ancestor))
+        foreach (var (box, props) in BoxesAround(element))
         {
-            // GetComputedProps has seeded the user-agent display, so an absent one is the initial inline.
-            var props = GetComputedProps(ancestor);
-            var display = props.GetValueOrDefault("display")?.Trim().ToLowerInvariant() ?? "inline";
-            if (display == "contents")
+            if (IsDocumentElement(box) || !OverflowAppliesTo(box, props))
                 continue;
 
-            var inline = display is "" or "inline";
-            var containsBox = escape switch
-            {
-                ClipEscape.ToPositionedAncestor => EstablishesContainingBlock(props),
-                ClipEscape.ToTransformedAncestor => !inline && CssContainingBlock.CreatedByTransformContainOrWillChange(
-                    props.GetValueOrDefault("transform"),
-                    props.GetValueOrDefault("contain"),
-                    props.GetValueOrDefault("will-change")),
-                _ => true,
-            };
-            if (!containsBox)
-                continue;
-
-            if (!inline && !IsTableTrackDisplay(display) && !IsInsideOverflowClip(ancestor, props, x, y))
+            var shift = shifts.Of(box);
+            if (!IsInsideOverflowClip(box, props, x - shift.X, y - shift.Y, shifts))
                 return true;
-
-            escape = ClipEscapeOf(props);
         }
 
         return false;
     }
 
-    private static ClipEscape ClipEscapeOf(Dictionary<string, string> props) =>
+    /// <summary>
+    /// The boxes <paramref name="element"/> is laid out in, from the inside out, with their styles: those on its
+    /// chain of containing blocks, whose <c>overflow</c> clips and scrolls it. The root element is the last, and
+    /// stands for the viewport -- unless a fixed box is on the way, which the viewport does not scroll.
+    /// </summary>
+    /// <remarks>
+    /// What is in the top layer is laid out in the viewport, whatever is around it: its ancestors neither clip nor
+    /// scroll it (measured).
+    /// </remarks>
+    private IEnumerable<(DomElement Box, Dictionary<string, string> Props)> BoxesAround(DomElement element)
+    {
+        var inTopLayer = IsInTopLayer(element);
+        var escape = ClipEscapeOf(element, GetComputedProps(element));
+        for (var ancestor = DrawnParentOf(element); ancestor is not null; ancestor = DrawnParentOf(ancestor))
+        {
+            var props = GetComputedProps(ancestor);
+            if (IsDocumentElement(ancestor))
+            {
+                if (escape != ClipEscape.ToTransformedAncestor)
+                    yield return (ancestor, props);
+                yield break;
+            }
+
+            var display = DisplayOf(props);
+            if (inTopLayer || display == "contents")
+                continue;
+
+            var inline = display is "" or "inline";
+            var containsBox = escape switch
+            {
+                ClipEscape.ToPositionedAncestor => EstablishesContainingBlock(props) || ClipEscapeOf(ancestor, props) != ClipEscape.None,
+                ClipEscape.ToTransformedAncestor => !inline && ContainsFixedBoxes(props),
+                _ => true,
+            };
+            if (!containsBox)
+                continue;
+
+            yield return (ancestor, props);
+
+            inTopLayer = IsInTopLayer(ancestor);
+            escape = ClipEscapeOf(ancestor, props);
+        }
+    }
+
+    /// <summary>Whether what is fixed is so in an element with <paramref name="props"/>, and not in the window.</summary>
+    private static bool ContainsFixedBoxes(Dictionary<string, string> props) => CssContainingBlock.CreatedByTransformContainOrWillChange(
+        props.GetValueOrDefault("transform"),
+        props.GetValueOrDefault("contain"),
+        props.GetValueOrDefault("will-change"));
+
+    /// <summary>
+    /// What <paramref name="element"/> escapes by its <c>position</c>. The bridge's styles leave out what the user
+    /// agent's sheet gives it: a dialog is absolute, and what is in the top layer fixed, where nothing is in the
+    /// flow whatever <c>position</c> it asks for (CSS Position 4 §3.1).
+    /// </summary>
+    private ClipEscape ClipEscapeOf(DomElement element, Dictionary<string, string> props) =>
         props.GetValueOrDefault("position")?.Trim().ToLowerInvariant() switch
         {
             "absolute" => ClipEscape.ToPositionedAncestor,
             "fixed" => ClipEscape.ToTransformedAncestor,
-            _ => ClipEscape.None,
+            null or "" when IsInTopLayer(element) => ClipEscape.ToTransformedAncestor,
+            null or "" when element.TagName.Equals("dialog", StringComparison.OrdinalIgnoreCase) => ClipEscape.ToPositionedAncestor,
+            _ => IsInTopLayer(element) ? ClipEscape.ToPositionedAncestor : ClipEscape.None,
         };
+
+    /// <summary>The <c>display</c> of <paramref name="props"/>. <c>GetComputedProps</c> has seeded the user agent's, so an absent one is the initial <c>inline</c>.</summary>
+    private static string DisplayOf(Dictionary<string, string> props) =>
+        props.GetValueOrDefault("display")?.Trim().ToLowerInvariant() ?? "inline";
+
+    /// <summary>Whether <paramref name="element"/> is a box that <c>overflow</c> applies to: no inline box, and no row or column of a table.</summary>
+    private bool OverflowAppliesTo(DomElement element, Dictionary<string, string> props) =>
+        DisplayOf(props) is var display && !IsTableTrackDisplay(display) &&
+        (display is not ("" or "inline") || IsMadeABlock(element, props));
+
+    /// <summary>
+    /// Whether where <paramref name="element"/> is laid out makes a block of it, whatever its <c>display</c>: out of
+    /// the flow, floated, or as an item of a flex or grid box (CSS Display 3 §2.7).
+    /// </summary>
+    private bool IsMadeABlock(DomElement element, Dictionary<string, string> props) =>
+        ClipEscapeOf(element, props) != ClipEscape.None ||
+        props.GetValueOrDefault("float")?.Trim().ToLowerInvariant() is "left" or "right" ||
+        DrawnParentOf(element) is { } parent && LaysOutItems(GetComputedProps(parent));
+
+    /// <summary>Whether a box with <paramref name="props"/> lays out its children as the items of a flex or grid box.</summary>
+    private static bool LaysOutItems(Dictionary<string, string> props) =>
+        DisplayOf(props) is "flex" or "inline-flex" or "grid" or "inline-grid";
 
     private static bool IsTableTrackDisplay(string display) =>
         display is "table-row" or "table-row-group" or "table-header-group" or "table-footer-group" or "table-column" or "table-column-group";
@@ -203,35 +319,37 @@ public sealed partial class DomBridge
     /// Whether (<paramref name="x"/>, <paramref name="y"/>) is inside what <paramref name="ancestor"/> shows of
     /// its content: on each axis its overflow clips, inside its padding box as it is drawn.
     /// </summary>
-    private bool IsInsideOverflowClip(DomElement ancestor, Dictionary<string, string> props, double x, double y)
+    private bool IsInsideOverflowClip(DomElement ancestor, Dictionary<string, string> props, double x, double y, Shifts shifts)
     {
-        var (clipsX, clipsY) = OverflowClipAxes(props);
+        var (clipsX, clipsY) = OverflowClipAxes(ancestor, props);
         if (!clipsX && !clipsY)
             return true;
 
-        // The body's overflow went to the viewport, whose bounds the hit test already keeps to.
-        if (ancestor.TagName.Equals("body", StringComparison.OrdinalIgnoreCase) &&
-            ParentEl(ancestor) is { } root && IsDocumentElement(root) &&
-            OverflowClipAxes(GetComputedProps(root)) is (false, false))
-        {
+        // The hit test already keeps to the bounds of the viewport.
+        if (IsOverflowOfViewport(ancestor))
             return true;
-        }
 
         if (!TryGetSharedLayoutGeometry(ancestor, out var geometry))
             return true;
 
         var padding = geometry.PaddingBox;
-        var (left, top, width, height) = ApplyTransformChain(ancestor, (padding.Left, padding.Top, padding.Width, padding.Height));
+        var (_, _, across, down) = shifts.AsLargeAsShown(ancestor, (0, 0, geometry.BorderBox.Width, geometry.BorderBox.Height));
+        var (left, top, width, height) = ApplyTransformChain(ancestor,
+            (padding.Left, padding.Top, padding.Width + across - geometry.BorderBox.Width, padding.Height + down - geometry.BorderBox.Height));
         return (!clipsX || x >= left && x < left + width) &&
                (!clipsY || y >= top && y < top + height);
     }
 
+    /// <summary>Whether the <c>overflow</c> of <paramref name="element"/> went to the viewport: it is the body, and the root has none of its own (CSS Overflow 3 §3.3).</summary>
+    private bool IsOverflowOfViewport(DomElement element) =>
+        ParentEl(element) is { } root && IsDocumentElement(root) && IsViewportBodyElement(element, root) &&
+        OverflowClipAxes(root, GetComputedProps(root)) is (false, false);
+
     /// <summary>
-    /// The axes <paramref name="props"/>' overflow clips: each whose <c>overflow</c> is not <c>visible</c>,
-    /// and both when paint is contained. <c>visible</c> beside a value other than <c>visible</c> or
-    /// <c>clip</c> computes to <c>auto</c> (CSS Overflow 3 §3.1), so it clips too.
+    /// The axes on which <paramref name="element"/> cuts off what is in it: each whose <c>overflow</c> is not
+    /// <c>visible</c>, and both when paint is contained.
     /// </summary>
-    private static (bool X, bool Y) OverflowClipAxes(Dictionary<string, string> props)
+    private (bool X, bool Y) OverflowClipAxes(DomElement element, Dictionary<string, string> props)
     {
         var contain = props.GetValueOrDefault("contain") ?? string.Empty;
         if (contain.Contains("paint", StringComparison.OrdinalIgnoreCase) ||
@@ -241,19 +359,58 @@ public sealed partial class DomBridge
             return (true, true);
         }
 
-        var overflowX = OverflowKeyword(GetOverflowAxisValue(props, vertical: false));
-        var overflowY = OverflowKeyword(GetOverflowAxisValue(props, vertical: true));
-        return (overflowX != "visible" || overflowY is not ("visible" or "clip"),
-                overflowY != "visible" || overflowX is not ("visible" or "clip"));
-
-        static string OverflowKeyword(string? value) =>
-            string.IsNullOrWhiteSpace(value) ? "visible" : value.Trim().ToLowerInvariant();
+        var (x, y) = UsedOverflowOf(element, props);
+        return (x != "visible", y != "visible");
     }
+
+    /// <summary>
+    /// The <c>overflow</c> of <paramref name="element"/> on each axis as Chromium computes it. Whether a box clips,
+    /// whether it scrolls, what it lets out of it and what <c>getComputedStyle()</c> says of it all go by this.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <c>visible</c> beside an axis that scrolls is <c>auto</c>, so <c>overflow-x: hidden</c> alone makes a box that
+    /// scrolls down as well (CSS Overflow 3 §3.1). <c>clip</c> stays <c>clip</c> there: the box scrolls on the other
+    /// axis alone (measured; the specification has it <c>hidden</c>).
+    /// </para>
+    /// <para>
+    /// The style engine leaves this to the bridge, as its styles have nothing of the user agent's sheet, which counts
+    /// on an axis the page says nothing of: a modal dialog, a popover and a text area are <c>auto</c>, and a list box
+    /// is <c>scroll</c> on the axis its rows follow each other on and <c>hidden</c> on the other. A text area is never
+    /// <c>visible</c>, even where the page says so (measured).
+    /// </para>
+    /// <para>
+    /// A table does not scroll. It is <c>hidden</c> when that is what it has on both axes, and <c>visible</c> with
+    /// anything else that would make it scroll on one (measured).
+    /// </para>
+    /// </remarks>
+    private (string X, string Y) UsedOverflowOf(DomElement element, Dictionary<string, string> props)
+    {
+        var isTextArea = element.TagName.Equals("textarea", StringComparison.OrdinalIgnoreCase);
+        var (defaultX, defaultY) =
+            isTextArea || HasAttr(element, "popover") || IsModalDialog(element) ? ("auto", "auto")
+            : !IsSelectListBox(element) ? ("visible", "visible")
+            : CssWritingMode.IsVertical(props.GetValueOrDefault("writing-mode")) ? ("scroll", "hidden")
+            : ("hidden", "scroll");
+
+        var x = Keyword(GetOverflowAxisValue(props, vertical: false), defaultX);
+        var y = Keyword(GetOverflowAxisValue(props, vertical: true), defaultY);
+        if (DisplayOf(props) is "table" or "inline-table" && (Scrolls(x) || Scrolls(y)))
+            return (x, y) is ("hidden", "hidden") ? (x, y) : ("visible", "visible");
+
+        return (x == "visible" && (isTextArea || Scrolls(y)) ? "auto" : x, y == "visible" && (isTextArea || Scrolls(x)) ? "auto" : y);
+
+        static string Keyword(string? declared, string byDefault) =>
+            string.IsNullOrWhiteSpace(declared) ? byDefault : declared.Trim().ToLowerInvariant();
+    }
+
+    /// <summary>Whether a box with <paramref name="overflow"/> on an axis scrolls there: by the user, or by a script alone when it is <c>hidden</c>.</summary>
+    private static bool Scrolls(string overflow) => overflow is "hidden" or "scroll" or "auto";
 
     private (double Left, double Top, double Width, double Height) GetHitTestRectForElement(DomElement element)
     {
         if (IsDocumentElement(element))
-            return GetBoundingClientRectForDomElement(element, isRoot: true);
+            return ViewportRectOf(element);
 
         if (TryGetListItemMarkerHitTestRect(element, out var listItemRect))
             return listItemRect;
@@ -277,8 +434,7 @@ public sealed partial class DomBridge
             return svgTextChildrenRect;
         }
 
-        var rect = GetBoundingClientRectForDomElement(element, isRoot: false);
-        return rect;
+        return DocumentRectOf(element);
     }
 
     private bool TryGetListItemMarkerHitTestRect(DomElement element,
@@ -289,7 +445,7 @@ public sealed partial class DomBridge
         if (!IsOutsideListItemMarkerCandidate(element, props))
             return false;
 
-        var (Left, Top, Width, Height) = GetBoundingClientRectForDomElement(element, isRoot: false);
+        var (Left, Top, Width, Height) = DocumentRectOf(element);
         if (Width <= 0 || Height <= 0)
             return false;
 
@@ -304,8 +460,7 @@ public sealed partial class DomBridge
             return true;
         }
 
-        var isRtl = string.Equals(props.GetValueOrDefault("direction"), "rtl", StringComparison.OrdinalIgnoreCase);
-        rect = isRtl ? (Left, Top, Width + markerExtent, Height)
+        rect = IsRightToLeft(element) ? (Left, Top, Width + markerExtent, Height)
             : (Left - markerExtent, Top, Width + markerExtent, Height);
         return true;
     }
@@ -323,94 +478,6 @@ public sealed partial class DomBridge
                 : fontSize;
 
         return Math.Min(40, markerCore + 8);
-    }
-
-    private bool IsImageMapAreaHit(DomElement area, double x, double y)
-    {
-        var image = FindAssociatedImageMapImage(area);
-        if (image == null)
-            return false;
-
-        var imageRect = GetBoundingClientRectForDomElement(image, isRoot: false);
-        if (imageRect.Width <= 0 || imageRect.Height <= 0)
-            return false;
-
-        var localX = x - imageRect.Left;
-        var localY = y - imageRect.Top;
-        if (localX < 0 || localY < 0 || localX >= imageRect.Width || localY >= imageRect.Height)
-            return false;
-
-        var (ScaleX, ScaleY) = GetImageMapCoordinateScale(image, imageRect);
-        var scaledX = ScaleX > 0 ? localX / ScaleX : localX;
-        var scaledY = ScaleY > 0 ? localY / ScaleY : localY;
-        return IsPointInsideAreaShape(area, scaledX, scaledY);
-    }
-
-    private DomElement? FindAssociatedImageMapImage(DomElement area)
-    {
-        var map = ParentEl(area);
-        if (map == null || !string.Equals(map.TagName, "map", StringComparison.OrdinalIgnoreCase))
-            return null;
-
-        var mapName = GetAttr(map, "name");
-        if (string.IsNullOrWhiteSpace(mapName))
-            mapName = GetAttr(map, "id");
-        if (string.IsNullOrWhiteSpace(mapName))
-            return null;
-
-        var expectedUseMap = "#" + mapName.Trim();
-        foreach (var candidate in EnumerateDomDescendants(GetOwningDocumentElement(area)))
-        {
-            if (!string.Equals(candidate.TagName, "img", StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            var useMap = GetAttr(candidate, "usemap")?.Trim();
-            if (string.Equals(useMap, expectedUseMap, StringComparison.OrdinalIgnoreCase))
-                return candidate;
-        }
-
-        return null;
-    }
-
-    private IEnumerable<DomElement> EnumerateDomDescendants(DomElement root)
-    {
-        foreach (var child in ChildElements(root))
-        {
-            if (child.TagName.StartsWith('#'))
-                continue;
-
-            yield return child;
-            foreach (var descendant in EnumerateDomDescendants(child))
-                yield return descendant;
-        }
-    }
-
-    private (double ScaleX, double ScaleY) GetImageMapCoordinateScale(
-        DomElement image,
-        (double Left, double Top, double Width, double Height) imageRect)
-    {
-        var widthBasis = ParsePositiveDouble(GetAttr(image, "width"));
-        var heightBasis = ParsePositiveDouble(GetAttr(image, "height"));
-
-        return (
-            widthBasis > 0 ? imageRect.Width / widthBasis : 1,
-            heightBasis > 0 ? imageRect.Height / heightBasis : 1);
-    }
-
-    private bool IsPointInsideAreaShape(DomElement area, double x, double y)
-    {
-        var shape = GetAttr(area, "shape")?.Trim().ToLowerInvariant();
-        if (string.IsNullOrEmpty(shape))
-            shape = "rect";
-
-        var coords = ParseAreaCoords(GetAttr(area, "coords"));
-        return shape switch
-        {
-            "default" => true,
-            "circle" => coords.Count >= 3 && IsPointInsideCircleArea(coords, x, y),
-            "poly" or "polygon" => coords.Count >= 6 && IsPointInsidePolygonArea(coords, x, y),
-            _ => coords.Count >= 4 && IsPointInsideRectArea(coords, x, y)
-        };
     }
 
     private bool IsPointInsideRoundedHitRect(DomElement element,
@@ -467,28 +534,107 @@ public sealed partial class DomBridge
         return ParseCssLengthToPixelsWithViewport(firstToken, element, percentageBasis: Math.Min(width, height));
     }
 
+    /// <summary>How an element is shown, which what is drawn in it takes on.</summary>
+    private enum Shown
+    {
+        /// <summary>Not at all, for a <c>display: none</c> or a closed details, on it or around it. Nothing in it is shown either.</summary>
+        No,
+
+        /// <summary>It is <c>visibility: hidden</c> or <c>collapse</c>, and what is in it is too, unless it is made visible itself.</summary>
+        Hidden,
+
+        Visible,
+    }
+
+    /// <summary>How <paramref name="element"/> is shown in something that is shown as <paramref name="around"/> says.</summary>
+    /// <remarks>
+    /// <b>Anything hidden around an element hid it</b>, also when it is made visible itself. Chromium hits and
+    /// focuses such an element (measured): <c>visibility</c> is inherited, and its own value is what counts.
+    /// </remarks>
+    private Shown ShownIn(Shown around, DomElement element)
+    {
+        if (around == Shown.No || IsHiddenByDetails(element))
+            return Shown.No;
+
+        var props = GetComputedProps(element);
+        if (string.Equals(props.GetValueOrDefault("display"), "none", StringComparison.OrdinalIgnoreCase))
+            return Shown.No;
+
+        return props.GetValueOrDefault("visibility")?.Trim().ToLowerInvariant() switch
+        {
+            "hidden" or "collapse" => Shown.Hidden,
+
+            // GetComputedProps looks for what is inherited up to the root of the element's own tree. In a shadow
+            // tree it says `visible` for an `inherit` when nothing in there is set, however the host is.
+            "visible" when around == Shown.Visible ||
+                           DeclaredValueOf(element, "visibility") is not (null or "inherit" or "unset" or "revert" or "revert-layer") => Shown.Visible,
+            _ => around,
+        };
+    }
+
+    /// <summary>Whether <paramref name="element"/> is displayed, with all that it is drawn in, and is visible.</summary>
     private bool IsElementRenderedForHitTesting(DomElement element)
     {
-        for (var current = element; current != null; current = ParentEl(current))
+        var path = new Stack<DomElement>();
+        for (var current = element; current is not null; current = DrawnParentOf(current))
+            path.Push(current);
+
+        var shown = Shown.Visible;
+        foreach (var current in path)
+            shown = ShownIn(shown, current);
+
+        return shown == Shown.Visible;
+    }
+
+    /// <summary>
+    /// Whether the <c>pointer-events</c> of <paramref name="element"/> let it be hit: its own, or else those of the
+    /// nearest element it is drawn in that has some.
+    /// </summary>
+    /// <remarks>
+    /// <b>Only its own counted.</b> What is in an element with <c>pointer-events: none</c> was hit, where Chromium
+    /// hits what is behind it (measured): the property is inherited.
+    /// </remarks>
+    private bool TakesPointerEvents(DomElement element)
+    {
+        var inheriting = new List<DomElement>();
+        for (var current = element; current is not null; current = DrawnParentOf(current))
         {
-            if (current.TagName.StartsWith('#'))
-                continue;
+            // GetComputedProps has nothing for an `initial`, as if nothing was set, and that is `auto` again.
+            if (OwnPointerEvents(current) is { } takes)
+                return takes || inheriting.Exists(inner => DeclaredValueOf(inner, "pointer-events") == "initial");
 
-            var props = GetComputedProps(current);
-            var display = props.GetValueOrDefault("display");
-            if (string.Equals(display, "none", StringComparison.OrdinalIgnoreCase))
-                return false;
-
-            var visibility = props.GetValueOrDefault("visibility");
-            if (string.Equals(visibility, "hidden", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(visibility, "collapse", StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
+            inheriting.Add(current);
         }
 
         return true;
     }
+
+    /// <summary>
+    /// Whether <paramref name="element"/> can be hit by the <c>pointer-events</c> it is given itself, which in SVG an
+    /// attribute can do; null when it is given none that are valid, and inherits them.
+    /// </summary>
+    private bool? OwnPointerEvents(DomElement element)
+    {
+        var value = GetComputedProps(element).GetValueOrDefault("pointer-events") ??
+                    (element.NamespaceUri == DomNamespaces.Svg ? GetAttr(element, "pointer-events") : null);
+        return value?.Trim().ToLowerInvariant() switch
+        {
+            "none" => false,
+            "auto" or "all" or "visible" or "visiblepainted" or "visiblefill" or "visiblestroke" or
+                "painted" or "fill" or "stroke" or "bounding-box" => true,
+            _ => null,
+        };
+    }
+
+    /// <summary>
+    /// What <paramref name="element"/> itself is given for <paramref name="property"/>, as it is written: by its
+    /// <c>style</c>, or else by a style sheet, or null.
+    /// </summary>
+    private string? DeclaredValueOf(DomElement element, string property) =>
+        InlineStyleForRead(element).TryGetValue(property, out var value) ||
+        CollectMatchedRuleProperties(element).TryGetValue(property, out value)
+            ? CssPriority.Strip(value).ToLowerInvariant()
+            : null;
 
     private bool DocumentHasViewport(DomElement documentElement)
     {

@@ -44,6 +44,12 @@ internal sealed class InlineStyleRuntimeState
     public Dictionary<string, JsValue> InlineEventHandlers { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
+    /// The events whose handler above is passive, or null for none, as on nearly every element: a script set it where
+    /// a listener would have been (<c>EventListenerBinding.IsPassiveByDefault</c>).
+    /// </summary>
+    public HashSet<string>? PassiveEventHandlers { get; set; }
+
+    /// <summary>
     /// Inline-style property names last written through the JS <c>element.style</c> /
     /// <c>setAttribute("style", …)</c> path, tracked so serialization and computed-style
     /// invalidation preserve author-set intent. Relocated off the <c>Broiler.Dom.DomElement</c> facade —
@@ -91,8 +97,8 @@ internal sealed class InlineStyleRuntimeState
 
 internal sealed class ScrollRuntimeState
 {
-    // affectsLayout: false — a scroll offset never reaches the renderer, so writing one leaves a
-    // retained geometry snapshot valid. See the RuntimeValue<T> parameter docs below.
+    // affectsLayout: false — a scroll offset is in no layout a geometry snapshot is made from, so writing one
+    // leaves a retained snapshot valid. See the RuntimeValue<T> parameter docs below.
     public RuntimeValue<double> Left { get; } = new(affectsLayout: false);
     public RuntimeValue<double> Top { get; } = new(affectsLayout: false);
 
@@ -136,6 +142,11 @@ internal sealed class DialogRuntimeState
     }
 }
 
+/// <summary>
+/// What is known of the style sheet that an element has, with the little that is about the element itself. An element that gets
+/// another sheet gets another one of these (<see cref="ForNextSheet"/>). The old one stays with the sheet, which a script may
+/// still have.
+/// </summary>
 internal sealed class StyleSheetRuntimeState
 {
     public RuntimeValue<string> FetchedCss { get; } = new();
@@ -194,14 +205,13 @@ internal sealed class StyleSheetRuntimeState
     }
 
     /// <summary>
-    /// The script-set CSSOM <c>disabled</c> flag (<c>CSSStyleSheet.disabled</c>), or
-    /// <c>null</c> when script has not set it. When <c>null</c> the effective disabled
-    /// state falls back to the element's <c>disabled</c> content attribute (only a
-    /// <c>&lt;link&gt;</c> has one). A disabled sheet neither applies to the cascade nor,
-    /// for a <c>&lt;link&gt;</c>, appears in <c>document.styleSheets</c> — CSSOM §2.3 /
-    /// HTML §4.2.4 (<c>&lt;link disabled&gt;</c>).
+    /// The CSSOM <c>disabled</c> flag of the element's sheet, which a script sets with
+    /// <c>CSSStyleSheet.disabled</c> or <c>HTMLStyleElement.disabled</c>. A sheet with it does not
+    /// apply to the cascade, and stays in <c>document.styleSheets</c> — CSSOM §2.3. It goes with the
+    /// sheet: the next one that the element has is without it. The <c>disabled</c> content attribute of
+    /// a <c>&lt;link&gt;</c> is another thing. With that the link has no sheet (HTML §4.2.4).
     /// </summary>
-    public bool? DisabledOverride
+    public bool DisabledFlag
     {
         get;
         // Disabling a sheet removes its rules from the cascade — a layout input, and one no DOM
@@ -210,20 +220,32 @@ internal sealed class StyleSheetRuntimeState
     }
 
     /// <summary>
-    /// The <c>href</c> this <c>&lt;link rel="stylesheet"&gt;</c> last dispatched its
-    /// <c>load</c>/<c>error</c> event for, or <c>null</c> if it never has. HTML §4.2.4 fires the
-    /// event once per fetch, so pointing the link at a *different* sheet must fire again — keying on
-    /// the href rather than a bare bool is what makes a re-point observable while a repeated
-    /// insertion or a second write of the same value stays silent.
+    /// Whether a script has taken the <c>disabled</c> attribute off this <c>&lt;link&gt;</c>, which turns its sheet on
+    /// whatever set of sheets it is in (HTML §4.2.4, "explicitly enabled").
     /// </summary>
-    public string? LoadEventFiredForHref { get; set; }
+    public bool IsEnabledByScript { get; set; }
+
+    /// <summary>
+    /// Whether this <c>&lt;link&gt;</c> has had the <c>load</c> or <c>error</c> of its sheet (DomBridge/LinkLoads.cs).
+    /// That of the next one is to come again.
+    /// </summary>
+    public bool IsLoadTold { get; set; }
+
+    /// <summary>
+    /// The state for the next sheet that the element has: all that is about the element, and nothing of this sheet.
+    /// </summary>
+    public StyleSheetRuntimeState ForNextSheet() => new()
+    {
+        ParserHeadHref = ParserHeadHref,
+        IsEnabledByScript = IsEnabledByScript,
+    };
 
     // The rule list is deep-copied (a fresh List) so the clone's insertRule/deleteRule do not
     // mutate the source sheet; the source text / mutated flag are copied verbatim. The
-    // script-set DisabledOverride is deliberately NOT copied: a clone re-derives its disabled
-    // state from its own `disabled` content attribute (HTMLLinkElement-disabled: the
-    // "explicitly enabled" state does not persist on clones). LoadEventFiredForHref is likewise
-    // not copied — a clone has not fetched anything and so has not fired.
+    // script-set DisabledFlag is deliberately NOT copied: a clone re-derives its disabled
+    // state from its own `disabled` content attribute. Nor is IsEnabledByScript
+    // (HTMLLinkElement-disabled: the "explicitly enabled" state does not persist on clones).
+    // IsLoadTold is likewise not copied — a clone has not fetched anything and so has not been told.
     public void CopyTo(StyleSheetRuntimeState target)
     {
         FetchedCss.CopyTo(target.FetchedCss);
@@ -309,10 +331,11 @@ internal static class BridgeRuntimeStateEpoch
 /// retained geometry snapshot. True for every slot except scroll offsets: the bridge keeps those in
 /// its own <c>_scrollRuntimeStates</c> table, which is not part of the projected
 /// <see cref="DomDocument"/> handed to <c>ILayoutView.GetGeometry</c> — no attribute, inline-style
-/// declaration or serialized text carries them — so the renderer never sees a scroll offset and its
-/// box geometry cannot depend on one. (The reader that does consult scroll state, the bridge-side
-/// anchor resolver, is off the snapshot path since the Phase-5 endgame moved anchor placement into
-/// the engine's native pass; see <c>ComputeUnzoomedLayoutRect</c>.) Excluding them is what lets a
+/// declaration or serialized text of that one carries them, only those of a projection a host draws
+/// (DomBridge/Serialization.Scrolling.cs) — so box geometry cannot depend on one, and what reads it
+/// shifts things by them (DomBridge/ScrolledPositions.cs). (The reader that does consult scroll state, the
+/// bridge-side anchor resolver, places the boxes of a snapshot as if nothing were scrolled; see
+/// <c>DomBridge.ScrolledAway</c>.) Excluding them is what lets a
 /// loop of <c>scrollTop</c>/<c>scrollLeft</c> writes reuse one layout instead of forcing one per
 /// write — the shape behind WPT issue #1682's twenty <c>css/css-overflow</c> timeouts.
 /// </param>

@@ -26,14 +26,16 @@ public sealed partial class DomBridge
     /// </summary>
     public void ResolveAnimationSnapshots()
     {
+        if (DocumentElement is not { } root) return;
+
         // 1. Collect @keyframes definitions from <style> elements.
         var keyframesMap = new Dictionary<string, List<KeyframeEntry>>(StringComparer.Ordinal);
-        CollectKeyframes(DocumentElement, keyframesMap);
+        CollectKeyframes(root, keyframesMap);
 
         if (keyframesMap.Count == 0) return;
 
         // 2. Walk all elements and resolve animations.
-        ResolveAnimationsOnTree(DocumentElement, keyframesMap);
+        ResolveAnimationsOnTree(root, keyframesMap);
     }
 
     // -----------------------------------------------------------------
@@ -154,7 +156,7 @@ public sealed partial class DomBridge
                     // pseudo-class the specs define but the matcher does not model, and any
                     // vendor-prefixed one, matches every element so the cascade over-applies a rule
                     // rather than dropping it. That trade does not survive the journey here: this
-                    // caller bakes `animation` declarations into elements, so `:read-only`
+                    // caller bakes `animation` declarations into elements, so `:defined`
                     // over-applied is one keyframe animation playing on the whole document.
                     // `TryMatch` reports whether the answer is one the matcher can stand behind, and
                     // a guess is read as no match — the safer error for this use, and the one the

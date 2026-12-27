@@ -98,7 +98,7 @@ public sealed partial class DomBridge
         foreach (var shadowRoot in GetDescendantShadowRoots(root))
         {
             var host = shadowRoot.Host;
-            if (host == null || ShadowTreeHasSlot(shadowRoot))
+            if (host == null || HasSlot(shadowRoot))
                 continue;
 
             foreach (var child in host.ChildNodes.ToArray())
@@ -114,7 +114,7 @@ public sealed partial class DomBridge
     private void UnwrapShadowRootsForRender(DomElement root)
     {
         var shadowRoots = GetDescendantShadowRoots(root)
-            .Where(e => !ShadowTreeHasSlot(e))
+            .Where(e => !HasSlot(e))
             .ToList();
 
         shadowRoots.Reverse();
@@ -130,20 +130,6 @@ public sealed partial class DomBridge
                 host.AppendChild(child);
             }
         }
-    }
-
-    /// <summary>
-    /// Whether <paramref name="shadowRoot"/>'s tree contains a <c>&lt;slot&gt;</c>.
-    /// </summary>
-    private static bool ShadowTreeHasSlot(DomNode shadowRoot)
-    {
-        foreach (var child in shadowRoot.Descendants().OfType<DomElement>())
-        {
-            if (child.TagName.Equals("slot", StringComparison.OrdinalIgnoreCase))
-                return true;
-        }
-
-        return false;
     }
 }
 
@@ -377,11 +363,11 @@ public sealed partial class DomBridge
 /// </list>
 /// <para>
 /// <b>Why a twin sheet rather than rewriting the author's rule in place.</b> The author's
-/// <c>::part(</c> text is load-bearing elsewhere: <c>AppendOuterPartRules</c> scans for it to lift
-/// those rules into a shadow tree's computed-style scope, which is how <c>getComputedStyle</c> — and
-/// so a view transition looking for <c>view-transition-name</c> — sees them at all. Rewriting the
-/// text away silently broke that path (<c>Outer_Part_Rules_Reach_Into_The_Shadow_Tree</c> caught it).
-/// Adding a sheet leaves every author selector exactly as written.
+/// <c>::part(</c> text is load-bearing elsewhere: the style engine applies it to the parts of each
+/// component, which is how <c>getComputedStyle</c> — and so a view transition looking for
+/// <c>view-transition-name</c> — sees those rules at all. Rewriting the text away silently broke that
+/// path (<c>Outer_Part_Rules_Reach_Into_The_Shadow_Tree</c> caught it). Adding a sheet leaves every
+/// author selector exactly as written.
 /// </para>
 /// <para>
 /// <b>Two deliberate approximations.</b> The descendant combinator is looser than the spec's "part
@@ -412,7 +398,7 @@ public sealed partial class DomBridge
 
         var rules = new List<string>();
         foreach (var style in styles)
-            CollectPartRuleTwins(GetStyleElementCssText(style), rules, ShadowPartAttr, prefixlessOnly: false);
+            CollectPartRuleTwins(GetStyleElementCssText(style), rules);
 
         if (rules.Count == 0)
             return;

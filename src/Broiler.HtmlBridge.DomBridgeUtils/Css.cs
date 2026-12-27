@@ -29,6 +29,19 @@ public static partial class DomBridgeUtils
     }
 
     /// <summary>
+    /// The element <paramref name="el"/> is styled under: the topmost one of its document, out of every
+    /// shadow tree it is in, whose hosts it inherits from. For an element in no document it is the topmost
+    /// one of what it is in.
+    /// </summary>
+    internal static DomElement GetStyleRootFor(DomElement el)
+    {
+        var root = GetDocumentRootFor(el);
+        while (root.ParentNode is DomShadowRoot { Host: { } host })
+            root = GetDocumentRootFor(host);
+        return root;
+    }
+
+    /// <summary>
     /// Snapshots an element's children in a way that tolerates concurrent DOM
     /// mutation (parallel WPT rendering, JS-driven tree edits, or a lazy
     /// sub-document root materialising during the walk).
@@ -47,7 +60,7 @@ public static partial class DomBridgeUtils
     /// caught.
     /// Retry a bounded number of times, then fall back to a tolerant index walk.
     /// </remarks>
-    internal static List<DomElement> SnapshotChildren(DomElement root)
+    internal static List<DomElement> SnapshotChildren(DomNode root)
     {
         for (var attempt = 0; attempt < 4; attempt++)
         {
@@ -88,7 +101,9 @@ public static partial class DomBridgeUtils
         return snapshot;
     }
 
-    internal static bool IsSelectListBox(DomElement element) => GetSelectVisibleRowCount(element) > 1;
+    // A size is an input's and a <font>'s too, and multiple a file input's: neither is a list box.
+    internal static bool IsSelectListBox(DomElement element) =>
+        element.TagName.Equals("select", StringComparison.OrdinalIgnoreCase) && GetSelectVisibleRowCount(element) > 1;
 
     private static int GetSelectVisibleRowCount(DomElement element)
     {
@@ -127,14 +142,31 @@ public static partial class DomBridgeUtils
 
     internal static void ApplyUserAgentPropertyDefaults(Dictionary<string, string> computed, DomElement element)
     {
-        if (CssUserAgentDefaults.PropertyValues.TryGetValue(element.TagName, out var props))
+        if (UserAgentPropertyDefaultsOf(element) is not { } props)
+            return;
+
+        foreach (var (prop, val) in props)
         {
-            foreach (var (prop, val) in props)
-            {
-                if (!computed.ContainsKey(prop))
-                    computed[prop] = val;
-            }
+            if (!computed.ContainsKey(prop))
+                computed[prop] = val;
         }
+    }
+
+    /// <summary>
+    /// What the user-agent stylesheet declares for <paramref name="element"/> besides <c>display</c>, or null for
+    /// nothing: by its tag, and for an HTML <c>input</c> by its <c>type</c> attribute as it is written.
+    /// </summary>
+    internal static IReadOnlyDictionary<string, string>? UserAgentPropertyDefaultsOf(DomElement element)
+    {
+        if (CssUserAgentDefaults.PropertyValues.TryGetValue(element.TagName, out var byTag))
+            return byTag;
+
+        return string.Equals(element.TagName, "input", StringComparison.OrdinalIgnoreCase) &&
+            IsHtmlNamespace(element) &&
+            TryGetAttribute(element, "type", out var type) &&
+            CssUserAgentDefaults.InputTypePropertyValues.TryGetValue(type, out var byType)
+                ? byType
+                : null;
     }
 
     /// <summary>
@@ -236,13 +268,26 @@ public static partial class DomBridgeUtils
 {
     /// <summary>Whether a <c>&lt;link&gt;</c>'s space-separated <c>rel</c> token list includes
     /// <c>stylesheet</c> (case-insensitive), so only sheet links have their href re-based.</summary>
-    internal static bool LinkRelIsStyleSheet(DomElement element)
+    internal static bool LinkRelIsStyleSheet(DomElement element) => LinkRelIncludes(element, "stylesheet");
+
+    /// <summary>Whether <paramref name="element"/> is a <c>&lt;link&gt;</c> to an alternate: its <c>rel</c> includes
+    /// <c>alternate</c>.</summary>
+    internal static bool LinkRelIsAlternate(DomElement element) =>
+        string.Equals(element.TagName, "link", StringComparison.OrdinalIgnoreCase) && LinkRelIncludes(element, "alternate");
+
+    /// <summary>Whether <paramref name="element"/>, a <c>&lt;link&gt;</c>, only loads a style sheet, for later:
+    /// <c>rel="preload" as="style"</c>. Not if it is of a type that is none (HTML, "match preload type").</summary>
+    internal static bool LinkPreloadsStyleSheet(DomElement element) =>
+        LinkRelIncludes(element, "preload") && string.Equals(GetAttr(element, "as"), "style", StringComparison.OrdinalIgnoreCase) &&
+        (GetAttr(element, "type") is not { Length: > 0 } type || type.Equals("text/css", StringComparison.OrdinalIgnoreCase));
+
+    private static bool LinkRelIncludes(DomElement element, string keyword)
     {
         if (!TryGetAttribute(element, "rel", out var rel) || string.IsNullOrWhiteSpace(rel))
             return false;
 
         foreach (var token in rel.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
-            if (token.Equals("stylesheet", StringComparison.OrdinalIgnoreCase))
+            if (token.Equals(keyword, StringComparison.OrdinalIgnoreCase))
                 return true;
 
         return false;

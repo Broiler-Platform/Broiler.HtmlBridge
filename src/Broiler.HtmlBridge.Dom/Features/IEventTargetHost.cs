@@ -44,8 +44,11 @@ internal interface IEventTargetHost : IRealmHost
     /// <summary>The JS <c>window</c> wrapper; not an object before the window global is installed.</summary>
     JsValue WindowWrapper { get; }
 
-    /// <summary><c>element.focus()</c>: moves focus to <paramref name="element"/> when it can be focused.</summary>
-    void FocusElement(DomElement element);
+    /// <summary>
+    /// <c>element.focus()</c>: moves focus to <paramref name="element"/> when it can be focused, and scrolls to it
+    /// unless <paramref name="preventScroll"/>.
+    /// </summary>
+    void FocusElement(DomElement element, bool preventScroll);
 
     /// <summary><c>element.blur()</c>: takes focus from <paramref name="element"/> when it has it.</summary>
     void BlurElement(DomElement element);

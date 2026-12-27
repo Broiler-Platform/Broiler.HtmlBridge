@@ -63,13 +63,15 @@ internal sealed partial class TraversalBinding(ITraversalHost host)
         // document.createComment(data)
         realm.DefineMethod(document, "createComment", 1, CreateComment);
 
-        // window.getSelection() and document.getSelection(), which answer the same object — the
-        // window is the global here, so one function installed in both places is what a browser has.
+        // window.getSelection() and document.getSelection(), which answer the same object in the page.
+        // Two functions: the global is every document's window here, so the window's answers for the
+        // document whose script is running. A frame's bare getSelection() was the page's selection, and
+        // its text the page's.
         // The Selection interface itself is registered with the other DOM interface constructors;
         // this is only reachable from page script, which runs after that.
-        var getSelection = realm.NewMethod("getSelection", (in _) => SelectionObject(), 0);
-        realm.DefineValue(document, "getSelection", getSelection);
-        realm.SetProperty(realm.Global, "getSelection", getSelection);
+        realm.DefineValue(document, "getSelection", realm.NewMethod("getSelection", (in _) => SelectionObject(), 0));
+        realm.SetProperty(realm.Global, "getSelection",
+            realm.NewMethod("getSelection", (in _) => SelectionObject(_host.ScriptDocument), 0));
     }
 
     /// <summary>
@@ -277,10 +279,8 @@ internal sealed partial class TraversalBinding(ITraversalHost host)
 
     /// <summary>
     /// The bridge's live <c>Range</c> boundary store and content-operation engine — the canonical
-    /// <see cref="DomRange"/> with the node-creation seams overridden so content operations mint
-    /// bridge nodes through <see cref="ITraversalHost"/>: <c>#document-fragment</c> result
-    /// fragments and clones that carry host runtime state, all registered so the host's
-    /// <c>WrapNode</c> can wrap them. Constructed <c>trackMutations: true</c> — the range
+    /// <see cref="DomRange"/>, whose content operations clone through <see cref="ITraversalHost"/>,
+    /// so a clone carries host runtime state. Constructed <c>trackMutations: true</c> — the range
     /// self-subscribes to its document's <see cref="DomDocument.Mutated"/> and runs the DOM
     /// "removing steps" (boundary adjustment) itself, uniformly with NodeIterator; the bridge drives
     /// no separate notification channel.
@@ -288,11 +288,19 @@ internal sealed partial class TraversalBinding(ITraversalHost host)
     private sealed class BridgeDomRange(ITraversalHost host, DomNode root)
         : DomRange(root, trackMutations: true), IRangeBoundaries
     {
-        protected override DomNode CreateResultFragment() => host.CreateRangeResultFragment();
+        /// <summary>
+        /// The document that <c>ownerDocument</c> names for the range's start node, which is the one its
+        /// content operations and <c>createContextualFragment</c> make their fragment in (DOM §4.5).
+        /// </summary>
+        /// <remarks>
+        /// They made it in the page's document, which adopted what went into it: a frame's script got
+        /// nodes of the page from a range of its own, and the page's document with them.
+        /// </remarks>
+        internal DomDocument Document => DomBridgeUtils.GetOwningDocument(StartContainer);
+
+        protected override DomNode CreateResultFragment() => Document.CreateDocumentFragment();
 
         protected override DomNode CloneForRange(DomNode node, bool deep) => host.CloneRangeNode(node, deep);
-
-        protected override DomText CreateTextForRange(string data) => host.CreateRangeTextNode(data);
 
         protected override DomRange CreateSubRange(DomNode root) => new BridgeDomRange(host, root);
     }

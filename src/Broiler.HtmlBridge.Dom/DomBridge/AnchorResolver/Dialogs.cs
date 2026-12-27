@@ -653,7 +653,7 @@ public sealed partial class DomBridge
     /// </summary>
     private bool ScreenshotWaitsForTransitionEnd(DomElement element)
     {
-        if (RenderedDocumentElement is not { } documentElement ||
+        if (DocumentElement is not { } documentElement ||
             !HasClass(documentElement, "reftest-wait"))
             return false;
 

@@ -542,13 +542,15 @@ public class DependencyAlignmentTransformSplitTests
     /// <summary>
     /// CHANGED: the function <em>after</em> one with a nested argument is still read. The old scan
     /// resumed just past calc's <c>)</c>, so the next name it cut out was <c>") translatey"</c> —
-    /// no switch arm, identity, and the 30px translation was silently dropped.
+    /// no switch arm, identity, and the 30px translation was silently dropped. The argument has a
+    /// percentage in it because Broiler.CSS computes a <c>calc()</c> of lengths alone, and nothing is
+    /// nested in what the bridge then reads.
     /// </summary>
     [Fact]
     public void AFunctionFollowingANestedArgumentIsStillApplied() =>
         Assert.Equal(
             "30",
-            RectTopOf("<div id=\"t\" style=\"transform: translateX(calc(1px + 1px)) translateY(30px)\"></div>"));
+            RectTopOf("<div id=\"t\" style=\"transform: translateX(calc(100% - 10px)) translateY(30px)\"></div>"));
 
     /// <summary>
     /// PRESERVED: the ordinary values, which have no nesting for the two scans to disagree about.
@@ -719,7 +721,7 @@ public class DependencyAlignmentCssNumericParseTests
     [Theory]
     [InlineData("1e2px")]
     [InlineData("1E2px")]
-    [InlineData("10e1")]
+    [InlineData("10e1px")]
     public void AnExponentLengthStillParses(string fontSize) =>
         Assert.Equal("200", SerializedRectWidthFor(fontSize));
 
@@ -742,22 +744,20 @@ public class DependencyAlignmentCssNumericParseTests
         Assert.Equal("32", SerializedRectWidthFor(fontSize));
 
     /// <summary>
-    /// PRESERVED: the contract the call sites depend on. A plain <c>px</c> length and a bare number
-    /// both parse (the unit check admits <c>CssUnit.Px</c> and <c>CssUnit.None</c>); a percentage
-    /// does not, which the old body enforced with a hand-written <c>'%'</c> guard and the unit check
-    /// now enforces by construction; nor does any other unit; nor does a keyword.
+    /// The bridge uses a cascaded pixel font size to resolve the SVG length. A nonzero
+    /// unitless font size is invalid in standards mode and falls through to the root default.
     /// </summary>
     [Theory]
     [InlineData("10px", "20")]
     [InlineData("10PX", "20")]
-    [InlineData("10", "20")]
+    [InlineData("10", "32")]
     [InlineData(".5px", "1")]
     [InlineData("+10px", "20")]
     [InlineData("50%", "32")]
     [InlineData("10pt", "32")]
     [InlineData("2em", "32")]
     [InlineData("inherit", "32")]
-    public void APixelOrUnitlessValueParsesAndNothingElseDoes(string fontSize, string expectedWidth) =>
+    public void OnlyAPixelFontSizeSuppliesTheLengthBasis(string fontSize, string expectedWidth) =>
         Assert.Equal(expectedWidth, SerializedRectWidthFor(fontSize));
 
     /// <summary>The <c>width</c> attribute of the first <c>&lt;rect&gt;</c> in <paramref name="html"/>.</summary>
@@ -797,7 +797,7 @@ public class DependencyAlignmentCssNumericParseTests
 /// does not model, and for any vendor-prefixed name. Over-applying a rule is the right trade for
 /// the cascade and the wrong one here, where the declaration being applied is an animation.
 /// <c>TryMatch</c> reports that the answer is a guess and the pass reads a guess as no match, so
-/// <c>:read-only</c> still attaches its animation to nothing.
+/// <c>:defined</c> still attaches its animation to nothing.
 /// </para>
 /// <para>
 /// The bake is read out of the serialized page because that is where it lands: the resolved
@@ -838,13 +838,24 @@ public class DependencyAlignmentAnimationSelectorTests
         Assert.Equal("root,page,outer,first,second,ro (9)", BakedBy("*"));
 
     /// <summary>
-    /// The case that reverted this substitution the first time. <c>:read-only</c> is a pseudo-class
+    /// The case that reverted this substitution the first time. <c>:defined</c> is a pseudo-class
     /// the matcher recognises and does not model, so its lenient answer is <see langword="true"/>
     /// for every element in the document — which would play one keyframe animation on all of them.
     /// </summary>
     [Fact]
     public void ARecognisedButUnmodelledPseudoClassCarriesItsAnimationNowhere() =>
-        Assert.Equal(" (0)", BakedBy(":read-only"));
+        Assert.Equal(" (0)", BakedBy(":defined"));
+
+    /// <summary>
+    /// <c>:read-only</c> was that case until the matcher learnt it: everything a user cannot edit is
+    /// read-only, which here is every element of the page.
+    /// </summary>
+    [Fact]
+    public void AModelledReadOnlyCarriesItsAnimationToWhatCannotBeEdited()
+    {
+        Assert.Equal("root,page,outer,first,second,ro (9)", BakedBy(":read-only"));
+        Assert.Equal(" (0)", BakedBy(":read-write"));
+    }
 
     /// <summary>The other lenient arm: any vendor-prefixed name matches everything.</summary>
     [Fact]

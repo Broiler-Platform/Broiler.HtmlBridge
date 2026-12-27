@@ -127,6 +127,8 @@ public sealed partial class DomBridge
         {
             Realm.DefineMethod(handle, "splitText", 1,
                 (in call) => Dom.Features.CharacterDataBinding.SplitText(this, node, in call));
+            Realm.DefineAccessor(handle, "assignedSlot",
+                (in _) => Dom.Features.SlotBinding.AssignedSlot(this, node), null);
         }
 
         Realm.DefineMethod(handle, "substringData", 2,
@@ -487,8 +489,21 @@ public sealed partial class DomBridge
                 InsertNodeAt(fragment, child, insertIndex++);
             return JsValue.Undefined;
         });
+        Realm.DefineMethod(handle, "replaceChildren", 0,
+            (in call) => Dom.Features.TreeMutationBinding.ReplaceChildren(this, fragment, in call));
 
         // -- Query --
+        // The first one with the id in this tree alone. What is in the shadow tree of something in it, or in the content of a
+        // template there, is in another tree, and so is what is written in the host of a shadow root (measured). It was
+        // missing, and a component that looks for its parts by shadowRoot.getElementById stopped with a TypeError.
+        Realm.DefineMethod(handle, "getElementById", 1, (in call) =>
+        {
+            if (call.Length == 0)
+                throw call.Realm.Error(JsErrorKind.TypeError, "Failed to execute 'getElementById' on 'DocumentFragment': 1 argument required, but only 0 present.");
+
+            return FindElementById(fragment, call.Realm.ToJsString(call[0])) is { } found ? WrapNode(found) : JsValue.Null;
+        });
+
         // The descendant search answers a handle — a wrapper, a static NodeList, or null — and
         // FromEngineResult, the object-or-null filter the element forms share, passes it through as it
         // is. The selector is read with the realm's ToString, so a selector object runs its own
@@ -530,12 +545,17 @@ public sealed partial class DomBridge
             Realm.DefineAccessor(handle, "mode", (in _) => JsValue.String(shadowRoot.Mode == DomShadowRootMode.Open ? "open" : "closed"), null);
             Realm.DefineAccessor(handle, "delegatesFocus", (in _) => JsValue.Boolean(shadowRoot.DelegatesFocus), null);
             Realm.DefineAccessor(handle, "slotAssignment", (in _) => JsValue.String(shadowRoot.SlotAssignment == DomSlotAssignmentMode.Manual ? "manual" : "named"), null);
+            Realm.DefineAccessor(handle, "onslotchange",
+                (in call) => Dom.Features.EventHandlerReflectorBinding.GetOn(this, shadowRoot, "slotchange", in call),
+                (in call) => Dom.Features.EventHandlerReflectorBinding.SetOn(this, shadowRoot, "slotchange", in call));
+            Realm.DefineAccessor(handle, "activeElement", (in _) => ActiveElementOf(shadowRoot) is { } active ? WrapNode(active) : JsValue.Null, null);
+            Realm.DefineMethod(handle, "elementFromPoint", 2, (in call) => Dom.Features.HitTestBinding.ElementFromPoint(this, shadowRoot, in call));
+            Realm.DefineMethod(handle, "elementsFromPoint", 2, (in call) => Dom.Features.HitTestBinding.ElementsFromPoint(this, shadowRoot, in call));
             Realm.DefineAccessor(handle, "innerHTML",
                 (in _) => JsValue.String(SerializeChildrenToHtml(shadowRoot)),
                 (in call) =>
                 {
-                    var html = call.Length > 0 ? call.Realm.ToJsString(call[0]) : string.Empty;
-                    SetShadowRootInnerHtml(shadowRoot, html);
+                    SetShadowRootInnerHtml(shadowRoot, StringNullAsEmpty(in call));
                     return JsValue.Undefined;
                 });
         }

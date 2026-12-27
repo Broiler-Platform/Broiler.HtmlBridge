@@ -34,9 +34,23 @@ public sealed partial class DomBridge
 
 
     /// <summary>
-    /// The element backing <c>document.documentElement</c> (the &lt;html&gt; element).
+    /// The root element of the page, which <c>document.documentElement</c> answers: the <c>&lt;html&gt;</c> that the page was
+    /// parsed into, until a script puts another element in its place, and null once one has taken it out.
     /// </summary>
-    public Broiler.Dom.DomElement DocumentElement { get; }
+    /// <remarks>
+    /// <para>
+    /// <b>It is looked up in the tree each time.</b> It was the element that the bridge was made with. After a script's
+    /// <c>documentElement.replaceWith()</c> the page's queries and its events were those of the new tree, and all that is read
+    /// through the root was still the old one's: <c>document.body</c> and <c>document.title</c>, what is at a point, the
+    /// window that <c>scrollTo()</c> scrolls and that a media query goes by.
+    /// </para>
+    /// <para>
+    /// A page without a root is drawn as nothing at all (WPT
+    /// <c>html/rendering/…/Document-documentElement-remove-clears-content</c>: a red <c>&lt;html&gt;</c> that takes itself out
+    /// on load has to leave the page blank).
+    /// </para>
+    /// </remarks>
+    public Broiler.Dom.DomElement? DocumentElement => _document.DocumentElement;
 
     /// <summary>
     /// Publishes the document, window and DOM API surface onto <paramref name="context"/>, with the
@@ -100,6 +114,7 @@ public sealed partial class DomBridge
         try
         {
             RegisterDocumentCore(context);
+            _globalsOfTheBridge = [.. GlobalOwnPropertyNames()];
         }
         finally
         {
@@ -124,6 +139,7 @@ public sealed partial class DomBridge
         var realm = _realm = AdoptRealm(
             context,
             RealmOptionsFor(Csp));
+        _proxyBuiltIns = new Dom.Features.ProxyBuiltIns(realm);
 
         // EventTarget.prototype's three methods, routed by receiver
         // (DomBridge/Events.cs). First, because every wrapper registration below asks
@@ -367,6 +383,7 @@ public sealed partial class DomBridge
                 function Event(type, options) {
                     options = options || {};
                     var evt = document.createEvent('Event');
+                    evt.composed = options.composed === true;
                     evt.initEvent(type, options.bubbles === true, options.cancelable === true);
                     return evt;
                 }
@@ -374,6 +391,7 @@ public sealed partial class DomBridge
                 function CustomEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('CustomEvent');
+                    evt.composed = options.composed === true;
                     evt.initCustomEvent(
                         type,
                         options.bubbles === true,
@@ -385,6 +403,7 @@ public sealed partial class DomBridge
                 function MouseEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('MouseEvents');
+                    evt.composed = options.composed === true;
                     evt.initMouseEvent(
                         type,
                         options.bubbles === true,
@@ -407,6 +426,7 @@ public sealed partial class DomBridge
                 function FocusEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('FocusEvents');
+                    evt.composed = options.composed === true;
                     evt.initFocusEvent(
                         type,
                         options.bubbles === true,
@@ -420,6 +440,7 @@ public sealed partial class DomBridge
                 function KeyboardEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('KeyboardEvents');
+                    evt.composed = options.composed === true;
                     evt.initKeyboardEvent(
                         type,
                         options.bubbles === true,
@@ -440,6 +461,7 @@ public sealed partial class DomBridge
                 function WheelEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('WheelEvents');
+                    evt.composed = options.composed === true;
                     var modifiers = [];
                     if (options.ctrlKey === true) modifiers.push('Control');
                     if (options.altKey === true) modifiers.push('Alt');
@@ -468,6 +490,7 @@ public sealed partial class DomBridge
                 function UIEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('UIEvents');
+                    evt.composed = options.composed === true;
                     evt.initUIEvent(
                         type,
                         options.bubbles === true,
@@ -480,6 +503,7 @@ public sealed partial class DomBridge
                 function InputEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('InputEvent');
+                    evt.composed = options.composed === true;
                     evt.initInputEvent(
                         type,
                         options.bubbles === true,
@@ -494,6 +518,7 @@ public sealed partial class DomBridge
                 function PointerEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('PointerEvent');
+                    evt.composed = options.composed === true;
                     evt.initMouseEvent(
                         type,
                         options.bubbles === true,
@@ -529,6 +554,7 @@ public sealed partial class DomBridge
                 function CompositionEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('CompositionEvent');
+                    evt.composed = options.composed === true;
                     evt.initUIEvent(
                         type,
                         options.bubbles === true,
@@ -542,6 +568,7 @@ public sealed partial class DomBridge
                 function SubmitEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('SubmitEvent');
+                    evt.composed = options.composed === true;
                     evt.initEvent(type, options.bubbles === true, options.cancelable === true);
                     evt.submitter = options.submitter !== undefined ? options.submitter : null;
                     return evt;
@@ -551,6 +578,7 @@ public sealed partial class DomBridge
                     if (!options || typeof options.formData !== 'object' || options.formData === null)
                         throw new TypeError(""Failed to construct 'FormDataEvent': Failed to read the 'formData' property from 'FormDataEventInit': Required member is undefined."");
                     var evt = document.createEvent('FormDataEvent');
+                    evt.composed = options.composed === true;
                     evt.initEvent(type, options.bubbles === true, options.cancelable === true);
                     evt.formData = options.formData;
                     return evt;
@@ -559,6 +587,7 @@ public sealed partial class DomBridge
                 function PopStateEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('PopStateEvent');
+                    evt.composed = options.composed === true;
                     evt.initEvent(type, options.bubbles === true, options.cancelable === true);
                     evt.state = options.state !== undefined ? options.state : null;
                     evt.hasUAVisualTransition = options.hasUAVisualTransition === true;
@@ -568,6 +597,7 @@ public sealed partial class DomBridge
                 function ToggleEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('ToggleEvent');
+                    evt.composed = options.composed === true;
                     evt.initEvent(type, options.bubbles === true, options.cancelable === true);
                     evt.oldState = options.oldState !== undefined ? String(options.oldState) : '';
                     evt.newState = options.newState !== undefined ? String(options.newState) : '';
@@ -577,6 +607,7 @@ public sealed partial class DomBridge
                 function HashChangeEvent(type, options) {
                     options = options || {};
                     var evt = document.createEvent('HashChangeEvent');
+                    evt.composed = options.composed === true;
                     evt.initEvent(type, options.bubbles === true, options.cancelable === true);
                     evt.oldURL = options.oldURL !== undefined ? String(options.oldURL) : '';
                     evt.newURL = options.newURL !== undefined ? String(options.newURL) : '';
@@ -605,6 +636,11 @@ public sealed partial class DomBridge
                     inherit(PopStateEvent, Event);
                     inherit(HashChangeEvent, Event);
                     inherit(ToggleEvent, Event);
+                    [WheelEvent, WheelEvent.prototype].forEach(function (target) {
+                        ['DOM_DELTA_PIXEL', 'DOM_DELTA_LINE', 'DOM_DELTA_PAGE'].forEach(function (name, unit) {
+                            Object.defineProperty(target, name, { value: unit, enumerable: true });
+                        });
+                    });
                     Object.defineProperty(PointerEvent.prototype, 'getCoalescedEvents', {
                         value: function getCoalescedEvents() { return []; }, writable: true, configurable: true
                     });
@@ -704,7 +740,7 @@ public sealed partial class DomBridge
         // Element/HTMLElement/HTMLUnknownElement/… interface globals. After Node, whose
         // @@hasInstance it installs.
         realm.SetProperty(realm.Global, "__broilerCreateDocumentFragment",
-            realm.NewMethod("createDocumentFragment", (in _) => WrapNode(CreateBridgeDocumentFragment()), 0));
+            realm.NewMethod("createDocumentFragment", (in _) => WrapNode(CurrentScriptDomDocument().CreateDocumentFragment()), 0));
         RegisterDomInterfaceConstructors(realm);
 
         // The Node/CharacterData/Text members a text or comment node exposes, onto those interface
@@ -723,6 +759,9 @@ public sealed partial class DomBridge
         // prototype object — so installing here rather than after it is what every element wrapper
         // already linked to that object needs.
         RegisterHtmlElementInterface();
+
+        // accept, multiple and showPicker(), onto HTMLInputElement.prototype (DomBridge/FileInputs.cs).
+        RegisterFileInputInterface();
 
         // SVGLength interface constants
         RegisterSVGLength(realm);

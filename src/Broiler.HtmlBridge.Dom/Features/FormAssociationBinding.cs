@@ -34,6 +34,12 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// use its own position) gives <c>null</c> there and is wrong.
 /// </para>
 /// <para>
+/// <b>A label and its control are in one tree</b>: a document, which may be a frame's, or a shadow tree.
+/// Both were looked for in the page's document, so a label in a frame had for its <c>control</c> the page's
+/// element of that id -- the page's own input, for a frame of another origin -- and a control in a frame or a
+/// component had no labels.
+/// </para>
+/// <para>
 /// The JavaScript vocabulary is JSEAL's (<see cref="IJsRealm"/>), and this file names no engine type
 /// at all: <see cref="IElementInternalsHost"/>'s <c>LabelsFor</c> takes a <see cref="JsValue"/> back
 /// and reads <see cref="LabelsList"/> directly, and <c>DomBridge/NodeInterfaces.cs</c> hands
@@ -115,7 +121,7 @@ internal static class FormAssociationBinding
         host.LiveNodeList(() =>
         {
             var labels = new List<DomElement>();
-            foreach (var candidate in host.Elements)
+            foreach (var candidate in TreeScopeOf(element)?.Descendants().OfType<DomElement>() ?? [])
             {
                 if (string.Equals(candidate.TagName, "label", StringComparison.OrdinalIgnoreCase) &&
                     ReferenceEquals(LabeledControl(host, candidate), element))
@@ -124,6 +130,14 @@ internal static class FormAssociationBinding
 
             return labels;
         });
+
+    /// <summary>
+    /// The tree <paramref name="element"/>'s label or control is found in: its document, or the shadow tree it is
+    /// in. Null for an element in neither: a label finds nothing by id there, and a control has no labels
+    /// (measured).
+    /// </summary>
+    private static DomNode? TreeScopeOf(DomElement element) =>
+        element.GetRootNode() is var root and (DomDocument or DomShadowRoot) ? root : null;
 
     private static DomElement? FormOwner(IFormAssociationHost host, DomElement element) =>
         Broiler.Dom.Html.HtmlFormQueries.GetFormOwner(element);
@@ -161,7 +175,7 @@ internal static class FormAssociationBinding
             if (string.IsNullOrEmpty(forId))
                 return null;
 
-            var target = host.GetElementById(forId);
+            var target = TreeScopeOf(label)?.Descendants().OfType<DomElement>().FirstOrDefault(element => element.Id == forId);
             return target is not null && IsLabelable(host, target) ? target : null;
         }
 

@@ -14,17 +14,35 @@ internal static class UrlResolver
     /// <paramref name="baseUrl"/>. Returns <c>null</c> when the URL is relative and no usable base is
     /// given, or when neither can be parsed.
     /// </summary>
+    /// <remarks>
+    /// Two things that <see cref="Uri"/> does not do. Only a fragment resolves against a base like
+    /// <c>data:text/html,…</c> or <c>about:blank</c>, which has no path to be relative to (URL Standard, an "opaque
+    /// path"): it would put the relative URL in place of what follows the last slash of the data. And an empty URL
+    /// is the base without its fragment.
+    /// </remarks>
     public static Uri? Resolve(string url, string? baseUrl)
     {
         if (!IsPathAbsoluteReference(url) && Uri.TryCreate(url, UriKind.Absolute, out var absolute))
             return absolute;
 
         if (!string.IsNullOrWhiteSpace(baseUrl) &&
+            (!HasOpaquePath(baseUrl) || url.AsSpan().TrimStart().StartsWith("#")) &&
             Uri.TryCreate(baseUrl, UriKind.Absolute, out var baseUri) &&
             Uri.TryCreate(baseUri, url, out var resolved))
-            return resolved;
+        {
+            return string.IsNullOrWhiteSpace(url) && resolved.Fragment.Length > 0
+                ? new Uri(resolved.GetLeftPart(UriPartial.Query))
+                : resolved;
+        }
 
         return null;
+    }
+
+    /// <summary>Whether <paramref name="baseUrl"/> has a scheme that no slash follows.</summary>
+    private static bool HasOpaquePath(string baseUrl)
+    {
+        var rest = baseUrl.IndexOf(':') + 1;
+        return rest > 0 && (rest == baseUrl.Length || baseUrl[rest] is not ('/' or '\\'));
     }
 
     /// <summary>

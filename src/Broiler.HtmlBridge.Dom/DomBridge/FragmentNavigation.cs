@@ -55,15 +55,15 @@ public sealed partial class DomBridge
     /// <summary>
     /// HTML's "scroll to the fragment", as Chromium does it at once (measured): the element the fragment
     /// names -- by id, or an <c>a</c> by name, as written and then percent-decoded -- to the top of its
-    /// viewport; for an empty fragment, or <c>top</c> naming nothing, the top of the document; for a
-    /// fragment naming nothing, nothing.
+    /// viewport, and into view across, to the middle when it is out of it; for an empty fragment, or <c>top</c>
+    /// naming nothing, the top of the document; for a fragment naming nothing, nothing.
     /// </summary>
     private void ScrollToFragment(DomDocument document, string fragment)
     {
         var name = fragment.TrimStart('#');
         if ((name.Length == 0 ? null : IndicatedElement(document, name) ?? IndicatedElement(document, DecodeFragment(name))) is { } target)
         {
-            ScrollElementIntoView(target, block: "start", inline: "nearest", behavior: "instant");
+            BringIntoView(target, across: ScrollAlignment.Shown, down: ScrollAlignment.Always(ScrollEdge.Start), behavior: "instant");
             return;
         }
 
@@ -77,7 +77,8 @@ public sealed partial class DomBridge
     /// <summary><c>popstate</c> at the page's window with <paramref name="state"/>, and, for a fragment that changed, <c>hashchange</c> in a later task.</summary>
     private void FirePageHistoryEvents(JsValue state, (string Old, string New)? hashChange)
     {
-        FireFragmentEvent("popstate", () => DispatchWindowEvent(NewPopStateEvent(state)));
+        // As the page's script: a frame that changes the page's fragment is in the middle of its own.
+        FireFragmentEvent("popstate", () => RunAsScriptOf(_document, () => DispatchWindowEvent(NewPopStateEvent(state))));
         if (hashChange is not { } urls)
             return;
 

@@ -129,7 +129,7 @@ public sealed partial class DomBridge
         var urls = new HashSet<string>(StringComparer.Ordinal);
         foreach (var import in ScanLeadingImports(css).Imports)
         {
-            if (import.Href.Length > 0 && ResolveStyleSheetUrl(import.Href, DocumentBaseUrl()) is { } absolute)
+            if (import.Href.Length > 0 && ResolveStyleSheetUrl(import.Href, BaseUrlOf(element)) is { } absolute)
                 urls.Add(absolute);
         }
 
@@ -345,7 +345,7 @@ public sealed partial class DomBridge
             if (string.IsNullOrWhiteSpace(href))
                 return null;
 
-            var baseUrl = !string.IsNullOrWhiteSpace(referrerUrl) ? referrerUrl : bridge.DocumentBaseUrl();
+            var baseUrl = !string.IsNullOrWhiteSpace(referrerUrl) ? referrerUrl : bridge.BaseUrlOf(scopeRoot);
             var absolute = bridge.ResolveStyleSheetUrl(href, baseUrl);
             if (absolute is null)
                 return null;

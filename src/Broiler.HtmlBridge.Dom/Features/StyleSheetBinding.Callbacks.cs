@@ -64,29 +64,29 @@ internal static partial class StyleSheetBinding
 
     /// <summary>
     /// Parses the text a page passes to <c>insertRule</c> as exactly one rule — CSSOM "parse a CSS rule" —
-    /// and throws the <c>SyntaxError</c> DOMException when it is not one.
+    /// and throws the <c>SyntaxError</c> DOMException when it is not one. The answer is that rule, followed by
+    /// the rules nested in it.
     /// </summary>
     /// <remarks>
-    /// The consumed parser answers a rule list and diagnostics rather than one rule or a failure, so
-    /// "exactly one" is read off source ranges. It flattens CSS Nesting: <c>.e { .f {} }</c> parses into
-    /// <c>.e</c> followed by <c>.e .f</c>, and a nested at-rule likewise, so a later rule whose range lies
-    /// inside the first rule's is part of that rule, and one outside it is a second rule of the text. The
-    /// same test applies to Error diagnostics: text left after the rule (<c>.b {} junk</c>) is reported
-    /// outside it, while a block cut off by the end of the text (CSS1002–CSS1004) is reported over the rule
-    /// itself, which CSS Syntax still accepts as a rule, as Chromium does. A dropped declaration is a
-    /// Warning and never rejects the rule. Whether the one rule is one this list accepts is the caller's
-    /// question.
+    /// The consumed parser answers a rule list and diagnostics rather than one rule or a failure. It flattens
+    /// CSS Nesting: <c>.e { .f {} }</c> parses into <c>.e</c> followed by <c>.e .f</c>, and a nested at-rule
+    /// likewise, so a later rule with a <see cref="CssRule.ParentRule"/> is part of the first, and one without is a
+    /// second rule of the text. Error diagnostics are told apart by source ranges: text left after the rule
+    /// (<c>.b {} junk</c>) is reported outside it, while a block cut off by the end of the text (CSS1002–CSS1004)
+    /// is reported over the rule itself, which CSS Syntax still accepts as a rule, as Chromium does. A dropped
+    /// declaration is a Warning and never rejects the rule. Whether the one rule is one this list accepts is
+    /// the caller's question.
     /// </remarks>
-    private static CssRule ParseSingleRule(IJsRealm realm, string ruleText)
+    private static IReadOnlyList<CssRule> ParseSingleRule(IJsRealm realm, string ruleText)
     {
-        var parsed = new CssParser().ParseStyleSheet(ruleText);
+        var parsed = ParseSheet(ruleText);
         if (parsed.Rules.Count > 0)
         {
             var extent = RangeOf(parsed.Rules[0]);
-            if (parsed.Rules.Skip(1).All(rule => Encloses(extent, RangeOf(rule))) &&
+            if (parsed.Rules.Skip(1).All(rule => rule.ParentRule is not null) &&
                 parsed.Diagnostics.All(diagnostic =>
                     diagnostic.Severity != CssDiagnosticSeverity.Error || Encloses(extent, diagnostic.Range)))
-                return parsed.Rules[0];
+                return parsed.Rules;
         }
 
         throw SyntaxError(realm, ruleText);
@@ -136,15 +136,16 @@ internal static partial class StyleSheetBinding
         var rules = currentRules();
         var count = CssomRuleCount(rules);
         var index = Math.Clamp(IndexArgument(in call, 1, count), 0, count);
-        // Route the mutation through the shared model: the inserted text becomes exactly one parsed
+        // Route the mutation through the shared model: the inserted text becomes one parsed
         // CssRule rather than a stored string, and text that is not one rule the CSSOM shows is
         // the SyntaxError Chromium throws rather than an insert of nothing or of its first rule.
-        var rule = ParseSingleRule(call.Realm, ruleText);
-        if (!IsCssomVisible(rule))
+        var inserted = ParseSingleRule(call.Realm, ruleText);
+        if (!IsCssomVisible(inserted[0]))
             throw SyntaxError(call.Realm, ruleText);
 
-        // Just before the visible rule now at the index, so a hidden rule ahead of it keeps its place.
-        rules.Insert(ModelIndexOf(rules, index), rule);
+        // Just before the visible rule now at the index, so a hidden rule ahead of it keeps its place. What is
+        // nested in the rule goes along, or it would not apply.
+        rules.InsertRange(ModelIndexOf(rules, index), inserted);
         markRulesMutated();
         syncLiveCssRulesIndices();
         return JsValue.Number(index);
@@ -159,7 +160,7 @@ internal static partial class StyleSheetBinding
             var idx = IndexArgument(in call, 0, 0);
             if (idx >= 0 && idx < CssomRuleCount(rules))
             {
-                rules.RemoveAt(ModelIndexOf(rules, idx));
+                RemoveRuleAt(rules, idx);
                 markRulesMutated();
             }
 
@@ -177,15 +178,19 @@ internal static partial class StyleSheetBinding
     }
 
 
-    private static JsValue JsStyleSheetsInsertRule009Core(Action syncIndices, Func<CssRule, JsValue>? ruleFactory, List<JsValue> rules, in JsCall call)
+    private static JsValue JsStyleSheetsInsertRule009Core(Action syncIndices, Func<CssomRule, JsValue>? ruleFactory, List<JsValue> rules, in JsCall call)
     {
         if (ruleFactory is null)
             return JsValue.Number(0);
         var ruleText = call.Length > 0 ? call.Realm.ToJsString(call[0]) : string.Empty;
         var index = Math.Clamp(IndexArgument(in call, 1, rules.Count), 0, rules.Count);
-        // Parsed once, as a sheet-level insert parses; the factory answers Missing for a rule this list
-        // does not hold (an unsupported at-rule, or anything but a keyframe in a @keyframes list).
-        var built = ruleFactory(ParseSingleRule(call.Realm, ruleText));
+        // Parsed once, as a sheet-level insert parses. That leaves no rule for one the CSSOM does not show (an
+        // unsupported at-rule), and the factory answers Missing for one this list does not hold (anything but
+        // a keyframe in a @keyframes list). What is nested in the rule is in its cssRules and, like the rule
+        // itself, nowhere else: this list is not the sheet's model, so none of it applies.
+        var built = CssomRules(ParseSingleRule(call.Realm, ruleText)) is [var inserted]
+            ? ruleFactory(inserted)
+            : JsValue.Missing;
         if (built.IsMissing)
             throw SyntaxError(call.Realm, ruleText);
 
@@ -295,11 +300,21 @@ internal static partial class StyleSheetBinding
     }
 
 
-    private static JsValue JsStyleSheetsGetCssText028Core(IJsRealm realm, JsValue ruleObj, string? selectorText)
+    /// <summary>
+    /// The <c>cssText</c> of a style rule. What is nested in it follows its own declarations, each on a line of its
+    /// own as Chromium writes it, so a page that copies a sheet by its rules' <c>cssText</c> has all of it.
+    /// </summary>
+    private static JsValue JsStyleSheetsGetCssText028Core(IJsRealm realm, JsValue ruleObj, string? selectorText, List<JsValue> nestedRuleObjects)
     {
         var styleObj = realm.GetProperty(ruleObj, "style");
         var styleText = CssTextOf(realm, styleObj);
-        return JsValue.String($"{selectorText} {{ {styleText} }}");
+        if (nestedRuleObjects.Count == 0)
+            return JsValue.String($"{selectorText} {{ {styleText} }}");
+
+        var lines = nestedRuleObjects.Select(rule => CssTextOf(realm, rule)).Prepend(styleText)
+            .Where(text => text.Length > 0)
+            .Select(text => $"\n  {text}");
+        return JsValue.String($"{selectorText} {{{string.Concat(lines)}\n}}");
     }
 
 

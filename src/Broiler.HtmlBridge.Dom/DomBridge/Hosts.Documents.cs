@@ -21,7 +21,7 @@ namespace Broiler.HtmlBridge;
 // collection is built over the cached sheet objects themselves and sheet identity is untouched.
 public sealed partial class DomBridge : Dom.Features.IDocumentCollectionHost
 {
-    int Dom.Features.IDocumentCollectionHost.CurrentScriptIndex => CurrentScriptIndex;
+    DomElement? Dom.Features.IDocumentCollectionHost.CurrentScript => CurrentScript;
 
     DomElement? Dom.Features.IDocumentCollectionHost.RunningInsertedScript => RunningInsertedScript;
 
@@ -68,7 +68,7 @@ public sealed partial class DomBridge : Dom.Features.IDocumentFactoryHost
     // IsObject filter is kept rather than delegating outright, so a non-object answer still reads as
     // "nothing matched" instead of reaching a caller that expects a wrapper.
     JsValue Dom.Features.IDocumentFactoryHost.CreateDefinedCustomElement(string tagName, string? isValue) =>
-        CustomElements.CreateDefinedElement(tagName, isValue) is { IsObject: true } upgraded
+        CustomElements.CreateDefinedElement(_document, tagName, isValue) is { IsObject: true } upgraded
             ? upgraded
             : JsValue.Missing;
 
@@ -116,7 +116,7 @@ public sealed partial class DomBridge : Dom.Features.IDocumentFactoryHost
 
 // Explicit IDocumentLevelFactoryHost implementation for the DocumentLevelFactoryBinding feature
 // module: the bridge exposes the JS-wrapper factory and reverse lookup, the
-// node-construction funnels, the browsing-context document-root factory, the sub-document builder and
+// node-construction funnels, the factory for a document a script makes, the sub-document builder and
 // the two name validations via explicit interface members, so the module never reaches an arbitrary
 // bridge private field and the public surface is unchanged.
 //
@@ -141,8 +141,8 @@ public sealed partial class DomBridge : Dom.Features.IDocumentLevelFactoryHost
     DomElement Dom.Features.IDocumentLevelFactoryHost.CreateBridgeElementNS(string? namespaceUri, string tagName)
         => CreateBridgeElementNS(namespaceUri, tagName);
 
-    DomDocument Dom.Features.IDocumentLevelFactoryHost.CreateBrowsingContextDocument()
-        => CreateBrowsingContextDocument();
+    DomDocument Dom.Features.IDocumentLevelFactoryHost.CreateScriptMadeDocument()
+        => CreateScriptMadeDocument(_document);
 
     // Build answers the handle.
     JsValue Dom.Features.IDocumentLevelFactoryHost.BuildDocument(DomNode docRoot)
@@ -150,7 +150,7 @@ public sealed partial class DomBridge : Dom.Features.IDocumentLevelFactoryHost
 }
 
 // Explicit IDocumentQueryHost implementation for the DocumentQueryBinding feature module:
-// the bridge exposes the document root, the document-order element list, the JS-wrapper factory,
+// the bridge exposes the document node, the document-order element list, the JS-wrapper factory,
 // selector validation and the two collection factories via explicit interface members, so the module
 // never reaches an arbitrary bridge private field and the public surface is unchanged.
 //
@@ -179,7 +179,7 @@ public sealed partial class DomBridge : Dom.Features.IDocumentStructureHost
     string Dom.Features.IDocumentStructureHost.Title
     {
         get => Title;
-        set => Title = value;
+        set => SetTitle(value);
     }
 }
 
@@ -189,7 +189,7 @@ public sealed partial class DomBridge : Dom.Features.IDocumentStructureHost
 // private field and the public surface is unchanged.
 public sealed partial class DomBridge : Dom.Features.IDocumentWriteHost
 {
-    int Dom.Features.IDocumentWriteHost.CurrentScriptIndex => CurrentScriptIndex;
+    DomElement? Dom.Features.IDocumentWriteHost.CurrentScript => CurrentScript;
 }
 
 /// <summary>
@@ -281,7 +281,7 @@ public sealed partial class DomBridge : ISubDocumentHost
     DomComment ISubDocumentHost.CreateComment(string data) => CreateBridgeCommentNode(data);
     DomDocumentType ISubDocumentHost.CreateDocumentType(string name, string publicId, string systemId) =>
         CreateBridgeDocumentType(name, publicId, systemId);
-    DomDocument ISubDocumentHost.CreateBrowsingContextDocument() => CreateBrowsingContextDocument();
+    DomDocument ISubDocumentHost.CreateScriptMadeDocument(DomNode creator) => CreateScriptMadeDocument(creator);
 
     // The three collection seams are straight forwards: both builders mint in a realm and speak in
     // handles, so the wrapper list the module produces is the list the collection holds and the named
@@ -305,7 +305,10 @@ public sealed partial class DomBridge : ISubDocumentHost
         };
 
     IReadOnlyList<DomElement> ISubDocumentHost.HitTestDocumentPoint(DomNode docRoot, double x, double y) =>
-        HitTestDocumentPoint(docRoot, x, y);
+        ElementsAt(docRoot, x, y);
+
+    DomElement? ISubDocumentHost.ElementFromPoint(DomNode docRoot, double x, double y) =>
+        ElementAt(docRoot, x, y);
 
     JsValue ISubDocumentHost.BuildStyleSheetObject(DomElement styleElement) =>
         BuildStyleSheet(styleElement);
@@ -402,12 +405,12 @@ public sealed partial class DomBridge : ISubWindowHost
     JsValue ISubWindowHost.FrameStorage(DomElement container, bool session, IJsRealm realm) =>
         StorageOf(FrameDocumentContext(container), session, realm);
 
-    bool ISubWindowHost.IsWindowCrossOriginToTop(JsValue window) =>
-        AreCrossOriginForAccess(DocumentContextOfWindow(window), TopDocumentContext);
+    bool ISubWindowHost.IsTopCrossOriginTo(JsValue window) =>
+        IsRefused(target: TopDocumentContext, script: DocumentContextOfWindow(window));
 
     bool ISubWindowHost.MayNavigateTop() =>
         CurrentScriptFrame() is not { } frame ||
-        !AreCrossOriginForAccess(FrameDocumentContext(frame), TopDocumentContext) ||
+        !IsRefused(target: TopDocumentContext, script: FrameDocumentContext(frame)) ||
         GetContentDocument(frame) is { } document && HasTransientActivation(document);
 
     bool ISubWindowHost.IsWindowCrossOriginToCurrentScript(JsValue window) => IsWindowCrossOriginToCurrentScript(window);
@@ -431,17 +434,12 @@ public sealed partial class DomBridge : ISubWindowHost
 
     DomDocument? ISubWindowHost.GetContentDocument(DomElement container) => GetContentDocument(container);
 
-    DomElement? ISubWindowHost.GetFrameForContentDocument(DomNode? owningDocument) =>
-        GetFrameForContentDocument(owningDocument);
-
-    string ISubWindowHost.ResolveSubResourceUrl(string resourceUrl, string? baseUrl) =>
-        ResolveSubResourceUrl(resourceUrl, baseUrl);
-
-    string ISubWindowHost.GetInheritedSubDocumentBaseUrl(DomElement container) =>
-        GetInheritedSubDocumentBaseUrl(container);
+    DomElement? ISubWindowHost.ParentFrameOf(DomElement container) => FrameOf(container);
 
     double ISubWindowHost.GetElementScrollOffset(DomElement element, bool vertical) =>
-        GetElementScrollOffset(element, vertical);
+        GetScrollOffsetAfterLayout(element, vertical);
+
+    double ISubWindowHost.PageScrollOffset(bool vertical) => GetPageScrollAfterLayout(vertical);
 
     void ISubWindowHost.SetElementScroll(DomElement element, double? left, double? top, bool relative, string? behavior) =>
         SetElementScrollOffsetsWithBehavior(element, left, top, relative: relative, clamp: false, behavior: behavior);
@@ -509,9 +507,6 @@ public sealed partial class DomBridge : ISubWindowHost
         value = realm.GetProperty(realm.Global, name);
         return true;
     }
-
-    void ISubWindowHost.PublishPendingSubDocumentGlobals(DomElement containerElement, JsValue subWindow) =>
-        PublishPendingSubDocumentGlobals(containerElement, subWindow);
 }
 
 // Explicit IIframeElementHost implementation for the IframeElementBinding feature module: the
@@ -544,11 +539,16 @@ public sealed partial class DomBridge : Dom.Features.IIframeElementHost
     // last took it.
     void Dom.Features.IIframeElementHost.InvalidateCachedSubDocument(DomElement element)
     {
+        // The document it leaves, if that is still loading, loads no further.
+        EndFrameDocumentLoad(element);
+
         // Another document for the frame: a new entry of the joint history, as a navigation is.
         NoteFrameNavigation(element, FrameHistoryHandling.Push);
         ForgetFrameNavigation(element);
         InvalidateCachedSubDocument(element);
     }
+    bool Dom.Features.IIframeElementHost.IsSourceFramedInItself(DomElement element) => IsSourceFramedInItself(element);
+    bool Dom.Features.IIframeElementHost.IsInGoneDocument(DomElement element) => IsInGoneDocument(element);
     void Dom.Features.IIframeElementHost.ClearOnloadFired(DomElement element) => _browsingContexts.ClearOnloadFired(element);
     void Dom.Features.IIframeElementHost.FireSubDocumentOnload(DomElement element) => FireSubDocumentOnload(element);
     void Dom.Features.IIframeElementHost.QueueSubDocumentOnload(DomElement element) => _eventLoop.QueueTask(() => FireSubDocumentOnload(element));

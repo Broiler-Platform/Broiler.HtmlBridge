@@ -106,9 +106,9 @@ public static partial class ScriptExtractionService
                 return string.IsNullOrEmpty(decoded) ? null : decoded;
 
             case ScriptSourceKind.External:
-                if (!csp.AllowsExternalScript(url!, pageUrl, nonce))
+                if (url is null || !csp.AllowsExternalScript(url, pageUrl, nonce))
                     return null;
-                var fetched = FetchExternalScript(url!, pageUrl, prefetcher, request);
+                var fetched = FetchExternalScript(url, pageUrl, prefetcher, request);
                 return string.IsNullOrEmpty(fetched) ? null : fetched;
 
             default:
@@ -233,11 +233,31 @@ public static partial class ScriptExtractionService
         ScriptFetchContext? fetch) =>
         Extract(html, pageUrl, ContentSecurityPolicySet.Inheriting(inherited, ContentSecurityPolicy.FromHtml(html)), fetch);
 
+    /// <summary>
+    /// The scripts of a frame's document, checked against <paramref name="policies"/>, all that it is bound by.
+    /// </summary>
+    /// <param name="html">The document's markup.</param>
+    /// <param name="documentUrl">The document's URL, which those policies call <c>'self'</c>.</param>
+    /// <param name="baseUrl">
+    /// What its relative sources resolve against: its <c>&lt;base href&gt;</c>, or that of the page a
+    /// <c>srcdoc</c> frame is in. The document says what that is, so no policy is asked about it.
+    /// </param>
+    /// <param name="policies">Every policy the document is bound by, its own markup's included.</param>
+    /// <param name="fetch">How the scripts are fetched, or <see langword="null"/> for the fallback client.</param>
+    internal static ScriptExtractionResult ExtractAll(
+        string html,
+        string documentUrl,
+        string baseUrl,
+        ContentSecurityPolicySet policies,
+        ScriptFetchContext? fetch) =>
+        Extract(html, documentUrl, policies, fetch, baseUrl);
+
     private static ScriptExtractionResult Extract(
         string html,
         string? pageUrl,
         ContentSecurityPolicySet csp,
-        ScriptFetchContext? fetch)
+        ScriptFetchContext? fetch,
+        string? baseUrl = null)
     {
         var scripts = new List<string>();
         var deferredScripts = new List<string>();
@@ -250,7 +270,7 @@ public static partial class ScriptExtractionService
         // Prefetch pass: every external script this document will fetch is requested now,
         // concurrently and bounded per host. The walk below resolves each script in document order
         // and does not start each round trip itself.
-        var prefetcher = CreateScriptPrefetcher(html, pageUrl, csp, fetch);
+        var prefetcher = CreateScriptPrefetcher(html, pageUrl, csp, fetch, baseUrl);
 
         var documentOrder = 0;
         foreach (var tag in HtmlScriptScanner.EnumerateScripts(html))
@@ -273,6 +293,8 @@ public static partial class ScriptExtractionService
                 : src.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ? ScriptSourceKind.DataUri
                 : ScriptSourceKind.External;
             var url = kind == ScriptSourceKind.Inline ? null : src;
+            // What the source is checked and fetched as; null for one that names nothing in this document.
+            var address = kind == ScriptSourceKind.External ? AddressOf(src!, baseUrl) : url;
             var request = kind == ScriptSourceKind.External
                 ? ScriptRequestFor(fetch, isModule, crossOrigin, csp, pageUrl, nonce,
                     IsRenderBlocking(html, src!, isModule, isAsync, isDefer))
@@ -292,7 +314,7 @@ public static partial class ScriptExtractionService
                 // per-occurrence key, so they never dedup; a repeated src module is recorded once.
                 if (kind == ScriptSourceKind.Inline || !moduleMap.TryGet(moduleKey, out _))
                 {
-                    var moduleSource = ResolveScriptSource(kind, url, tag.RawContent, nonce, csp, pageUrl, prefetcher, request);
+                    var moduleSource = ResolveScriptSource(kind, address, tag.RawContent, nonce, csp, pageUrl, prefetcher, request);
                     moduleMap.Add(new ModuleMapEntry(documentOrder, kind, moduleKey, url, moduleSource, IsExecutable: moduleSource != null));
 
                     if (moduleSource != null)
@@ -303,11 +325,11 @@ public static partial class ScriptExtractionService
                         {
                             ScriptSourceKind.Inline => $"inline:{documentOrder}",
                             ScriptSourceKind.DataUri => url!,
-                            _ => UrlResolver.Resolve(url!, pageUrl)?.AbsoluteUri ?? url!,
+                            _ => UrlResolver.Resolve(address!, pageUrl)?.AbsoluteUri ?? address!,
                         };
-                        var baseUrl = kind == ScriptSourceKind.Inline ? pageUrl : graphKey;
+                        var moduleBase = kind == ScriptSourceKind.Inline ? baseUrl ?? pageUrl : graphKey;
                         if (moduleEntryKeys.Add(graphKey))
-                            moduleRoots.Add(new ModuleRoot(graphKey, moduleSource, baseUrl) { CrossOrigin = crossOrigin });
+                            moduleRoots.Add(new ModuleRoot(graphKey, moduleSource, moduleBase) { CrossOrigin = crossOrigin });
                     }
                 }
             }
@@ -316,7 +338,7 @@ public static partial class ScriptExtractionService
             // the descriptor list but omitted from execution here; the module roots carry them instead.
             string? scriptContent = isModule
                 ? null
-                : ResolveScriptSource(kind, url, tag.RawContent, nonce, csp, pageUrl, prefetcher, request);
+                : ResolveScriptSource(kind, address, tag.RawContent, nonce, csp, pageUrl, prefetcher, request);
 
             descriptors.Add(new ScriptDescriptor(
                 DocumentOrder: documentOrder++,
@@ -496,7 +518,8 @@ public static partial class ScriptExtractionService
         string html,
         string? pageUrl,
         ContentSecurityPolicySet csp,
-        ScriptFetchContext? fetch = null)
+        ScriptFetchContext? fetch = null,
+        string? baseUrl = null)
     {
         var requests = new List<(string Url, ScriptRequest? Request)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -514,10 +537,10 @@ public static partial class ScriptExtractionService
                 continue;
 
             var nonce = GetNonce(tag.Attributes);
-            if (!csp.AllowsExternalScript(src, pageUrl, nonce))
+            if (AddressOf(src, baseUrl) is not { } address || !csp.AllowsExternalScript(address, pageUrl, nonce))
                 continue;
 
-            if (UrlResolver.Resolve(src, pageUrl) is { } resolved && seen.Add(resolved.AbsoluteUri))
+            if (UrlResolver.Resolve(address, pageUrl) is { } resolved && seen.Add(resolved.AbsoluteUri))
             {
                 var isModule = IsModule(tag.Attributes);
                 requests.Add((resolved.AbsoluteUri,
@@ -534,6 +557,13 @@ public static partial class ScriptExtractionService
         prefetcher.Prefetch(requests);
         return prefetcher;
     }
+
+    /// <summary>
+    /// An external source as the absolute URL it names against <paramref name="baseUrl"/>, or
+    /// <see langword="null"/> when it names none; as written without a base of its own to resolve against.
+    /// </summary>
+    private static string? AddressOf(string src, string? baseUrl) =>
+        baseUrl is null ? src : UrlResolver.Resolve(src, baseUrl)?.AbsoluteUri;
 
     /// <summary>
     /// The request an external script of this document is fetched with, or <see langword="null"/>

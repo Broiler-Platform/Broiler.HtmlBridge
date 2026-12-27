@@ -14,7 +14,12 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// </summary>
 internal interface IInlineStyleHost
 {
+    /// <summary>The declarations to change. Asking for them counts as a change, and gives up what is laid out.</summary>
     Dictionary<string, string> InlineStyle(DomElement element);
+
+    /// <summary>The declarations to read.</summary>
+    IReadOnlyDictionary<string, string> InlineStyleForRead(DomElement element);
+
     void MarkInlineStylePropSetByJs(DomElement element, string property);
     void UnmarkInlineStylePropSetByJs(DomElement element, string property);
     void ClearInlineStylePropsSetByJs(DomElement element);

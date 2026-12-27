@@ -54,7 +54,10 @@ public sealed partial class DomBridge
     /// estimators they used to fall back to are gone. Active only when
     /// <see cref="DomBridgeUtils.UseSharedLayoutGeometry"/> is set; the live entry points gate on that.
     /// </summary>
-    private bool TryGetSharedLayoutGeometry(DomElement element, out BoxGeometry geometry)
+    private bool TryGetSharedLayoutGeometry(DomElement element, out BoxGeometry geometry) =>
+        GetSharedLayoutGeometry().TryGetValue(ResolveRenderSource(element), out geometry);
+
+    private IReadOnlyDictionary<DomElement, BoxGeometry> GetSharedLayoutGeometry()
     {
         // The lazy build must run marked as a geometry pass, exactly as WithLayoutGeometryCache
         // marks its own. Building the snapshot creates a render projection, and that projection
@@ -84,7 +87,40 @@ public sealed partial class DomBridge
             }
         }
 
-        return snapshot.TryGetValue(ResolveRenderSource(element), out geometry);
+        return snapshot;
+    }
+
+    /// <summary>
+    /// The box that the layout gave <paramref name="element"/>, for a script that asks how big it is: none when it is not
+    /// displayed.
+    /// </summary>
+    /// <remarks>
+    /// The layout has one for that as well: as high as the page is before it, or, for a closed dialog and a closed popover,
+    /// the one they would have. So a script that asked how high something is, to see whether it is shown, was told that it
+    /// is.
+    /// </remarks>
+    private bool TryGetDisplayedBox(DomElement element, out BoxGeometry geometry)
+    {
+        geometry = default;
+        return HasBox(element) && TryGetSharedLayoutGeometry(element, out geometry);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="element"/> has a box, by itself and by all that it is in. What is in a closed
+    /// <c>details</c> has one all the same (measured).
+    /// </summary>
+    private bool HasBox(DomElement element)
+    {
+        if (!HasAssociatedLayoutBox(element))
+            return false;
+
+        for (var around = DrawnParentOf(element); around is not null; around = DrawnParentOf(around))
+        {
+            if (DisplayOf(GetComputedProps(around)) == "none")
+                return false;
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -130,11 +166,18 @@ public sealed partial class DomBridge
     // the failure this whole cache has to be incapable of. See AcquireSharedGeometrySnapshot.
     private sealed record RetainedGeometry(
         LayoutSnapshotKey Key,
-        IReadOnlyDictionary<DomElement, BoxGeometry> Snapshot);
+        IReadOnlyDictionary<DomElement, BoxGeometry> Snapshot,
+        PlacedBoxes? Placed);
 
     private RetainedGeometry? _retainedGeometry;
 
-    private void DropRetainedGeometrySnapshot() => _retainedGeometry = null;
+    private void DropRetainedGeometrySnapshot()
+    {
+        _retainedGeometry = null;
+        _scrollExtentsOf = null;
+        _scrollExtents.Clear();
+        _followedIn = null;
+    }
 
     /// <summary>
     /// The snapshot for this read pass: the retained one when nothing it depends on has changed since
@@ -172,12 +215,12 @@ public sealed partial class DomBridge
         if (_retainedGeometry is { } retained && retained.Key == CurrentLayoutSnapshotKey())
             return retained.Snapshot;
 
-        var snapshot = BuildSharedGeometrySnapshot();
-        _retainedGeometry = new RetainedGeometry(CurrentLayoutSnapshotKey(), snapshot);
+        var (snapshot, placed) = BuildSharedGeometrySnapshot();
+        _retainedGeometry = new RetainedGeometry(CurrentLayoutSnapshotKey(), snapshot, placed);
         return snapshot;
     }
 
-    private IReadOnlyDictionary<DomElement, BoxGeometry> BuildSharedGeometrySnapshot()
+    private (IReadOnlyDictionary<DomElement, BoxGeometry> Geometry, PlacedBoxes? Placed) BuildSharedGeometrySnapshot()
     {
         // Phase-5 LayoutSnapshot endgame — the CSSOM read model uses the engine's used-value `zoom`
         // (increments 1–5), not the serialization bake. Enabling NativeZoom for the snapshot layout makes
@@ -192,51 +235,14 @@ public sealed partial class DomBridge
         // still bakes.
         var previousNativeZoom = Broiler.Layout.Engine.NativeZoom.Enabled;
         Broiler.Layout.Engine.NativeZoom.Enabled = true;
+
+        // A document is laid out in the mode that this thread was in last, and a window draws its frames here: after one in
+        // quirks mode, which makes a document at least as high as the window, each frame of the page was that high.
+        var previousQuirksMode = Layout.DocumentModeContext.CurrentQuirksMode;
+        Layout.DocumentModeContext.CurrentQuirksMode = !SelectsStandardsMode();
         try
         {
-            var projection = CreateRenderProjection();
-            var viewport = new SizeF(_viewportWidth, _viewportHeight);
-
-            // Native visual-viewport: hand the document-root
-            // pinch-zoom scale to the geometry extraction (CollectLayoutGeometry scales the
-            // BoxGeometry rects by it — patch 0006) via the thread-static channel, so the snapshot
-            // carries the pinch scale natively instead of the DOM `zoom` bake. Thread-static
-            // save/restore keeps concurrent layouts unaffected. Off the native path (default) the
-            // channel is left at 0 (no scale) and the WPT-runner zoom bake path is untouched.
-            var previousVisualViewportScale = Broiler.Layout.Engine.NativeAnchorPlacement.VisualViewportScale;
-            Broiler.Layout.Engine.NativeAnchorPlacement.VisualViewportScale =
-                NativeVisualViewport && HasActiveVisualViewport() ? GetVisualViewportScale() : 0.0;
-            try
-            {
-                // A materialised iframe/object sub-document is no longer an in-tree
-                // #subdoc-root child — hand the layout view the resolver so it projects each
-                // referenced content document as a sub-viewport and composes its geometry.
-                var projectedGeometry = LayoutView.GetGeometry(
-                    projection.Document,
-                    viewport,
-                    _pageUrl,
-                    projectedContainer =>
-                    {
-                        var source = projection.SourceFor(projectedContainer) ?? projectedContainer;
-                        return ResolveContentDocumentForRender(source);
-                    });
-                var sourceGeometry = new Dictionary<DomElement, BoxGeometry>(ReferenceEqualityComparer.Instance);
-                foreach (var (projectedElement, geometry) in projectedGeometry)
-                {
-                    if (projection.SourceFor(projectedElement) is { } source)
-                        sourceGeometry[source] = geometry;
-                    else if (!ReferenceEquals(projectedElement.OwnerDocument, projection.Document))
-                        // Nested-document geometry is keyed by the resolver's canonical content
-                        // document, not by the outer projection. Preserve those live subdocument
-                        // identities until nested documents receive their own projection mapping.
-                        sourceGeometry[projectedElement] = geometry;
-                }
-                return sourceGeometry;
-            }
-            finally
-            {
-                Broiler.Layout.Engine.NativeAnchorPlacement.VisualViewportScale = previousVisualViewportScale;
-            }
+            return LayOutPage();
         }
         catch
         {
@@ -245,14 +251,61 @@ public sealed partial class DomBridge
             // never throw because the renderer choked on the document. This is the
             // bridge's safety net; the injected ILayoutView itself no longer swallows
             // the underlying cause.
-            return EmptySharedGeometry;
+            return (EmptySharedGeometry, null);
         }
         finally
         {
+            Layout.DocumentModeContext.CurrentQuirksMode = previousQuirksMode;
             Broiler.Layout.Engine.NativeZoom.Enabled = previousNativeZoom;
             // Projection preparation can populate computed-style caches for detached elements.
             // Drop them after the pass so the projection is not retained by the bridge.
             ClearComputedPropsCache();
+        }
+    }
+
+    private IReadOnlyDictionary<DomElement, BoxGeometry> LayOut(RenderProjection projection)
+    {
+        var viewport = new SizeF(_viewportWidth, _viewportHeight);
+
+        // Native visual-viewport: hand the document-root
+        // pinch-zoom scale to the geometry extraction (CollectLayoutGeometry scales the
+        // BoxGeometry rects by it — patch 0006) via the thread-static channel, so the snapshot
+        // carries the pinch scale natively instead of the DOM `zoom` bake. Thread-static
+        // save/restore keeps concurrent layouts unaffected. Off the native path (default) the
+        // channel is left at 0 (no scale) and the WPT-runner zoom bake path is untouched.
+        var previousVisualViewportScale = Broiler.Layout.Engine.NativeAnchorPlacement.VisualViewportScale;
+        Broiler.Layout.Engine.NativeAnchorPlacement.VisualViewportScale =
+            NativeVisualViewport && HasActiveVisualViewport() ? GetVisualViewportScale() : 0.0;
+        try
+        {
+            // A materialised iframe/object sub-document is no longer an in-tree
+            // #subdoc-root child — hand the layout view the resolver so it projects each
+            // referenced content document as a sub-viewport and composes its geometry.
+            var projectedGeometry = LayoutView.GetGeometry(
+                projection.Document,
+                viewport,
+                _pageUrl,
+                projectedContainer =>
+                {
+                    var source = projection.SourceFor(projectedContainer) ?? projectedContainer;
+                    return ResolveContentDocumentForRender(source);
+                });
+            var sourceGeometry = new Dictionary<DomElement, BoxGeometry>(ReferenceEqualityComparer.Instance);
+            foreach (var (projectedElement, geometry) in projectedGeometry)
+            {
+                if (projection.SourceFor(projectedElement) is { } source)
+                    sourceGeometry[source] = geometry;
+                else if (!ReferenceEquals(projectedElement.OwnerDocument, projection.Document))
+                    // Nested-document geometry is keyed by the resolver's canonical content
+                    // document, not by the outer projection. Preserve those live subdocument
+                    // identities until nested documents receive their own projection mapping.
+                    sourceGeometry[projectedElement] = geometry;
+            }
+            return sourceGeometry;
+        }
+        finally
+        {
+            Broiler.Layout.Engine.NativeAnchorPlacement.VisualViewportScale = previousVisualViewportScale;
         }
     }
 
@@ -516,6 +569,14 @@ public sealed partial class DomBridge
             var frameElement = GetOuterFrameElement(documentElement);
             if (frameElement != null)
             {
+                // The box that the layout at hand has for the frame says it, however that is sized. Its styles say it in
+                // pixels alone: a frame as wide as half the page, or as its row leaves room for, had the page's viewport.
+                if (_sharedGeometrySnapshot is not null && TryGetLaidOutBox(frameElement, out var laidOut) &&
+                    (vertical ? laidOut.ContentBox.Height : laidOut.ContentBox.Width) is > 0 and var length)
+                {
+                    return length / ZoomOfFrame(frameElement);
+                }
+
                 var frameProps = GetComputedProps(frameElement);
                 var frameLength = ParseCssLengthToPixelsWithViewport(
                     frameProps.GetValueOrDefault(vertical ? "height" : "width"),
@@ -558,9 +619,9 @@ public sealed partial class DomBridge
     {
         DomElement? htmlElement = null;
         var current = element;
-        while (ParentEl(current) != null)
+        while (DrawnParentOf(current) is { } parent)
         {
-            current = ParentEl(current);
+            current = parent;
             if (string.Equals(current.TagName, "html", StringComparison.OrdinalIgnoreCase))
                 htmlElement = current;
         }
@@ -663,9 +724,63 @@ public sealed partial class DomBridge
     {
         Span<double> xs = [box.Left, box.Left + box.Width, box.Left + box.Width, box.Left];
         Span<double> ys = [box.Top, box.Top, box.Top + box.Height, box.Top + box.Height];
+        return TryApplyTransformChain(element, xs, ys) ? BoundsOf(xs, ys) : box;
+    }
+
+    /// <summary>The axis-aligned rect around the points.</summary>
+    private static (double Left, double Top, double Width, double Height) BoundsOf(ReadOnlySpan<double> xs, ReadOnlySpan<double> ys)
+    {
+        double minX = xs[0], maxX = xs[0], minY = ys[0], maxY = ys[0];
+        for (var i = 1; i < xs.Length; i++)
+        {
+            minX = Math.Min(minX, xs[i]);
+            maxX = Math.Max(maxX, xs[i]);
+            minY = Math.Min(minY, ys[i]);
+            maxY = Math.Max(maxY, ys[i]);
+        }
+        return (minX, minY, maxX - minX, maxY - minY);
+    }
+
+    /// <summary>
+    /// Where (<paramref name="x"/>, <paramref name="y"/>) is in the border box of <paramref name="element"/>, counted
+    /// from the corner of that in the element's own CSS pixels, as if nothing had been transformed or zoomed; or null
+    /// for a point outside of the box as it is drawn.
+    /// </summary>
+    private (double X, double Y)? PointInBorderBox(DomElement element, double x, double y)
+    {
+        var (left, top, width, height) = ComputeUnzoomedLayoutRect(element);
+        var zoom = GetUsedZoomForElement(element);
+
+        // The top left corner of the box and the two next to it say where all of it is drawn: a transform makes a
+        // parallelogram of it, and the point is so far along either side.
+        Span<double> xs = [left, left + width * zoom, left];
+        Span<double> ys = [top, top, top + height * zoom];
+        TryApplyTransformChain(element, xs, ys);
+        var (acrossX, acrossY) = (xs[1] - xs[0], ys[1] - ys[0]);
+        var (downX, downY) = (xs[2] - xs[0], ys[2] - ys[0]);
+        var (fromX, fromY) = (x - xs[0], y - ys[0]);
+        var size = acrossX * downY - acrossY * downX;
+
+        // Rounded, as what is left of the arithmetic would put a point beside the edge that it is on: the cosine of
+        // 90 degrees is not quite 0. A box that is drawn without a size has no point, and no number comes out.
+        var localX = Math.Round((fromX * downY - fromY * downX) * width / size, 6);
+        var localY = Math.Round((acrossX * fromY - acrossY * fromX) * height / size, 6);
+        return localX >= 0 && localX <= width && localY >= 0 && localY <= height ? (localX, localY) : null;
+    }
+
+    /// <summary>
+    /// Moves points, by the coordinates of the layout, to where the element's own transform and those of its ancestors draw
+    /// them. Answers false, and leaves them where they are, when there is none or when it can place none.
+    /// </summary>
+    private bool TryApplyTransformChain(DomElement element, Span<double> xs, Span<double> ys)
+    {
+        Span<double> untransformedXs = stackalloc double[xs.Length];
+        Span<double> untransformedYs = stackalloc double[ys.Length];
+        xs.CopyTo(untransformedXs);
+        ys.CopyTo(untransformedYs);
 
         var transformed = false;
-        for (DomElement? current = element; current is not null; current = ParentEl(current))
+        for (DomElement? current = element; current is not null; current = DrawnParentOf(current))
         {
             // The chain stops at a <foreignObject>. Above it the ancestors are SVG elements whose
             // `transform` is a user-space mapping, not a CSS transform on a box, and the element's
@@ -680,12 +795,15 @@ public sealed partial class DomBridge
             if (string.IsNullOrWhiteSpace(transformValue))
                 continue;
 
+            if (IsOutOf(current))
+                break;
+
             var (originX, originY) = GetTransformOriginDocumentSpace(current, out var boxWidth, out var boxHeight);
             var matrix = ParseTransformFunctions(transformValue, boxWidth, boxHeight);
             if (matrix.IsIdentity)
                 continue;
 
-            for (var i = 0; i < 4; i++)
+            for (var i = 0; i < xs.Length; i++)
             {
                 var dx = xs[i] - originX;
                 var dy = ys[i] - originY;
@@ -696,7 +814,7 @@ public sealed partial class DomBridge
         }
 
         if (!transformed)
-            return box;
+            return false;
 
         // The chain's own exit. Every matrix folded above is finite — ParseTransformFunctions
         // refuses one that is not — but the point the chain rotates each box about is not part of
@@ -709,21 +827,29 @@ public sealed partial class DomBridge
         // A chain that cannot place the box contributes nothing and the element reports its
         // untransformed border box — the same rect `transform: none` answers, and the same answer
         // a refused function gives one level down.
-        for (var i = 0; i < 4; i++)
+        for (var i = 0; i < xs.Length; i++)
         {
             if (!double.IsFinite(xs[i]) || !double.IsFinite(ys[i]))
-                return box;
+            {
+                untransformedXs.CopyTo(xs);
+                untransformedYs.CopyTo(ys);
+                return false;
+            }
         }
 
-        double minX = xs[0], maxX = xs[0], minY = ys[0], maxY = ys[0];
-        for (var i = 1; i < 4; i++)
+        return true;
+
+        // What is in the top layer is drawn in the window, out of what is around it and its transforms (measured).
+        bool IsOutOf(DomElement ancestor)
         {
-            minX = Math.Min(minX, xs[i]);
-            maxX = Math.Max(maxX, xs[i]);
-            minY = Math.Min(minY, ys[i]);
-            maxY = Math.Max(maxY, ys[i]);
+            for (var inside = element; inside is not null && !ReferenceEquals(inside, ancestor); inside = DrawnParentOf(inside))
+            {
+                if (IsInTopLayer(inside))
+                    return true;
+            }
+
+            return false;
         }
-        return (minX, minY, maxX - minX, maxY - minY);
     }
 
     /// <summary>The element's transform-origin in document space — its untransformed border-box
