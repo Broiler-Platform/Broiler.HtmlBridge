@@ -1,4 +1,6 @@
 using Broiler.Dom;
+using Broiler.HtmlBridge;
+using Broiler.HtmlBridge.Dom;
 
 namespace Broiler.HtmlBridge.Tests;
 
@@ -106,5 +108,50 @@ public class ScrollLayoutTests
         Assert.Equal("200", page.Do("$('fill').title = 'changed'").Ask("down()"));
         Assert.True(page.Layouts > layouts);
         Assert.Equal(0, marked);
+    }
+
+    /// <summary>
+    /// A page that is drawn once says on each box where it is scrolled to. How far that is in a box from right to left
+    /// takes the layout, and one does for all of them, though every box that is marked changes the page.
+    /// </summary>
+    [Fact]
+    public void BoxesFromRightToLeftAreMarkedOverOneLayout()
+    {
+        const int Boxes = 5;
+        var ids = Enumerable.Range(0, Boxes).ToArray();
+        var layouts = 0;
+        DomBridge? bridge = null;
+        var factory = new DomBridgeFactory(new DomBridgeSessionOptions
+        {
+            LayoutViewFactory = () => new DeclaredFrameLayoutView(ComponentPage.Boxes("root 0,0,1024,768 body 0,0,1024,768 " +
+                string.Join(' ', ids.Select(static id => $"b{id} 0,{id * 100},200,50 in{id} 0,{id * 100},500,50"))))
+            {
+                LaidOut = _ => layouts++,
+            },
+        });
+        using var session = new ScriptEngine(new Keeping(factory, made => bridge = made)).ExecuteInteractive(
+            ["document.querySelectorAll('.b').forEach(function (b) { b.scrollLeft = -100; })"], [],
+            "<!DOCTYPE html><html id=\"root\"><head><style>body { margin: 0 } .b { direction: rtl; overflow: auto; width: 200px; height: 50px }" +
+            ".b div { width: 500px; height: 50px }</style></head><body id=\"body\">" +
+            string.Concat(ids.Select(static id => $"<div id=\"b{id}\" class=\"b\"><div id=\"in{id}\"></div></div>")) + "</body></html>",
+            "https://example.test/right-to-left");
+        Assert.NotNull(session);
+        var before = layouts;
+
+        bridge!.ResolveAnchorPositions(1024, 768);
+
+        Assert.InRange(layouts - before, 0, 1);
+        Assert.Equal(Boxes, session!.CurrentHtml().Split("data-broiler-scroll-left=\"200\"").Length - 1);
+    }
+
+    /// <summary>Makes bridges as <paramref name="inner"/> does, and shows them to the test.</summary>
+    private sealed class Keeping(DomBridgeFactory inner, Action<DomBridge?> made) : IDomBridgeRuntimeFactory
+    {
+        public IDomBridgeRuntime Create()
+        {
+            var bridge = inner.Create();
+            made(bridge as DomBridge);
+            return bridge;
+        }
     }
 }

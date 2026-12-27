@@ -120,7 +120,7 @@ public sealed partial class DomBridge
     /// produces the same visual output as a real browser scroll.
     /// </summary>
     private void ApplyScrollSimulation(DomElement root) =>
-        ApplyScrollSimulationTree(root, GetScrollSimulationScaleFactor());
+        ApplyScrollSimulationTree(root, GetScrollSimulationScaleFactor(), MeasureLaidOutTooFar(root));
 
     /// <summary>
     /// The same pass for every nested browsing context this session has materialised.
@@ -153,11 +153,48 @@ public sealed partial class DomBridge
         foreach (var contentDocument in _browsingContexts.ContentDocuments.ToList())
         {
             if (GetDocumentElement(contentDocument) is { } subRoot)
-                ApplyScrollSimulationTree(subRoot, scrollScale: 1);
+                ApplyScrollSimulationTree(subRoot, scrollScale: 1, MeasureLaidOutTooFar(subRoot));
         }
     }
 
-    private void ApplyScrollSimulationTree(DomElement el, double scrollScale)
+    /// <summary>
+    /// How far the engine has what is too wide for a right-to-left box on the wrong side (<see cref="LaidOutTooFar"/>), for
+    /// every box in <paramref name="root"/> that is scrolled to the left of where it begins.
+    /// </summary>
+    /// <remarks>
+    /// All of them are measured before the first box is marked. A mark is an attribute, which gives up the layout: box by
+    /// box, each of them had the whole page laid out again.
+    /// </remarks>
+    private Dictionary<DomElement, double> MeasureLaidOutTooFar(DomElement root)
+    {
+        var tooFar = new Dictionary<DomElement, double>(ReferenceEqualityComparer.Instance);
+        Find(root);
+        if (tooFar.Count == 0)
+            return tooFar;
+
+        return WithLayoutGeometryCache(() =>
+        {
+            foreach (var box in tooFar.Keys.ToList())
+            {
+                tooFar[box] = EnumerateScrollableOverflowDescendants(box, vertical: false)
+                    .Max(inside => (double?)LaidOutTooFar(inside.Element, box, vertical: false)) ?? 0;
+            }
+
+            return tooFar;
+        });
+
+        void Find(DomElement element)
+        {
+            if (!IsText(element) && ScrollStateFor(element).Left.TryGet(out var left) && left is double and < 0)
+                tooFar[element] = 0;
+
+            for (int i = 0; i < element.ChildNodes.Count; i++)
+                if (ChildAt(element, i) is DomElement child)
+                    Find(child);
+        }
+    }
+
+    private void ApplyScrollSimulationTree(DomElement el, double scrollScale, Dictionary<DomElement, double> laidOutTooFar)
     {
         if (!IsText(el))
         {
@@ -189,8 +226,7 @@ public sealed partial class DomBridge
                     // of it says how far that is.
                     if (scrollLeft < 0)
                     {
-                        scrollLeft += scrollScale * WithLayoutGeometryCache(() => EnumerateScrollableOverflowDescendants(el, vertical: false)
-                            .Max(inside => (double?)LaidOutTooFar(inside.Element, el, vertical: false)) ?? 0);
+                        scrollLeft += scrollScale * laidOutTooFar.GetValueOrDefault(el);
                     }
 
                     // Hand the scroll offset to the Broiler.Layout engine via data attributes
@@ -210,7 +246,7 @@ public sealed partial class DomBridge
                     // Recurse into children (nested scroll containers) and skip the DOM-shift.
                     for (int i = 0; i < el.ChildNodes.Count; i++)
                         if (ChildAt(el, i) is DomElement scrolledChild)
-                            ApplyScrollSimulationTree(scrolledChild, scrollScale);
+                            ApplyScrollSimulationTree(scrolledChild, scrollScale, laidOutTooFar);
                     return;
                 }
             }
@@ -220,7 +256,7 @@ public sealed partial class DomBridge
         // (wrapper insertion above).
         for (int i = 0; i < el.ChildNodes.Count; i++)
             if (ChildAt(el, i) is DomElement child)
-                ApplyScrollSimulationTree(child, scrollScale);
+                ApplyScrollSimulationTree(child, scrollScale, laidOutTooFar);
     }
 
     private double GetScrollSimulationScaleFactor() => HasActiveVisualViewport() ? GetVisualViewportScale() : 1;
