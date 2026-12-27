@@ -38,7 +38,8 @@ public sealed partial class DomBridge
                 IncludeHtmlDoctype: SelectsStandardsMode(),
                 MaximumDepth: MaxSerializationDepth,
                 EncodeTextNodes: false,
-                NewLineAfterDoctype: true));
+                NewLineAfterDoctype: true)
+            { RepeatLeadingNewLine = true });
     }
 
     /// <summary>
@@ -204,16 +205,18 @@ public sealed partial class DomBridge
         }
     }
 
-    private string SerializeElementToHtml(DomElement element) => SerializeNodeToHtml(element);
+    private string SerializeElementToHtml(DomElement element) => SerializeNodeToHtml(element, parsedAgain: false);
 
     /// <summary>Serializes one node of any kind — the adapter already covers text, comments,
-    /// doctypes and fragments.</summary>
-    private string SerializeNodeToHtml(DomNode node) =>
+    /// doctypes and fragments. The parser drops a line feed right after a <c>&lt;pre&gt;</c> tag, so what
+    /// is <paramref name="parsedAgain"/> has one more there; a script gets what is in the tree.</summary>
+    private string SerializeNodeToHtml(DomNode node, bool parsedAgain) =>
         HtmlSerializer.Serialize(node, CreateSerializationAdapter(),
-            new HtmlSerializationOptions(MaximumDepth: MaxSerializationDepth, EncodeTextNodes: false));
+            new HtmlSerializationOptions(MaximumDepth: MaxSerializationDepth, EncodeTextNodes: false)
+            { RepeatLeadingNewLine = parsedAgain });
 
     private string SerializeChildrenToHtml(DomNode node) =>
-        string.Concat(SerializationChildrenOf(node).Select(SerializeNodeToHtml));
+        string.Concat(SerializationChildrenOf(node).Select(child => SerializeNodeToHtml(child, parsedAgain: false)));
 
     private void ApplySerializationTransforms(DomElement root)
     {

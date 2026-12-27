@@ -211,7 +211,7 @@ public static class PreloadScanner
         // element's end tag must not re-open the outer one's contents to the scan.
         var inertDepth = 0;
 
-        foreach (var token in new HtmlTokenizer().Tokenize(html))
+        foreach (var token in HtmlTokenizer.Tokenize(html))
         {
             if (token.Type == TokenType.EndTag)
             {
