@@ -426,13 +426,21 @@ internal sealed partial class CustomElementsBinding(ICustomElementsHost host)
         if (call.Length == 0 || !call[0].IsObject || _host.FindNode(call[0]) is not { } root)
             return JsValue.Undefined;
 
+        UpgradeTree(root);
+        return JsValue.Undefined;
+    }
+
+    /// <summary>
+    /// Upgrades <paramref name="root"/>'s shadow-including inclusive descendants, in tree order, that have a
+    /// definition and are not upgraded yet.
+    /// </summary>
+    internal void UpgradeTree(DomNode root)
+    {
         foreach (var element in InclusiveElements(root))
         {
             if (DefinitionFor(element) is { } definition)
                 TryUpgrade(element, definition);
         }
-
-        return JsValue.Undefined;
     }
 
     /// <summary>
