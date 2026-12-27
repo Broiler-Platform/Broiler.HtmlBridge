@@ -68,6 +68,36 @@ public class InlineStyleAnswerTests
         Assert.Equal("false, \"\", 1", page.Ask("(s.width = '5px', all(coloured(), s.color, s.length))"));
     }
 
+    /// <summary>What takes the last declaration away leaves the attribute, empty.</summary>
+    [Theory]
+    [InlineData("e.style = ''")]
+    [InlineData("e.style = 123")]
+    [InlineData("s.cssText = ''")]
+    [InlineData("s.cssText = 'nonsense'")]
+    [InlineData("s.color = ''")]
+    [InlineData("s.removeProperty('color')")]
+    public void TheAttributeStaysWhenNothingIsDeclared(string clear)
+    {
+        using var page = Page();
+
+        Assert.Equal("\"\", true, 0", page.Ask($"(s.color = 'red', {clear}, all(e.getAttribute('style'), e.matches('[style]'), s.length))"));
+        Assert.Equal("true", page.Ask("all(/ style=\"\"/.test(e.outerHTML))"));
+    }
+
+    /// <summary>An element without the attribute gets it from a new text, and not from taking away what is not there.</summary>
+    [Theory]
+    [InlineData("e.style = ''", true)]
+    [InlineData("s.cssText = ''", true)]
+    [InlineData("s.color = ''", false)]
+    [InlineData("s.color = 'nonsense'", false)]
+    [InlineData("s.removeProperty('color')", false)]
+    public void OnlyATextGivesAnElementTheAttribute(string change, bool expected)
+    {
+        using var page = Page();
+
+        Assert.Equal(expected ? "true" : "false", page.Ask($"({change}, all(e.hasAttribute('style')))"));
+    }
+
     /// <summary>It answers with a text, also for a number.</summary>
     [Fact]
     public void ItAnswersWithAText()

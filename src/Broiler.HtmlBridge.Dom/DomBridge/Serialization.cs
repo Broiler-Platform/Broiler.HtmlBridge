@@ -86,10 +86,11 @@ public sealed partial class DomBridge
     /// <summary>
     /// Serializes the element's authoritative inline-style dict back into its canonical
     /// <c>style=</c> attribute in CSSOM serialization form (shorthand-first, <c>"; "</c>-joined),
-    /// removing the attribute when the dict is empty. This is the single inline-style write-through:
+    /// emptying the attribute when the dict is empty. An element without one gets none then: CSSOM changes nothing
+    /// when a declaration that is not there is taken away. This is the single inline-style write-through:
     /// it runs at serialization (<see cref="ReflectRenderState"/>) and after every
     /// script <c>element.style</c> mutation, so a JS style mutation and <c>getAttribute("style")</c>
-    /// observe the same state. Uses the node-model <see cref="DomBridgeUtils.SetAttr"/>/<see cref="DomBridgeUtils.RemoveAttr"/> (not
+    /// observe the same state. Uses the node-model <see cref="DomBridgeUtils.SetAttr"/> (not
     /// the JS <c>setAttribute</c> binding), so there is no reparse loop back into the dict.
     /// </summary>
     private void SyncStyleAttributeFromInlineStyle(DomElement element)
@@ -100,7 +101,8 @@ public sealed partial class DomBridge
         var style = EffectiveInlineStyle(element);
         if (style.Count == 0)
         {
-            RemoveAttr(element, "style");
+            if (TryGetAttribute(element, "style", out var declared) && declared.Length > 0)
+                SetAttr(element, "style", string.Empty);
             return;
         }
 
@@ -578,9 +580,16 @@ public sealed partial class DomBridge
             var name = attribute.QualifiedName;
             var value = attribute.Value;
             if (name.Equals("id", StringComparison.OrdinalIgnoreCase) ||
-                name.Equals("class", StringComparison.OrdinalIgnoreCase) ||
-                name.Equals("style", StringComparison.OrdinalIgnoreCase))
+                name.Equals("class", StringComparison.OrdinalIgnoreCase))
             {
+                continue;
+            }
+
+            if (name.Equals("style", StringComparison.OrdinalIgnoreCase))
+            {
+                // The serializer writes the declarations (GetStyles), and nothing where there are none.
+                if (value.Length == 0 && !DrawnInlineStyle(element).Any())
+                    yield return new("style", string.Empty);
                 continue;
             }
 

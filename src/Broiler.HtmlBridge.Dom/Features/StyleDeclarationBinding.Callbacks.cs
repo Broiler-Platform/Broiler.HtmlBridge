@@ -41,6 +41,10 @@ internal static partial class StyleDeclarationBinding
             }
         }
 
+        // The element has the attribute from here on, even if it declares nothing: style = '' leaves style="".
+        if (!DomBridgeUtils.HasAttr(element, "style"))
+            DomBridgeUtils.SetAttr(element, "style", string.Empty);
+
         onMutation?.Invoke();
         return JsValue.Undefined;
     }
