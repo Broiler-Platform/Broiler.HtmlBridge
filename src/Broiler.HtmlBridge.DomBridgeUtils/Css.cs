@@ -142,14 +142,31 @@ public static partial class DomBridgeUtils
 
     internal static void ApplyUserAgentPropertyDefaults(Dictionary<string, string> computed, DomElement element)
     {
-        if (CssUserAgentDefaults.PropertyValues.TryGetValue(element.TagName, out var props))
+        if (UserAgentPropertyDefaultsOf(element) is not { } props)
+            return;
+
+        foreach (var (prop, val) in props)
         {
-            foreach (var (prop, val) in props)
-            {
-                if (!computed.ContainsKey(prop))
-                    computed[prop] = val;
-            }
+            if (!computed.ContainsKey(prop))
+                computed[prop] = val;
         }
+    }
+
+    /// <summary>
+    /// What the user-agent stylesheet declares for <paramref name="element"/> besides <c>display</c>, or null for
+    /// nothing: by its tag, and for an HTML <c>input</c> by its <c>type</c> attribute as it is written.
+    /// </summary>
+    internal static IReadOnlyDictionary<string, string>? UserAgentPropertyDefaultsOf(DomElement element)
+    {
+        if (CssUserAgentDefaults.PropertyValues.TryGetValue(element.TagName, out var byTag))
+            return byTag;
+
+        return string.Equals(element.TagName, "input", StringComparison.OrdinalIgnoreCase) &&
+            IsHtmlNamespace(element) &&
+            TryGetAttribute(element, "type", out var type) &&
+            CssUserAgentDefaults.InputTypePropertyValues.TryGetValue(type, out var byType)
+                ? byType
+                : null;
     }
 
     /// <summary>

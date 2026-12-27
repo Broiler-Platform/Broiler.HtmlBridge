@@ -529,7 +529,7 @@ public sealed partial class DomBridge
             map["display"] = display;
         }
 
-        if (CssUserAgentDefaults.PropertyValues.TryGetValue(element.TagName, out var defaults))
+        if (UserAgentPropertyDefaultsOf(element) is { } defaults)
         {
             foreach (var (prop, _) in defaults)
             {
