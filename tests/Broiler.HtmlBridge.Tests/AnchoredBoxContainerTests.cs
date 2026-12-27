@@ -361,7 +361,7 @@ public class AnchoredBoxContainerTests
     {
         var html = Page(
             "#card { display: inline; position: relative } #q { top: anchor(--a bottom); left: anchor(--a right) }",
-            "<p id=\"p\">some text <span id=\"card\">" + Anchor + Box + "</span></p>", "", "", drawnOnce: true);
+            "<div id=\"p\">some text <span id=\"card\">" + Anchor + Box + "</span></div>", "", "", drawnOnce: true);
 
         AssertDrawn("top: 170px; left: 200px", StyleOf("q", html));
         Assert.Matches("<span id=\"card\"[^>]*>.*id=\"q\".*</span>", html);

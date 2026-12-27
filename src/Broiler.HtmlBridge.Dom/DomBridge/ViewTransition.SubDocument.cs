@@ -104,7 +104,7 @@ public sealed partial class DomBridge
         if (docRoot.ChildNodes.Count == 0)
             return null;
 
-        return string.Concat(ChildElements(docRoot).Select(SerializeElementToHtml));
+        return string.Concat(ChildElements(docRoot).Select(element => SerializeNodeToHtml(element, parsedAgain: true)));
     }
 
     /// <summary>
