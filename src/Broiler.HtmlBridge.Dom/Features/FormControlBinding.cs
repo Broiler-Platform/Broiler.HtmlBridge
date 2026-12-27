@@ -267,9 +267,11 @@ internal sealed class FormControlBinding(IFormControlHost host)
         return string.Empty;
     }
 
-    private static JsValue SetType(DomElement element, in JsCall call)
+    private JsValue SetType(DomElement element, in JsCall call)
     {
         DomBridgeUtils.SetAttr(element, "type", call.Length > 0 ? call.Realm.ToJsString(call[0]) : string.Empty);
+        // The page's selectors go by it, and so do the user agent's defaults for an input.
+        _host.InvalidateStyleScope(element);
         return JsValue.Undefined;
     }
 
