@@ -21,7 +21,6 @@ public sealed partial class DomBridge
     /// </summary>
     private void ResolvePositionAreaValues(DomElement element, Dictionary<string, AnchorInfo> anchorRegistry,
         HashSet<DomElement> scrollContainersNeedingRelative,
-        List<(DomElement element, DomElement oldParent, DomElement newParent)> deferredDomMoves,
         Dictionary<string, IReadOnlyDictionary<string, string>> positionTryRules)
     {
         if (!IsText(element))
@@ -79,39 +78,6 @@ public sealed partial class DomBridge
                         BakedInlineStyle(element)["position"] = "fixed";
                     }
 
-                    // Broiler's renderer cannot place absolutely positioned
-                    // children inside inline elements (e.g. <span> with
-                    // position:relative).  When the containing block is an
-                    // inline element, promote the box to the nearest block-level
-                    // ancestor, from which FindPlaceInArea has its coordinates, and
-                    // ensure that this has position:relative.
-                    if (scrollContainer == null)
-                    {
-                        var inlineCB = FindContainingBlockElement(element);
-                        if (inlineCB != null && IsInlineContainingBlock(inlineCB))
-                        {
-                            var (_, _, blockAncestor) = ComputeInlineCBOffset(inlineCB);
-
-                            // Ensure the block ancestor has position:relative
-                            // so the renderer can place the abs-pos element.
-                            if (blockAncestor != null)
-                            {
-                                var blockProps = GetComputedProps(blockAncestor);
-                                string? blockPos = blockProps.GetValueOrDefault("position");
-                                if (blockPos == null || blockPos == "static")
-                                    BakedInlineStyle(blockAncestor)["position"] = "relative";
-                            }
-
-                            // Defer the move to avoid collection modification
-                            // during tree traversal.
-                            if (blockAncestor != null && ParentEl(element) != blockAncestor
-                                && ParentEl(element) != null)
-                            {
-                                deferredDomMoves.Add((element, ParentEl(element), blockAncestor));
-                            }
-                        }
-                    }
-
                     WriteInArea(element, inArea, style);
 
                     // Record the scroll container for deferred position:relative.
@@ -132,8 +98,7 @@ public sealed partial class DomBridge
         // (SnapshotChildren) as BuildAnchorRegistry / ResolveAnchorCenter /
         // InlineContainingBlocks.
         foreach (var child in SnapshotChildren(element))
-            ResolvePositionAreaValues(child, anchorRegistry, scrollContainersNeedingRelative,
-                deferredDomMoves, positionTryRules);
+            ResolvePositionAreaValues(child, anchorRegistry, scrollContainersNeedingRelative, positionTryRules);
     }
 
     /// <summary>
@@ -258,14 +223,6 @@ public sealed partial class DomBridge
         double top = AlignedInArea(style, "align-self", "top", "bottom", box.Top,
             area.Top, area.Top + area.Height - takenH, (seen?.Top + seen?.Bottom - takenH) / 2);
 
-        // From the block that a box in an inline one is promoted to.
-        if (scrollContainer == null && containingBlock != null && IsInlineContainingBlock(containingBlock))
-        {
-            var (inlineOffX, inlineOffY, _) = ComputeInlineCBOffset(containingBlock);
-            left += inlineOffX;
-            top += inlineOffY;
-        }
-
         // How large it is by itself the layout does not tell of one that it has between two insets. Then there is room.
         bool HasRoom(string size, bool vertical, double taken, double free) => taken < free + 0.5 ||
             fallback?.ContainsKey(size) != true && TryCalculatePx(style.GetValueOrDefault(size)) is null && IsStretchedInLayout(element, vertical);
@@ -318,6 +275,11 @@ public sealed partial class DomBridge
         var (margins, taken) = (place.Margins, place.Taken);
         SetPositionAreaResolution(element, place.Left + margins.Left, place.Top + margins.Top,
             Math.Max(0, taken.Width - margins.Left - margins.Right), Math.Max(0, taken.Height - margins.Top - margins.Bottom));
+
+        // It is still hidden while its anchor is scrolled out of view, which the engine takes to be the default of a box
+        // that has an area. On a page that is drawn again and again the engine does not know what is scrolled.
+        if (_anchorPassAppliedToLiveTree && string.IsNullOrWhiteSpace(style.GetValueOrDefault("position-visibility")))
+            BakedInlineStyle(element)["position-visibility"] = "anchors-visible";
 
         // Non-MVP box: this box was just baked into explicit inline pixel values, so
         // neutralize position-area on it (inline wins the cascade) to stop the engine's
@@ -462,9 +424,8 @@ public sealed partial class DomBridge
         // is IN the MVP subset: the engine's abspos layout places a box inside an inline
         // element against the real inline-box bounding box (CssBox.GetInlineBoundingBox,
         // CSS2.1 §10.1), which the bridge's estimator could not. The box stays inside the
-        // inline CB (PromoteAbsPosFromInlineCBs skips the whole inline CB in native mode —
-        // see InlineCbHasNativeAnchorBox) so the engine lays out the intact anchor + target
-        // subtree.
+        // inline CB, also when the bridge places it, so the engine lays out the intact anchor +
+        // target subtree.
         //
         // The engine does not blockify an abspos inline element (the cascade's CSS2.1 §9.7
         // adjustment fires only for float — see DomParser.CascadeApplyStyles), so it treats
@@ -495,7 +456,7 @@ public sealed partial class DomBridge
     /// <summary>
     /// Whether <paramref name="box"/> goes right next to its anchor in its area, which is where the layout engine puts
     /// every box: without the gap that a margin leaves, and not to the side that has an inset, or where the box is
-    /// aligned to by itself. Nor is a box with content there a percentage of its area.
+    /// aligned to by itself. Nor is a box with content there a percentage of its area, or stretched over it.
     /// </summary>
     private bool IsNextToAnchor(DomElement box)
     {
@@ -506,45 +467,19 @@ public sealed partial class DomBridge
         if (isEmpty && BoxEdgeProperties.Concat(Sides).Any(property => HasPercent(style.GetValueOrDefault(property))))
             return true;
 
+        // The engine stretches one without content over all of its area, and there it knows better where an inline container is.
+        bool IsAlignedByEngine(string size, string alignment) =>
+            AlignmentOf(style, alignment) is null or "auto" or "normal" || isEmpty && IsStretchedOverArea(box, style, size, alignment);
+
         // An inset of 0 is one, unless the other side has one as well.
         bool IsFree(string start, string end) => IsAutoInset(style.GetValueOrDefault(start)) == IsAutoInset(style.GetValueOrDefault(end));
         return BoxEdgeProperties.Take(4).Concat(Sides).All(property => ResolvePctOrPx(style.GetValueOrDefault(property), 1) == 0) &&
             IsFree("left", "right") && IsFree("top", "bottom") &&
             (isEmpty || !HasPercent(style.GetValueOrDefault("width")) && !HasPercent(style.GetValueOrDefault("height"))) &&
-            AlignmentOf(style, "justify-self") is null or "auto" or "normal" && AlignmentOf(style, "align-self") is null or "auto" or "normal";
+            IsAlignedByEngine("width", "justify-self") && IsAlignedByEngine("height", "align-self");
     }
 
     private static readonly string[] Sides = ["top", "right", "bottom", "left"];
-
-    /// <summary>
-    /// Whether native mode would hand this element's <c>position-area</c> off to the
-    /// engine's placement post-pass instead of pre-baking it — i.e. it satisfies
-    /// <see cref="IsMvpNativeAnchorBox"/> under the same computed-property and anchor
-    /// resolution <see cref="ResolvePositionAreaValues"/> uses. Used by
-    /// the inline-CB promotion pass to leave such a box (and its inline containing block's
-    /// subtree) intact for the engine rather than DOM-moving it out. Returns
-    /// <c>false</c> when the element has no resolvable <c>position-area</c>/anchor.
-    /// </summary>
-    private bool IsNativeMvpPositionAreaBox(DomElement element)
-    {
-        if (IsText(element))
-            return false;
-
-        var cssProps = CollectMatchedRuleProperties(element);
-        foreach (var kv in BakedInlineStyle(element))
-            cssProps[kv.Key] = kv.Value;
-
-        string? positionArea = cssProps.GetValueOrDefault("position-area");
-        string? positionAnchor = cssProps.GetValueOrDefault("position-anchor");
-        if (string.IsNullOrWhiteSpace(positionArea) || positionArea == "none" ||
-            string.IsNullOrWhiteSpace(positionAnchor))
-            return false;
-
-        // The registration check lives in IsMvpNativeAnchorBox (via _anchorsByName, which is
-        // populated alongside the full anchor registry), so an unregistered anchor already
-        // yields false there — no separate anchor lookup needed here.
-        return IsMvpNativeAnchorBox(element, positionAnchor, cssProps);
-    }
 
     /// <summary>
     /// Computes the grid cell for a given <c>position-area</c> value using

@@ -147,17 +147,15 @@ public sealed partial class DomBridge
 
         // 3. Resolve position-area values on anchored elements.
         //    Collects scroll containers that need position:relative but defers stamping it
-        //    (step 3e) until after the deferred DOM moves, tagging each anchor-induced scroller
+        //    (step 3e) until all boxes are placed, tagging each anchor-induced scroller
         //    with data-broiler-anchor-cb so the engine's native position-visibility pass still
         //    treats it as an intervening clip container.
         var scrollContainersNeedingRelative = new HashSet<DomElement>();
-        var deferredDomMoves = new List<(DomElement element, DomElement oldParent, DomElement newParent)>();
         // Native mode makes this a per-element decision: MVP-subset boxes are
         // left un-baked (their CSS survives for the engine post-pass) while every other
         // box is baked as usual — see ResolvePositionAreaValues.
         ResolvePositionAreaValues(
-            root, anchorRegistry, scrollContainersNeedingRelative,
-            deferredDomMoves, positionTryRules);
+            root, anchorRegistry, scrollContainersNeedingRelative, positionTryRules);
 
         // 3a2. align-self/justify-self: anchor-center on elements with position-anchor but no
         //      position-area is centred natively by the engine post-pass
@@ -173,21 +171,6 @@ public sealed partial class DomBridge
         //     (CssBox.ResolvePositionVisibility); the scroll-container marker stamped in step 3e
         //     gives the engine the pre-position:relative CB view the decision needs. The bridge
         //     pre-bakes no display:none of its own.
-
-        // 3d. Apply deferred DOM moves (inline CB → block ancestor promotion).
-        //     Must be done after all position-area resolution is complete
-        //     to avoid collection modification during traversal.
-        foreach (var (el, oldParent, newParent) in deferredDomMoves)
-        {
-            RemoveChildFrom(oldParent, el);
-            newParent.AppendChild(el);
-        }
-
-        // 3d2. Promote any remaining absolutely positioned children of
-        //      inline CBs to the block-level ancestor.  This handles
-        //      non-position-area elements (like anchor elements) that
-        //      the Broiler renderer can't place inside inline boxes.
-        PromoteAbsPosFromInlineCBs(root);
 
         // 3e. Now apply deferred position:relative to scroll containers
         //     used as containing blocks by position-area.
@@ -539,16 +522,9 @@ public sealed partial class DomBridge
                 ResolveAnchorFunctions(projectedRoot, anchorRegistry, positionTryRules);
 
                 // A scroll container that contains a box here is one that does so by itself.
-                var deferredDomMoves = new List<(DomElement element, DomElement oldParent, DomElement newParent)>();
                 var scrollContainersNeedingRelative = new HashSet<DomElement>();
-                ResolvePositionAreaValues(projectedRoot, anchorRegistry, scrollContainersNeedingRelative, deferredDomMoves, positionTryRules);
+                ResolvePositionAreaValues(projectedRoot, anchorRegistry, scrollContainersNeedingRelative, positionTryRules);
                 ResolvePositionTryFallbacks(projectedRoot, anchorRegistry, positionTryRules);
-
-                foreach (var (el, oldParent, newParent) in deferredDomMoves)
-                {
-                    RemoveChildFrom(oldParent, el);
-                    newParent.AppendChild(el);
-                }
 
                 foreach (var sc in scrollContainersNeedingRelative)
                 {

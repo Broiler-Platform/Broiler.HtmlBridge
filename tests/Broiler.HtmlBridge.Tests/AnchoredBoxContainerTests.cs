@@ -353,18 +353,68 @@ public class AnchoredBoxContainerTests
     }
 
     /// <summary>
-    /// A host that draws a page once has absolute boxes taken out of an inline box that contains them. Nothing contains
-    /// a fixed box there, and it was moved by as much as that inline box is from the start of its line.
+    /// The layout engine places what an inline box contains by where that is, so everything stays in it on a page that a host
+    /// draws once, too. Absolute boxes were taken out there and put by a guess of how far the inline box is from the start of
+    /// its line: 21 pixels away from where Chromium has them, after a line of text.
     /// </summary>
-    [Fact]
-    public void AFixedBoxStaysInTheInlineBoxThatItIsIn()
+    [Theory]
+    [InlineData("fixed", "top: anchor(--a bottom); left: anchor(--a right)", "top: 170px; left: 200px")]
+    [InlineData("absolute", "top: anchor(--a bottom); left: anchor(--a right)", "")]
+    [InlineData("absolute", "position-anchor: --a; position-area: bottom right; margin: 4px", "top: 130px; left: 180px")]
+    [InlineData("absolute", "top: 5px; left: 6px", "")]
+    public void ABoxStaysInTheInlineBoxThatItIsIn(string position, string declarations, string expected)
     {
         var html = Page(
-            "#card { display: inline; position: relative } #q { top: anchor(--a bottom); left: anchor(--a right) }",
+            $"#card {{ display: inline; position: relative }} #q {{ position: {position}; {declarations} }}",
             "<p id=\"p\">some text <span id=\"card\">" + Anchor + Box + "</span></p>", "", "", drawnOnce: true);
 
-        AssertDrawn("top: 170px; left: 200px", StyleOf("q", html));
-        Assert.Matches("<span id=\"card\"[^>]*>.*id=\"q\".*</span>", html);
+        if (expected.Length > 0)
+            AssertDrawn(expected, StyleOf("q", html));
+        else
+            Assert.Empty(StyleOf("q", html));
+        Assert.Empty(StyleOf("anc", html));
+        Assert.Empty(StyleOf("p", html));
+        Assert.Matches("<span id=\"card\"[^>]*>.*id=\"anc\".*id=\"q\".*</span>", html);
+    }
+
+    /// <summary>
+    /// The layout engine stretches a box without content over all of its area, and it is left to that. One with content it
+    /// makes as large as that, so the bridge places it.
+    /// </summary>
+    [Theory]
+    [InlineData("<div id=\"q\"></div>", "", true)]
+    [InlineData("<div id=\"q\"></div>", "width: 60px", false)]
+    [InlineData("<div id=\"q\"></div>", "margin: 4px", false)]
+    [InlineData(Box, "", false)]
+    public void AStretchedBoxWithoutContentIsLeftToTheEngine(string box, string declarations, bool isLeft)
+    {
+        var html = Page(
+            $"#q {{ position: absolute; position-anchor: --a; position-area: bottom right; align-self: stretch; justify-self: stretch; {declarations} }}",
+            Card(Anchor + box), "", "", drawnOnce: true);
+
+        Assert.Equal(isLeft, !StyleOf("q", html).Contains("position-area: none", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The layout engine hides a box while its anchor is scrolled out of view, by default when it has a
+    /// <c>position-area</c>. The bridge takes that away from one that it places itself, so it says so there. The box was
+    /// drawn on a page that a host draws once. What the page says goes before that.
+    /// </summary>
+    [Theory]
+    [InlineData("top: 0; left: 0", "position-visibility: anchors-visible")]
+    [InlineData("margin: 4px", "position-visibility: anchors-visible")]
+    [InlineData("margin: 4px; position-visibility: always", null)]
+    public void ABoxIsHiddenWithItsAnchor(string declarations, string? expected)
+    {
+        var style = StyleOf("q", Page(
+            $"#q {{ position: absolute; position-anchor: --a; position-area: bottom right; {declarations} }} #card {{ overflow: auto }}",
+            Card(Anchor + Box + Tall), "card.scrollTop = 200;", "tall 20,40,400,900", drawnOnce: true));
+
+        AssertDrawn("position-area: none", style);
+        if (expected is not null)
+            AssertDrawn(expected, style);
+        else
+            Assert.DoesNotContain("position-visibility", style, StringComparison.Ordinal);
     }
 
     private static string Card(string inside) => $"<div id=\"top\"></div><div id=\"card\">{inside}</div>";
