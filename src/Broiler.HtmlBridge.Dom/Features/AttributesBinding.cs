@@ -447,7 +447,9 @@ internal sealed partial class AttributesBinding(IAttributesHost host)
             _host.CompileInlineEventAttribute(element, attrName, attrVal);
         }
 
-        if (!string.Equals(attrName, "style", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(attrName, "class", StringComparison.OrdinalIgnoreCase))
+            _host.InvalidateStyleAfterWriteTo(element);
+        else if (!string.Equals(attrName, "style", StringComparison.OrdinalIgnoreCase))
             _host.InvalidateStyleScope(element);
     }
 
@@ -494,7 +496,9 @@ internal sealed partial class AttributesBinding(IAttributesHost host)
             _host.CompileInlineEventAttribute(element, attrName, attrVal);
         }
 
-        if (!string.Equals(attrName, "style", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(attrName, "class", StringComparison.OrdinalIgnoreCase))
+            _host.InvalidateStyleAfterWriteTo(element);
+        else if (!string.Equals(attrName, "style", StringComparison.OrdinalIgnoreCase))
             _host.InvalidateStyleScope(element);
     }
 

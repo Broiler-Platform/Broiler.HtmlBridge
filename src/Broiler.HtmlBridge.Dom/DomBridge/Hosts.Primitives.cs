@@ -34,6 +34,8 @@ public sealed partial class DomBridge
 
     void IStyleInvalidationHost.InvalidateStyleScope(DomElement anchor) => InvalidateStyleScope(anchor);
 
+    void IStyleInvalidationHost.InvalidateStyleAfterWriteTo(DomElement element) => InvalidateStyleAfterWriteTo(element);
+
     DomNode IDocumentNodeHost.DocumentNode => _document;
 
     string IPageUrlHost.PageUrl => _pageUrl;

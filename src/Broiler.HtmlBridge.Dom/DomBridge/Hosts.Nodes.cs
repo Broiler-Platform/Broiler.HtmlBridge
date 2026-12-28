@@ -22,7 +22,7 @@ public sealed partial class DomBridge : IAttributesHost
         InlineStyle(element).Clear();
         foreach (var kv in ParseStyle(value, reportDrops: true))
             InlineStyle(element)[kv.Key] = kv.Value;
-        InvalidateStyleScope(element);
+        InvalidateStyleAfterWriteTo(element);
     }
 
     void IAttributesHost.CompileInlineEventAttribute(DomElement element, string attributeName, string code) =>

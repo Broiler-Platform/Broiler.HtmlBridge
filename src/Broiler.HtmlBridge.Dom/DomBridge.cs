@@ -436,7 +436,7 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
         _scriptInsertion = new Dom.Runtime.ScriptInsertionRunner(this);
         _document = new DomDocument();
         // A sheet's text changing through the DOM invalidates computed style; see OnStyleSheetSourceMutation.
-        _document.Mutated += OnStyleSheetSourceMutation;
+        ListenForSheetChanges(_document);
         // A popover removed, or its attribute changed, and a select's options moved (DomBridge/ElementStateMutations.cs).
         _document.Mutated += OnElementStateMutation;
         // What is assigned to a slot of a component (DomBridge/Slots.cs).
@@ -570,7 +570,7 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
         var document = new DomDocument();
         DocumentStateFor(document).HasViewport.Set(false);
         // Its sheets resolve through the same computed-style memo as the page's.
-        document.Mutated += OnStyleSheetSourceMutation;
+        ListenForSheetChanges(document);
         document.Mutated += OnElementStateMutation;
         document.Mutated += OnSlotMutation;
         document.Removing += OnRemoving;

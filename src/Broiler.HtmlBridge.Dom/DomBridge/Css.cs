@@ -145,6 +145,36 @@ public sealed partial class DomBridge
             nodes.OfType<DomElement>().Any(static node => ShadowIncludingElementsOf(node).Any(static element => IsStyleSheetOwner(element) || IsDefaultStyle(element)));
     }
 
+    /// <summary>What <see cref="SheetVersionOf"/> adds to the version of each document this bridge owns.</summary>
+    private readonly ConditionalWeakTable<DomDocument, StrongBox<ulong>> _sheetVersionOffsets = [];
+
+    private void ListenForSheetChanges(DomDocument document)
+    {
+        // One less for a write of a class or an inline style makes up for the version it took. Another thread can ask in
+        // between, and what it stores is of a version that the next change would have, so that one gets a far higher one.
+        const ulong AnyOtherChange = 1UL << 32;
+        var offset = new StrongBox<ulong>();
+        _sheetVersionOffsets.Add(document, offset);
+        document.Mutated += record =>
+        {
+            var isStyleWrite = record is { Type: DomMutationType.Attributes, AttributeNamespace: null, AttributeName: "class" or "style" };
+            Interlocked.Add(ref offset.Value, isStyleWrite ? ulong.MaxValue : AnyOtherChange);
+        };
+        document.Mutated += OnStyleSheetSourceMutation;
+    }
+
+    /// <summary>
+    /// The <see cref="DomDocument.Version"/> of <paramref name="document"/> as far as its sheets go: it stays when a
+    /// class or an inline style is written.
+    /// </summary>
+    /// <remarks>
+    /// Which elements are sheets and what they say depends on neither, and these are what scripts write most. Each
+    /// write had the whole tree walked for its sheets again, by the next question for a style. Any other change
+    /// counts, also one that the document tells nobody of.
+    /// </remarks>
+    private ulong SheetVersionOf(DomDocument document) =>
+        document.Version + (_sheetVersionOffsets.TryGetValue(document, out var offset) ? Volatile.Read(ref offset.Value) : 0);
+
     // ------------------------------------------------------------------
     //  CSS specificity (Level 3) and <style> / <link> cascading
     // ------------------------------------------------------------------
@@ -211,6 +241,22 @@ public sealed partial class DomBridge
             return;
 
         InvalidateStyleScopeRecursive(docRoot);
+    }
+
+    /// <summary>
+    /// As <see cref="InvalidateStyleScope"/>, for a script's write of the class or the inline style of
+    /// <paramref name="element"/>.
+    /// </summary>
+    /// <remarks>
+    /// Every resolved style is dropped, as the write can restyle any element. But no declarations of another element
+    /// are looked through for some that came from a rule (<see cref="InvalidateElementStyles"/>): only a render
+    /// projection's elements get such, and scripts do not write to these. On a page of 1,500 elements that was most of
+    /// what the write took.
+    /// </remarks>
+    internal void InvalidateStyleAfterWriteTo(DomElement element)
+    {
+        ClearComputedPropsCache();
+        InvalidateElementStyles(element);
     }
 
     private void FlushPendingStyleInvalidations()
@@ -325,15 +371,11 @@ public sealed partial class DomBridge
         pseudoElement = CssStyleEngine.NormalizePseudoElement(pseudoElement);
         var map = BuildComputedStyleMap(element, pseudoElement);
         // `overlay` (CSS Position 4) is UA-controlled — it is not in the author cascade, so the
-        // engine map never carries it. Surface its computed value for getComputedStyle here (copying
-        // first so a memoised engine map is never mutated). Pseudo-elements never enter the top layer.
+        // engine map never carries it. Surface its computed value for getComputedStyle here (in the map itself,
+        // which is made for this call). Pseudo-elements never enter the top layer.
         if (element != null && pseudoElement == null)
         {
-            map = new Dictionary<string, string>(map, StringComparer.OrdinalIgnoreCase)
-            {
-                ["overlay"] = ComputeOverlayValue(element),
-            };
-
+            map["overlay"] = ComputeOverlayValue(element);
             ApplyUserAgentDefaultsToComputedStyle(element, map);
         }
 
