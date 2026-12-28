@@ -334,7 +334,7 @@ public sealed partial class DomBridge
     /// <summary>The element's one <c>DOMTokenList</c>, built on first use.</summary>
     private JsValue ClassListFor(DomElement element) =>
         _classLists.GetValue(element, key => new StrongBox<JsValue>(
-            Dom.Features.ClassListBinding.Build(Realm, key, InvalidateStyleScope))).Value;
+            Dom.Features.ClassListBinding.Build(Realm, key, InvalidateStyleAfterWriteTo))).Value;
 }
 
 /// <summary>
@@ -544,7 +544,7 @@ public sealed partial class DomBridge
     private Action InlineStyleMutation(DomElement element) => () =>
     {
         SyncStyleAttributeFromInlineStyle(element);
-        InvalidateStyleScope(element);
+        InvalidateStyleAfterWriteTo(element);
     };
 
     /// <summary>

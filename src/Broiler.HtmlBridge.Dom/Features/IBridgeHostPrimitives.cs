@@ -63,6 +63,9 @@ internal interface IJsObjectHost
 internal interface IStyleInvalidationHost
 {
     void InvalidateStyleScope(DomElement anchor);
+
+    /// <summary>For a write of the class or the inline style of <paramref name="element"/>, and nothing else.</summary>
+    void InvalidateStyleAfterWriteTo(DomElement element);
 }
 
 /// <summary>The document's own node — the root a range created without an explicit one belongs to.</summary>

@@ -102,7 +102,7 @@ internal static class GlobalAttributeBinding
         var val = StringArgument(in call);
         element.ClassName = val;
         DomBridgeUtils.SetAttr(element, "class", val);
-        host.InvalidateStyleScope(element);
+        host.InvalidateStyleAfterWriteTo(element);
         return JsValue.Undefined;
     }
 

@@ -200,8 +200,9 @@ internal sealed class ComputedStyleEngineScope(CssStyleScopeBuilder scopeBuilder
     /// here, against a 30-second per-test budget, walking 34 000 nodes 17 000 times to discover the
     /// same (empty) sheet set every time. Caching the walk makes the pass linear.
     /// <para>
-    /// Validity is the owning document's <see cref="DomDocument.Version"/>, which every DOM
-    /// mutation bumps. That is the whole dependency: which elements are stylesheets is a function
+    /// Validity is the owning document's <c>DomBridge.SheetVersionOf</c>, which every DOM
+    /// mutation bumps but a write of a class or an inline style. That is the whole dependency:
+    /// which elements are stylesheets is a function
     /// of the tree and of element attributes. Sheet <em>text</em> is deliberately NOT cached — the
     /// bridge re-reads it per call — so CSSOM <c>insertRule</c> and a late-arriving external sheet
     /// are still seen, and neither needs to invalidate this walk. (Either kind of sheet edit does have
@@ -235,13 +236,13 @@ internal sealed class ComputedStyleEngineScope(CssStyleScopeBuilder scopeBuilder
 
 /// <summary>
 /// A scope's <c>&lt;style&gt;</c>/<c>&lt;link&gt;</c> elements together with the
-/// <see cref="DomDocument.Version"/> they were collected at, which is what makes them reusable.
+/// <c>DomBridge.SheetVersionOf</c> they were collected at, which is what makes them reusable.
 /// </summary>
 /// <param name="HasShadowTrees">Whether there is a shadow tree in the scope, with a sheet or without one.</param>
 internal sealed record StyleSheetCandidateSnapshot(ulong Version, List<DomElement> Elements, bool HasShadowTrees);
 
 /// <summary>
-/// Everything a scope's sheets are read from. The document's <see cref="DomDocument.Version"/> covers
+/// Everything a scope's sheets are read from. The document's <c>DomBridge.SheetVersionOf</c> covers
 /// its tree: which elements are sheets, their text, <c>media</c> and <c>href</c>, a <c>&lt;base&gt;</c>.
 /// <see cref="BridgeRuntimeStateEpoch"/> covers what the DOM does not record: a CSSOM edit, a sheet
 /// disabled from script, a linked sheet's text arriving. The CSSOM edit count is the page's own record of

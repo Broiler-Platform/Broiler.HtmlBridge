@@ -134,7 +134,7 @@ public sealed partial class DomBridge
     private StyleSourcesStamp? StyleSourcesStampFor(DomElement docRoot, int viewportWidth, int viewportHeight) =>
         docRoot.ParentNode is DomDocument document
             ? new StyleSourcesStamp(
-                document.Version,
+                SheetVersionOf(document),
                 BridgeRuntimeStateEpoch.Current,
                 _styleSheetRuleEdits,
                 viewportWidth,
@@ -161,15 +161,16 @@ public sealed partial class DomBridge
     /// clears the per-element <c>GetComputedProps</c> memo, through <c>OnStyleSheetRulesMutated</c>, and a DOM
     /// edit to a sheet's text through <c>OnStyleSheetSourceMutation</c>), and the
     /// <c>disabled</c> filter — which honours a CSSOM override the DOM never sees — is applied
-    /// here rather than baked in. <see cref="DomDocument.Version"/> covers the rest: it is bumped
-    /// by every mutation, so a tree edit or an attribute write invalidates this on the next call.
+    /// here rather than baked in. <see cref="SheetVersionOf"/> covers the rest: every mutation bumps it but
+    /// that of a class or an inline style, so a tree edit or another attribute's write invalidates this on the
+    /// next call.
     /// A scope whose root has no owner document (a severed sub-document root) simply walks every
     /// time, as before.
     /// </para>
     /// </remarks>
     private List<DomElement> GetScopedStyleElements(DomElement docRoot, ComputedStyleEngineScope scope)
     {
-        var version = docRoot.OwnerDocument?.Version;
+        var version = docRoot.OwnerDocument is { } document ? SheetVersionOf(document) : (ulong?)null;
         var snapshot = scope.StyleSheetCandidates;
         if (snapshot is null || version is null || snapshot.Version != version)
         {
@@ -212,18 +213,24 @@ public sealed partial class DomBridge
     /// <summary>
     /// Builds the computed-style map for <paramref name="element"/> through the
     /// shared <see cref="CssStyleEngine"/>, scoped to the
-    /// element's document root.
+    /// element's document root. The map is new, and the caller's to change.
     /// </summary>
     private Dictionary<string, string> BuildComputedStyleMapViaEngine(DomElement element, string? pseudoElement)
     {
         var computed = GetSyncedScopedEngine(element).GetComputedStyle(element, pseudoElement: pseudoElement);
 
-        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var map = new Dictionary<string, string>(_computedPropertyCount, StringComparer.OrdinalIgnoreCase);
         foreach (var pair in computed.Properties)
             map[pair.Key] = pair.Value;
 
+        // With room for the one that BuildComputedStyleObject adds.
+        _computedPropertyCount = map.Count + 1;
         return map;
     }
+
+    // How many properties the last computed style had. They are some hundreds and nearly the same for every element, and
+    // a map that grew up to that took longer than to find their values.
+    private int _computedPropertyCount;
 
     /// <summary>
     /// Returns the cascade-winning <em>declared</em> CSS property values for
