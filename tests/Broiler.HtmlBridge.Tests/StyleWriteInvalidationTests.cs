@@ -53,6 +53,7 @@ public class StyleWriteInvalidationTests
     [Theory]
     [InlineData("var s = document.createElement('style'); s.textContent = 'p { color: rgb(1, 2, 3) }'; document.head.appendChild(s);")]
     [InlineData("document.getElementById('off').setAttribute('media', 'all');")]
+    [InlineData("document.getElementById('off').media = 'all';")]
     [InlineData("document.getElementById('empty').textContent = 'p { color: rgb(1, 2, 3) }';")]
     [InlineData("document.getElementById('empty').sheet.insertRule('p { color: rgb(1, 2, 3) }', 0);")]
     [InlineData("document.getElementById('empty').firstChild.data = 'p { color: rgb(1, 2, 3) }';")]

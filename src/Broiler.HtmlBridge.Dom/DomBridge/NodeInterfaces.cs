@@ -78,6 +78,15 @@ public sealed partial class DomBridge
         if (tag is "style" or "link")
             Realm.DefineAccessor(handle, "sheet", (in _) => SheetOf(element), null);
 
+        // HTMLStyleElement.media, which a <link> has with its other attributes below. Without it `style.media = "all"` set a
+        // plain property, and a sheet for print stayed off.
+        if (tag == "style")
+        {
+            Realm.DefineAccessor(handle, "media",
+                (in _) => ReflectedAttribute(element, "media"),
+                (in call) => Dom.Features.ElementReflectionBinding.SetReflectedAttribute("media", element, in call));
+        }
+
         // HTMLObjectElement — data property with URI resolution + contentDocument + getSVGDocument + type
         if (tag == "object")
         {
