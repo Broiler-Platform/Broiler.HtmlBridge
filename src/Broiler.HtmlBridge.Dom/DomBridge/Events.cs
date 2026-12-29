@@ -1,4 +1,6 @@
-﻿using Broiler.Dom;
+﻿using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using Broiler.Dom;
 using Broiler.JSeal;
 using Broiler.HtmlBridge.Logging;
 using static Broiler.HtmlBridge.DomBridgeUtils;
@@ -181,7 +183,7 @@ public sealed partial class DomBridge
                 continue;
 
             var attrName = $"on{eventName}";
-            if (TryGetAttribute(element, attrName, out var code) &&
+            if (TryGetNsAttribute(element, null, attrName, out _, out var code) &&
                 !string.IsNullOrEmpty(code) &&
                 !GetInlineEventHandlers(element).ContainsKey(eventName))
             {
@@ -192,7 +194,8 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// Compiles a single <c>on*</c> attribute value into a function and stores it in the
-    /// bridge-owned inline event handler state.
+    /// bridge-owned inline event handler state. An attribute that is no event handler is left alone, and a value that
+    /// is not the body of a function leaves no handler.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -231,6 +234,7 @@ public sealed partial class DomBridge
         if (_realm is not { } realm || string.IsNullOrEmpty(code) || attrName.Length <= 2) return;
         var eventName = AsciiToLower(attrName[2..]);
         var windowsHandler = IsWindowReflectingBodyHandler(element, eventName);
+        if (!IsEventHandlerName(eventName)) return;
         if (Csp != null && !Csp.AllowsInlineEventHandler(code) || RunsNoScript(element))
         {
             if (!windowsHandler)
@@ -240,6 +244,8 @@ public sealed partial class DomBridge
 
         try
         {
+            RequireFunctionBody(realm, code);
+
             // SVG 1.1 §16.2.2 names the event object `evt` inside an event-handler attribute,
             // where HTML §8.1.5.1 names it `event`. Both are real: an element in SVG content is
             // reached through the SVG rule, and the SVG test suites are written to it —
@@ -260,8 +266,10 @@ public sealed partial class DomBridge
             // it authored that way -- `broiler:window-onload`, `broiler:dataset` -- and a stack frame
             // naming a page's own onclick that way pointed a reader at the wrong author on the one line
             // they had to go on.
+            //
+            // The code can end in a comment, which goes on to the end of its line.
             var fn = realm.EvaluateClassicScript(
-                $"(function(event) {{ {svgEventAlias}{code} }})", "inline-event-handler");
+                $"(function(event) {{ {svgEventAlias}{code}\n}})", "inline-event-handler");
             if (fn.IsFunction && windowsHandler)
                 SetPageWindowHandler("on" + eventName, fn);
             else if (fn.IsFunction)
@@ -269,10 +277,58 @@ public sealed partial class DomBridge
         }
         catch (Exception ex)
         {
+            // The one that was there goes too, as the attribute does not say that any more.
+            ((Dom.Features.IEventHandlerReflectorHost)this).RemoveInlineEventHandler(element, eventName);
             RenderLogger.LogWarning(LogCategory.JavaScript, "DomBridge.CompileInlineEventAttribute",
                 $"Failed to compile on{eventName} handler: {ex.Message}", ex);
         }
     }
+
+    /// <summary>
+    /// Throws a syntax error for <paramref name="code"/> that is not the body of a function by itself, and runs nothing of it.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b><c>}), hit(), (function () {</c> ran at once.</b> It closes the function it is put in, and that with what comes after
+    /// it is a script which calls <c>hit()</c>. HTML parses the value by itself (HTML §8.1.8.1, "getting the current value of the
+    /// event handler"). The seam can only evaluate, so the text first goes where it cannot get out.
+    /// </para>
+    /// <para>
+    /// That is a labelled block in a function that nobody calls, with a <c>break</c> to the label after the text. What closes
+    /// the block leaves the <c>break</c> outside, which is an error before anything of the script runs. It cannot open
+    /// another block with that label, as the label is the hash of the text.
+    /// </para>
+    /// <para>
+    /// A block is stricter than a body in one thing: in it a name cannot be a <c>var</c> and a function. Such a handler is refused.
+    /// </para>
+    /// </remarks>
+    private static void RequireFunctionBody(IJsRealm realm, string code)
+    {
+        // Nothing else closes a function, and most handlers have none.
+        if (!code.Contains('}'))
+            return;
+
+        var label = "body" + Convert.ToHexString(SHA256.HashData(MemoryMarshal.AsBytes(code.AsSpan())));
+        realm.EvaluateClassicScript($"(function(event) {{ {label}: {{ {code}\nbreak {label}; }} }})", "inline-event-handler");
+    }
+
+    /// <summary>
+    /// The events that an element has an <c>on…</c> attribute for in Chromium 159 besides those of HTML's GlobalEventHandlers
+    /// and those that the bridge fires. Here only a script does.
+    /// </summary>
+    private static readonly string[] OtherEventHandlerNames =
+        ["beforecopy", "beforecut", "beforepaste", "command", "contentvisibilityautostatechange", "installresult", "scrollsnapchange",
+         "scrollsnapchanging", "touchcancel", "touchend", "touchmove", "touchstart", "webkitfullscreenchange", "webkitfullscreenerror"];
+
+    /// <summary>Whether the <c>on…</c> attribute for <paramref name="eventName"/> is an event handler, on whichever element it is.</summary>
+    /// <remarks>
+    /// <b>Any was, when a script set it.</b> A filter lets <c>onfoo</c> or <c>onshown.bs.modal</c> pass, as neither means anything
+    /// in a browser, and the code ran with the next event of that type which a script fired.
+    /// </remarks>
+    private static bool IsEventHandlerName(string eventName) =>
+        InlineEventAttributeNames.Contains(eventName) ||
+        GlobalEventHandlerNames.Contains("on" + eventName) ||
+        OtherEventHandlerNames.Contains(eventName);
 
     /// <summary>
     /// Stores the <c>on<paramref name="eventName"/></c> handler of <paramref name="node"/>. The body has its own for the
