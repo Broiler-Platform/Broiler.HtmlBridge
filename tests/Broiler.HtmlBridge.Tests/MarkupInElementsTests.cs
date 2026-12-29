@@ -154,10 +154,27 @@ public class MarkupInElementsTests
         Assert.Equal(expected, page.Ask($"(x = made('{tag}', '{markup}'), all(x.children.length, x.innerHTML))"));
     }
 
+    /// <summary>
+    /// An element that contains only text has all of the markup as its text, its own end tag too. What came behind that was
+    /// markup, so what a script had set on a text area made a picture with a handler.
+    /// </summary>
+    [Theory]
+    [InlineData("textarea", "&lt;/textarea&gt;&lt;i&gt;a&lt;/i&gt;")]
+    [InlineData("title", "&lt;/title&gt;&lt;i&gt;a&lt;/i&gt;")]
+    [InlineData("style", "</style><i>a</i>")]
+    [InlineData("xmp", "</xmp><i>a</i>")]
+    public void NothingGetsOutOfAText(string tag, string expected)
+    {
+        using var page = Page();
+
+        Assert.Equal($"0, {expected}", page.Ask($"(x = made('{tag}', '</{tag}><i>a</i>'), all(x.children.length, x.innerHTML))"));
+    }
+
     /// <summary>What a script puts into a drawing is drawn, and not what it puts into an element that is only called so.</summary>
     [Theory]
     [InlineData("document.createElementNS('http://www.w3.org/2000/svg', 'g')", "http://www.w3.org/2000/svg, <circle></circle>a")]
     [InlineData("document.createElement('svg')", "http://www.w3.org/1999/xhtml, <circle></circle>a")]
+    [InlineData("document.createElement('math')", "http://www.w3.org/1999/xhtml, <circle></circle>a")]
     public void ADrawingHoldsADrawing(string element, string expected)
     {
         using var page = Page();

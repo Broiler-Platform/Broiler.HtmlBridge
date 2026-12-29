@@ -10,7 +10,7 @@
     preview.14 has no API for. Delete the constant and its #if blocks once the pin is past preview.14.
   -->
   <PropertyGroup>
-    <BroilerDomHtmlVersion Condition="'$(BroilerDomHtmlVersion)' == ''">0.1.0-preview.19</BroilerDomHtmlVersion>
+    <BroilerDomHtmlVersion Condition="'$(BroilerDomHtmlVersion)' == ''">0.1.0-preview.21</BroilerDomHtmlVersion>
     <DefineConstants Condition="'$(BroilerDomHtmlVersion)' != '0.1.0-preview.14'">$(DefineConstants);BROILER_DOM_SERIALIZES_BY_NAMESPACE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>

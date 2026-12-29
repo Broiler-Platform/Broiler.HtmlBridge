@@ -71,6 +71,7 @@ public class XmlResponseTests
 
     /// <summary>HTML is read as HTML, and so is what says that it is XML and is not well-formed. A browser gives no document for that.</summary>
     [Theory]
+    [InlineData("<item/><item/>x", "text/html")]
     [InlineData("<item><item>x", "text/xml")]
     public void WhatIsNoXmlIsReadAsHtml(string body, string type) =>
         Assert.Equal("<item><item>x</item></item>", Ask(body, type, "d.body.innerHTML"));

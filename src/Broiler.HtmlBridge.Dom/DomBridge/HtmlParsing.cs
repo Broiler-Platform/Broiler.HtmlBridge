@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Broiler.Dom;
 using Broiler.Dom.Html;
+using Broiler.HtmlBridge.Internal.Scripting;
 using static Broiler.HtmlBridge.DomBridgeUtils;
 using Broiler.Net.Http;
 
@@ -54,6 +55,9 @@ public sealed partial class DomBridge
         // tokenizer and initial-insertion-mode rule as its tree builder.
         Layout.DocumentModeContext.CurrentQuirksMode =
             HtmlDocumentQueries.IsQuirksMode(html);
+
+        // For the style gate at the end of Attach (Css.ContentSecurityPolicy.cs).
+        _sourceDeclaresPolicy = CspMetaDiscovery.FindPolicyContent(html) is not null;
 
         // The shared WHATWG-aligned tokenizer and tree builder parse into a document of their own. Its
         // <!DOCTYPE> node (name plus PUBLIC/SYSTEM identifiers) is moved across from there, and its <html>

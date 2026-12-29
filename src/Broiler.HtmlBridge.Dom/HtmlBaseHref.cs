@@ -47,21 +47,17 @@ public static class HtmlBaseHref
     /// The source is read as the start tags the shared <see cref="HtmlTokenizer"/>
     /// produces, the same tokens the DOM is built from, so the answer is the one
     /// walking that DOM gives, with the one exception below. A
-    /// <c>&lt;base&gt;</c> spelled inside a comment, in <c>script</c>, <c>style</c>
-    /// or <c>noscript</c> text, in another tag's attribute value or in a
-    /// <c>&lt;template&gt;</c>'s contents is not an element of the document and
-    /// does not count; the <c>href</c> is matched by its whole name and its value
-    /// has its character references decoded. A self-closing <c>&lt;template/&gt;</c>
-    /// opens no contents, as the shared parser treats it.
+    /// <c>&lt;base&gt;</c> spelled inside a comment, in the text of an element that
+    /// contains only text, such as <c>script</c>, <c>title</c> or <c>iframe</c>, in
+    /// another tag's attribute value or in a <c>&lt;template&gt;</c>'s contents is
+    /// not an element of the document and does not count; the <c>href</c> is matched
+    /// by its whole name and its value has its character references decoded. A
+    /// <c>&lt;template/&gt;</c> has contents like any other: HTML ignores the slash.
     /// </para>
     /// <para>
-    /// Where the tokenizer departs from the HTML Standard, so does this, and so does
-    /// the DOM: the tokenizer reads only <c>script</c>, <c>style</c> and
-    /// <c>noscript</c> as raw text, so a <c>&lt;base&gt;</c> inside the text of
-    /// <c>title</c> or <c>textarea</c> (RCDATA), of <c>iframe</c>, <c>xmp</c>,
-    /// <c>noembed</c> or <c>noframes</c> (raw text), or after <c>plaintext</c>
-    /// still counts.
-    /// </para>
+    /// The exception is SVG. What is in a <c>title</c>, <c>style</c> or <c>script</c>
+    /// there is markup to the DOM, but text to a scan that reads the tags alone, so a
+    /// <c>&lt;base&gt;</c> in one is not found.
     /// </para>
     /// </summary>
     public static bool TryFindBaseHref(string html, out string baseHref)

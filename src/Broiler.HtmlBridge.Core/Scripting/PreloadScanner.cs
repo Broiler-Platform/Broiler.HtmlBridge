@@ -138,8 +138,8 @@ public sealed class PreloadScanResult
 /// cannot predict.
 /// </description></item>
 /// <item><description>
-/// <b>Anything inside <c>&lt;noscript&gt;</c>.</b> Broiler runs scripts, so the parser treats a
-/// <c>noscript</c> body as text and nothing in it is ever loaded.
+/// <b>Anything inside <c>&lt;noscript&gt;</c>.</b> Broiler runs scripts, so the tokenizer reads a
+/// <c>noscript</c> body as text, in which there are no tags, and nothing in it is ever loaded.
 /// </description></item>
 /// <item><description>
 /// <b>Non-fetchable URL schemes</b> — <c>data:</c>, <c>about:</c>, <c>javascript:</c>,
@@ -207,33 +207,31 @@ public static class PreloadScanner
         var raw = new List<PreloadCandidate>();
         var seen = new HashSet<(PreloadKind, string)>();
 
-        // Depth counters rather than booleans: `<template><template>` is legal, and an inner
-        // element's end tag must not re-open the outer one's contents to the scan.
-        var inertDepth = 0;
+        // How many templates are open. A counter rather than a boolean: `<template><template>` is
+        // legal, and an inner element's end tag must not re-open the outer one's contents to the scan.
+        // A `<template/>` counts like any other: HTML ignores the slash on an element that is not void,
+        // so all that follows is in it, up to `</template>`.
+        var templateDepth = 0;
 
         foreach (var token in HtmlTokenizer.Tokenize(html))
         {
             if (token.Type == TokenType.EndTag)
             {
-                if (inertDepth > 0 && IsInertContainer(token.Name))
-                    inertDepth--;
+                if (templateDepth > 0 && token.Name == "template")
+                    templateDepth--;
                 continue;
             }
 
-            if (token.Type != TokenType.StartTag || token.Name is null)
+            if (token.Type != TokenType.StartTag)
                 continue;
 
-            if (IsInertContainer(token.Name))
+            if (token.Name == "template")
             {
-                // A self-closing `<template/>` has no contents to skip. The tokenizer reports the
-                // syntax faithfully even though HTML ignores it on a non-void element, and treating
-                // it as an open container would swallow the rest of the document.
-                if (!token.SelfClosing)
-                    inertDepth++;
+                templateDepth++;
                 continue;
             }
 
-            if (inertDepth > 0)
+            if (templateDepth > 0)
                 continue;
 
             if (CandidateFor(token) is not { } candidate)
@@ -248,14 +246,6 @@ public static class PreloadScanner
             documentBase,
             [.. raw.Select(c => c with { ResolvedUrl = UrlResolver.Resolve(c.RawUrl, documentBase)?.AbsoluteUri })]);
     }
-
-    /// <summary>
-    /// Elements whose contents are never loaded: <c>&lt;template&gt;</c> is inert until cloned, and
-    /// a <c>&lt;noscript&gt;</c> body is text in a scripting-enabled document.
-    /// </summary>
-    private static bool IsInertContainer(string? name) =>
-        string.Equals(name, "template", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(name, "noscript", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Classifies one start tag, or returns <c>null</c> when it names no fetchable sub-resource.

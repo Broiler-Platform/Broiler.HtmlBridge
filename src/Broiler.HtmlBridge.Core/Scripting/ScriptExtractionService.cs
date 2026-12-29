@@ -19,7 +19,8 @@ namespace Broiler.HtmlBridge;
 /// </summary>
 /// <remarks>
 /// Discovery is parser-backed: the tokenizer treats <c>&lt;script&gt;</c> as a raw-text element, so a
-/// <c>&lt;script&gt;</c> literal inside a comment or another element's text is not discovered, a
+/// <c>&lt;script&gt;</c> literal inside a comment or another element's text is not discovered, neither is one
+/// in a <c>&lt;template&gt;</c>, a
 /// <c>&gt;</c> inside a quoted attribute does not truncate the start tag, and attribute flags are read
 /// from the parsed (lower-cased) attribute map rather than a per-tag regex. Script body text is taken
 /// verbatim (raw text is never entity-decoded), so authorised inline/data-URI program text is unchanged.

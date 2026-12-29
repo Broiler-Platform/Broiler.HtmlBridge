@@ -72,6 +72,8 @@ public class HtmlSourceReaderTests
     [InlineData("""<noscript><base href="wrong/"></noscript><base href="right/">""")]
     [InlineData("""<template><template></template><base href="wrong/"></template><base href="right/">""")]
     [InlineData("""<a title='<base href="wrong/">'></a><base href="right/">""")]
+    [InlineData("""<title><base href="wrong/"></title><base href="right/">""")]
+    [InlineData("""<textarea><base href="wrong/"></textarea><base href="right/">""")]
     public void TryFindBaseHref_OnlyCountsABaseElementInTheDocument(string html)
     {
         // CHANGED: every one of these found "wrong/". A comment, the raw text of script, style and noscript
@@ -83,13 +85,12 @@ public class HtmlSourceReaderTests
     }
 
     [Fact]
-    public void TryFindBaseHref_ASelfClosingTemplateOpensNoContents()
+    public void TryFindBaseHref_ASelfClosingTemplateHasContents()
     {
-        // Pins the self-closing branch of the template depth counter: counting `<template/>` as open would
-        // hide every later base. The regex found this base too. It mirrors HtmlDocumentParser, which opens no
-        // element for a self-closing tag. It is not Chromium, which ignores the slash on a non-void element,
-        // keeps the template open and puts this base in its contents, so that document has no base.
-        Assert.True(HtmlBaseHref.TryFindBaseHref("""<template/><base href="right/">""", out var baseHref));
+        // CHANGED: this found "wrong/", as the regex did. HTML ignores the slash on an element that is not void
+        // (§13.2.6.4.7), so the template stays open, and the base is in its contents, up to `</template>`.
+        Assert.False(HtmlBaseHref.TryFindBaseHref("""<template/><base href="wrong/">""", out _));
+        Assert.True(HtmlBaseHref.TryFindBaseHref("""<template/><base href="wrong/"></template><base href="right/">""", out var baseHref));
         Assert.Equal("right/", baseHref);
     }
 
@@ -220,5 +221,18 @@ public class HtmlSourceReaderTests
         // HTML §13.2.5.34: whitespace before '=' is skipped and the value belongs to the attribute. Handled
         // natively by HtmlTokenizer (Broiler.Dom.Html 0.1.0-preview.3).
         Assert.Equal("abc", ContentSecurityPolicy.ExtractNonceFromAttributes(attributes));
+    }
+
+    [Theory]
+    [InlineData(" src=a.js\u00A0nonce=abc")]
+    [InlineData(" src=\"a.js\"\u00A0nonce=abc")]
+    [InlineData(" \u00A0nonce=abc")]
+    [InlineData(" defer\u2003nonce=abc")]
+    public void ExtractNonce_OnlyAsciiWhitespaceDividesAttributes(string attributes)
+    {
+        // CHANGED: each of these answered "abc", because the tokenizer took any Unicode white space for one that
+        // divides attributes. In a browser these belong to the value or the name before the nonce (HTML
+        // §13.2.5.32), so the script has none, and a policy that asks for one refuses it.
+        Assert.Null(ContentSecurityPolicy.ExtractNonceFromAttributes(attributes));
     }
 }
