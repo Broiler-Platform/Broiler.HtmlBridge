@@ -778,7 +778,7 @@ public sealed partial class DomBridge
     /// <summary>The controls of <paramref name="form"/>, in tree order: those inside it that no <c>form</c> attribute takes elsewhere, and those elsewhere whose attribute names it.</summary>
     private static List<DomElement> FormControlsOf(DomElement form) =>
         form.GetRootNode().Descendants().OfType<DomElement>()
-            .Where(element => element.TagName.ToLowerInvariant() is "input" or "button" or "select" or "textarea" &&
+            .Where(element => AsciiToLower(element.TagName) is "input" or "button" or "select" or "textarea" &&
                               ReferenceEquals(FormOwnerOf(element), form))
             .ToList();
 

@@ -268,7 +268,7 @@ public static partial class DomBridgeUtils
         if (colon >= 0)
             tag = tag[(colon + 1)..];
 
-        return tag.ToLowerInvariant();
+        return AsciiToLower(tag);
     }
 
     /// <summary>The bounding box of a <c>points</c> list.</summary>
@@ -353,7 +353,7 @@ public static partial class DomBridgeUtils
     /// <summary>Concise CSS-ish descriptor for reporting (tag + id/first-class + title).</summary>
     internal static string DescribeElement(Broiler.Dom.DomElement element)
     {
-        var builder = new StringBuilder(element.TagName.ToLowerInvariant());
+        var builder = new StringBuilder(AsciiToLower(element.TagName));
         if (!string.IsNullOrEmpty(element.Id))
         {
             builder.Append('#').Append(element.Id);

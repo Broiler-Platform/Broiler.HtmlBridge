@@ -177,5 +177,5 @@ public sealed partial class DomBridge
     /// Resource Timing records it: named by the container, <c>iframe</c>, <c>frame</c>, <c>object</c> or <c>embed</c>.
     /// </summary>
     private ResourceTimingRequest FrameResourceTiming(Broiler.Dom.DomElement container) =>
-        new(container.TagName?.ToLowerInvariant() is { Length: > 0 } tag ? tag : "iframe", DocumentContextFor(container), ResourceTimingSink);
+        new(DomBridgeUtils.AsciiToLower(container.TagName) is { Length: > 0 } tag ? tag : "iframe", DocumentContextFor(container), ResourceTimingSink);
 }

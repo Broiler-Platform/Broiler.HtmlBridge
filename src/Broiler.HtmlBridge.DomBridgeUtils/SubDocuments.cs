@@ -77,7 +77,7 @@ public static partial class DomBridgeUtils
     /// </summary>
     internal static string GetSubResourceUrl(DomElement containerElement)
     {
-        var tag = containerElement.TagName?.ToLowerInvariant();
+        var tag = AsciiToLower(containerElement.TagName);
         if (tag == "iframe" || tag == "frame")
             return TryGetAttribute(containerElement, "src", out var src) ? src : string.Empty;
         if (tag == "object")

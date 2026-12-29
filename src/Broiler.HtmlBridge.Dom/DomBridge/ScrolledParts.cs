@@ -99,7 +99,7 @@ public sealed partial class DomBridge
                 continue;
 
             if (scrolls && IsSticky(props) || isDocument && ClipEscapeOf(element, props) == ClipEscape.ToTransformedAncestor ||
-                !isDocument && element.TagName.ToLowerInvariant() is "iframe" or "frame" or "object" or "embed" ||
+                !isDocument && AsciiToLower(element.TagName) is "iframe" or "frame" or "object" or "embed" ||
                 !MovesAlike(element, isDocument, scrolls && !IsScrollContainer(element, props)))
             {
                 return false;

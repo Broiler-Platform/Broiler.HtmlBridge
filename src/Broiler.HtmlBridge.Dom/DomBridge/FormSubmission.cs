@@ -324,7 +324,7 @@ public sealed partial class DomBridge
     private bool IsInvalidControl(DomElement element) =>
         CustomElements.IsFormAssociated(element)
             ? !ElementInternals.IsValid(element)
-            : element.TagName.ToLowerInvariant() is "input" or "select" or "textarea" && _selectorMatcher.Matches(element, ":invalid");
+            : AsciiToLower(element.TagName) is "input" or "select" or "textarea" && _selectorMatcher.Matches(element, ":invalid");
 
     /// <summary>A cancelable <c>invalid</c> at <paramref name="control"/>; answers whether nobody cancelled it.</summary>
     private bool FireInvalid(DomElement control)

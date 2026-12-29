@@ -98,14 +98,14 @@ public sealed partial class DomBridge
         {
             if (element.GetRootNode(composed: true) is not DomDocument)
                 return;
-            if (IsNestedBrowsingContextContainer(element.TagName.ToLowerInvariant()))
+            if (IsNestedBrowsingContextContainer(AsciiToLower(element.TagName)))
                 FireInsertedContainerOnloads(element);
             else
                 FireDescendantOnloads(element);
         });
 
         static bool HasFrames(DomNode tree) => tree.InclusiveDescendants().OfType<DomElement>().Any(static element =>
-            IsNestedBrowsingContextContainer(element.TagName.ToLowerInvariant()) || element.InternalShadowRoot is { } shadowRoot && HasFrames(shadowRoot));
+            IsNestedBrowsingContextContainer(AsciiToLower(element.TagName)) || element.InternalShadowRoot is { } shadowRoot && HasFrames(shadowRoot));
     }
 
     /// <summary>Whether a script has sent a frame around <paramref name="frame"/> elsewhere, and what is in that goes.</summary>

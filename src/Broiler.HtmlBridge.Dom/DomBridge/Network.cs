@@ -414,7 +414,7 @@ public sealed partial class DomBridge
     private RequestContext FrameNavigationRequest(DomElement container)
     {
         var parent = DocumentContextFor(container);
-        var destination = container.TagName?.ToLowerInvariant() switch
+        var destination = AsciiToLower(container.TagName) switch
         {
             "frame" => RequestDestination.Frame,
             "object" => RequestDestination.Object,

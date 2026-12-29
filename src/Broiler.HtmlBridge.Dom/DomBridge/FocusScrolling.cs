@@ -112,7 +112,7 @@ public sealed partial class DomBridge
             element = image;
 
         // What shows a document of its own is not scrolled to (measured).
-        if (element.TagName.ToLowerInvariant() is "iframe" or "frame" or "embed" || GetContentDocument(element) is not null)
+        if (AsciiToLower(element.TagName) is "iframe" or "frame" or "embed" || GetContentDocument(element) is not null)
             return;
 
         BringIntoView(element, across: IsTextEntry(element) ? ScrollAlignment.Shown : ScrollAlignment.PartlyShown, down: ScrollAlignment.Shown,

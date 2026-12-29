@@ -229,7 +229,7 @@ public sealed partial class DomBridge
     internal void CompileInlineEventAttribute(DomElement element, string attrName, string code)
     {
         if (_realm is not { } realm || string.IsNullOrEmpty(code) || attrName.Length <= 2) return;
-        var eventName = attrName[2..].ToLowerInvariant();
+        var eventName = AsciiToLower(attrName[2..]);
         var windowsHandler = IsWindowReflectingBodyHandler(element, eventName);
         if (Csp != null && !Csp.AllowsInlineEventHandler(code) || RunsNoScript(element))
         {

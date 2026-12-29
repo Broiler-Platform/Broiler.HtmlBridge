@@ -426,7 +426,7 @@ public sealed partial class DomBridge
         foreach (var child in ChildElements(element).ToList())
             ApplyProgressLikeSerializationPlaceholders(child);
 
-        var tag = element.TagName.ToLowerInvariant();
+        var tag = AsciiToLower(element.TagName);
         if (tag is not ("progress" or "meter"))
             return;
 

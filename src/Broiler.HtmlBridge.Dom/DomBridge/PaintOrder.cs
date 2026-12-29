@@ -331,7 +331,7 @@ public sealed partial class DomBridge
 
         private static bool IsAtomicInline(DomElement element, string display) =>
             display is "inline-block" or "inline-flex" or "inline-grid" or "inline-table" ||
-            display == "inline" && element.TagName.ToLowerInvariant() is
+            display == "inline" && AsciiToLower(element.TagName) is
                 "img" or "video" or "canvas" or "iframe" or "embed" or "object" or "input" or "button" or "select" or "textarea" or "svg" or "audio" or "meter" or "progress";
 
         private static string Value(IReadOnlyDictionary<string, string> props, string name) =>

@@ -305,7 +305,7 @@ public sealed partial class DomBridge
         foreach (var child in ChildElements(element).ToList())
             ProjectScriptedFrameDocuments(child);
 
-        if (!IsNestedBrowsingContextContainer(element.TagName?.ToLowerInvariant()))
+        if (!IsNestedBrowsingContextContainer(AsciiToLower(element.TagName)))
             return;
 
         // A srcdoc frame already carries its live document in the attribute it was authored with --
@@ -698,7 +698,7 @@ public sealed partial class DomBridge
 {
     private void ApplyZoomSerializationSvgAttributes(DomElement element, double usedZoom)
     {
-        var tag = element.TagName.ToLowerInvariant();
+        var tag = AsciiToLower(element.TagName);
         var props = GetComputedProps(element);
 
         ApplySvgPresentationAttribute(element, props, "fill", cascadeWins: true);

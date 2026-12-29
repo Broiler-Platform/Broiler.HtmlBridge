@@ -64,7 +64,7 @@ public static partial class DomBridgeUtils
         private void Add(DomNode content)
         {
             foreach (var node in content.ChildNodes.ToArray())
-                Place(node, (node as DomElement)?.TagName.ToLowerInvariant());
+                Place(node, node is DomElement element ? AsciiToLower(element.TagName) : null);
         }
 
         private void Place(DomNode node, string? name)

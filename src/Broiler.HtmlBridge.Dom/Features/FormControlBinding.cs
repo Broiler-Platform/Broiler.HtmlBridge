@@ -218,7 +218,7 @@ internal sealed class FormControlBinding(IFormControlHost host)
 
     private JsValue SetValue(DomElement element, in JsCall call)
     {
-        var tag = element.TagName.ToLowerInvariant();
+        var tag = DomBridgeUtils.AsciiToLower(element.TagName);
         // ToJsString, not the handle's rendering: `input.value = obj` runs the object's own
         // toString, which is the coercion a page observes when it reads the value back. Null clears a
         // field, a file input too, and is a word like any other to everything else that has a value.
@@ -261,7 +261,7 @@ internal sealed class FormControlBinding(IFormControlHost host)
         if (DomBridgeUtils.TryGetAttribute(element, "type", out var t))
             return t.ToLowerInvariant();
         // Default type values per HTML spec
-        var tag = element.TagName.ToLowerInvariant();
+        var tag = DomBridgeUtils.AsciiToLower(element.TagName);
         if (tag == "button")
             return "submit";
         return string.Empty;

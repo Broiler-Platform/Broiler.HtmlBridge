@@ -6,15 +6,24 @@ namespace Broiler.HtmlBridge;
 
 public static partial class DomBridgeUtils
 {
+    /// <summary>
+    /// <paramref name="input"/> with its ASCII letters in lower case, as HTML and the DOM lower-case the name of an element, an
+    /// attribute, an event or a DOCTYPE. It is the same string when they are already.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="string.ToLowerInvariant()"/> is not for names. It makes a <c>k</c> of U+212A KELVIN SIGN, so <c>onclic</c> with
+    /// that sign, which means nothing in a browser and which a filter lets pass, was an <c>onclick</c>.
+    /// </remarks>
     internal static string AsciiToLower(string input)
     {
-        var characters = input.ToCharArray();
-        for (var index = 0; index < characters.Length; index++)
+        char[]? lowered = null;
+        for (var index = 0; index < input.Length; index++)
         {
-            if (characters[index] is >= 'A' and <= 'Z')
-                characters[index] = (char)(characters[index] + 32);
+            if (char.IsAsciiLetterUpper(input[index]))
+                (lowered ??= input.ToCharArray())[index] = (char)(input[index] + 32);
         }
-        return new string(characters);
+
+        return lowered is null ? input : new string(lowered);
     }
 }
 

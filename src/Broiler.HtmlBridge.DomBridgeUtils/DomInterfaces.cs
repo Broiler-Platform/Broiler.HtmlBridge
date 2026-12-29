@@ -314,7 +314,9 @@ public static partial class DomBridgeUtils
                 var effective = {};
                 for (var key in ownTags) {
                     if (!Object.prototype.hasOwnProperty.call(ownTags, key)) continue;
-                    var tags = ownTags[key].split(' ');
+                    // In upper case, as tagName has them. To lower-case that instead makes a k of U+212A KELVIN
+                    // SIGN, and an unknown element with it was an HTMLLinkElement.
+                    var tags = ownTags[key].toUpperCase().split(' ');
                     for (var walk = key; walk && walk !== 'HTMLElement'; walk = baseOf(walk)) {
                         if (!effective[walk]) effective[walk] = {};
                         for (var i = 0; i < tags.length; i++) effective[walk][tags[i]] = true;
@@ -350,8 +352,7 @@ public static partial class DomBridgeUtils
                                 var ns = o.namespaceURI;
                                 if (ns !== 'http://www.w3.org/1999/xhtml' && ns !== null && typeof ns !== 'undefined')
                                     return false;
-                                var tag = typeof o.tagName === 'string' ? o.tagName.toLowerCase() : '';
-                                return tagSet[tag] === true;
+                                return typeof o.tagName === 'string' && tagSet[o.tagName] === true;
                             };
                         })(effective[name], ctor),
                         writable: false, enumerable: false, configurable: true

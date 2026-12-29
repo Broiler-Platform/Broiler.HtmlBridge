@@ -243,7 +243,7 @@ public sealed partial class DomBridge
 
         foreach (var insertedElement in inserted)
         {
-            var insertedTag = insertedElement.TagName?.ToLowerInvariant();
+            var insertedTag = AsciiToLower(insertedElement.TagName);
             if (IsNestedBrowsingContextContainer(insertedTag))
                 _eventLoop.QueueTask(() => FireInsertedContainerOnloads(insertedElement));
             else

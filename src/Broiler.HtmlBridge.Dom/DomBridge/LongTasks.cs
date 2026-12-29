@@ -233,7 +233,7 @@ public sealed partial class DomBridge : Dom.Runtime.ITaskMonitor, ITaskClock
         var report = realm.NewObject();
         realm.DefineValue(report, "key", JsValue.Number(timeline));
         realm.DefineValue(report, "name", JsValue.String(name));
-        realm.DefineValue(report, "containerType", JsValue.String(container?.TagName?.ToLowerInvariant() ?? "window"));
+        realm.DefineValue(report, "containerType", JsValue.String(container is null ? "window" : AsciiToLower(container.TagName)));
         realm.DefineValue(report, "containerSrc", JsValue.String(AttributeOf(container, "src")));
         realm.DefineValue(report, "containerId", JsValue.String(AttributeOf(container, "id")));
         realm.DefineValue(report, "containerName", JsValue.String(AttributeOf(container, "name")));

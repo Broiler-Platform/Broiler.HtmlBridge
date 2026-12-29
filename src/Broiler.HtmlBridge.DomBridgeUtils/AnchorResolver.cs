@@ -349,7 +349,7 @@ public static partial class DomBridgeUtils
                 return false;
         }
         // Default inline elements.
-        var tag = tagName.ToLowerInvariant();
+        var tag = AsciiToLower(tagName);
         return tag is "span" or "a" or "strong" or "em" or "b" or "i" or
                "code" or "small" or "big" or "sub" or "sup" or "abbr" or
                "cite" or "q" or "mark" or "label" or "time";

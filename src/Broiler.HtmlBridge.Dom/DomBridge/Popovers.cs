@@ -281,7 +281,7 @@ public sealed partial class DomBridge
     /// </summary>
     private DomElement? PopoverTargetElementOf(DomElement node)
     {
-        var tag = node.TagName.ToLowerInvariant();
+        var tag = AsciiToLower(node.TagName);
         var isButton = tag == "button" ||
                        tag == "input" && (TryGetAttribute(node, "type", out var type) ? type.Trim().ToLowerInvariant() : "text")
                            is "button" or "submit" or "reset" or "image";
