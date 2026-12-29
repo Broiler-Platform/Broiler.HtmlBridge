@@ -491,7 +491,7 @@ internal sealed partial class AttributesBinding(IAttributesHost host)
         {
             _host.ApplyStyleAttribute(element, attrVal);
         }
-        else if (attrName.Length > 2 && attrName.StartsWith("on", StringComparison.OrdinalIgnoreCase))
+        else if (string.IsNullOrEmpty(namespaceUri) && attrName.Length > 2 && attrName.StartsWith("on", StringComparison.OrdinalIgnoreCase))
         {
             _host.CompileInlineEventAttribute(element, attrName, attrVal);
         }

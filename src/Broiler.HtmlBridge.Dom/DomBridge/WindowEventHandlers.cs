@@ -29,15 +29,9 @@ namespace Broiler.HtmlBridge;
 /// </remarks>
 public sealed partial class DomBridge
 {
-    /// <summary>The window event-handler attributes the global object answers for the running window.</summary>
-    internal static readonly string[] WindowEventHandlerNames =
+    /// <summary>HTML's GlobalEventHandlers: the event-handler attributes that the window has and every element.</summary>
+    private static readonly string[] GlobalEventHandlerNames =
     [
-        // WindowEventHandlers
-        "onafterprint", "onbeforeprint", "onbeforeunload", "onhashchange", "onlanguagechange", "onmessage",
-        "onmessageerror", "onoffline", "ononline", "onpagehide", "onpagereveal", "onpageshow", "onpageswap",
-        "onpopstate", "onrejectionhandled", "onstorage", "onunhandledrejection", "onunload",
-
-        // GlobalEventHandlers
         "onabort", "onanimationcancel", "onanimationend", "onanimationiteration", "onanimationstart",
         "onauxclick", "onbeforeinput", "onbeforematch", "onbeforetoggle", "onblur", "oncancel", "oncanplay",
         "oncanplaythrough", "onchange", "onclick", "onclose", "oncontextlost", "oncontextmenu",
@@ -53,6 +47,17 @@ public sealed partial class DomBridge
         "onselectstart", "onslotchange", "onstalled", "onsubmit", "onsuspend", "ontimeupdate", "ontoggle",
         "ontransitioncancel", "ontransitionend", "ontransitionrun", "ontransitionstart", "onvolumechange",
         "onwaiting", "onwheel",
+    ];
+
+    /// <summary>The window event-handler attributes the global object answers for the running window.</summary>
+    internal static readonly string[] WindowEventHandlerNames =
+    [
+        // WindowEventHandlers
+        "onafterprint", "onbeforeprint", "onbeforeunload", "onhashchange", "onlanguagechange", "onmessage",
+        "onmessageerror", "onoffline", "ononline", "onpagehide", "onpagereveal", "onpageshow", "onpageswap",
+        "onpopstate", "onrejectionhandled", "onstorage", "onunhandledrejection", "onunload",
+
+        .. GlobalEventHandlerNames,
     ];
 
     /// <summary>The page's own window handlers, by attribute name; one that is not here is <c>null</c>.</summary>
