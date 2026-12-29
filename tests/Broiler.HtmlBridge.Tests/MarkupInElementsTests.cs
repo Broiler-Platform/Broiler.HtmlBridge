@@ -93,6 +93,26 @@ public class MarkupInElementsTests
         Assert.Equal(expected, page.Ask($"put('{tag}', '{markup}')"));
     }
 
+    /// <summary>
+    /// The markup of a page is no other case, and nor is a table in what a script sets. What a table does not take goes in
+    /// front of it, and of the parts of one without a table only the content stays.
+    /// </summary>
+    [Theory]
+    [InlineData("a<tr>b", "ab")]
+    [InlineData("a<td>b</td>c", "abc")]
+    [InlineData("<table><tr>a<td>b</td></tr></table>", "a<table><tbody><tr><td>b</td></tr></tbody></table>")]
+    [InlineData("<table><tr><td>a</td></tr>b</table>", "b<table><tbody><tr><td>a</td></tr></tbody></table>")]
+    [InlineData("<table><tr><input><td>a</td></tr></table>", "<input><table><tbody><tr><td>a</td></tr></tbody></table>")]
+    [InlineData("<table><tr><input type=\"hidden\"><td>a</td></tr></table>", "<table><tbody><tr><input type=\"hidden\"><td>a</td></tr></tbody></table>")]
+    [InlineData("<table><tr><form><td>a</td></form></tr></table>", "<table><tbody><tr><form></form><td>a</td></tr></tbody></table>")]
+    public void APageAndAScriptGetTheSameTable(string markup, string expected)
+    {
+        using var page = Page(markup);
+
+        Assert.Equal(expected, page.Ask("box.innerHTML"));
+        Assert.Equal(expected, page.Ask($"put('div', '{markup}')"));
+    }
+
     /// <summary>What may stand between the parts of a table stays right there.</summary>
     [Theory]
     [InlineData("table", " <tr> <td>a</td> </tr> <!--b--><script>c<\\/script><tr><td>d", " <tbody><tr> <td>a</td> </tr> <!--b--><script>c</script><tr><td>d</td></tr></tbody>")]
