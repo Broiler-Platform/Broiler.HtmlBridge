@@ -23,12 +23,13 @@ namespace Broiler.HtmlBridge.Dom.Runtime;
 /// so the whole page below the header was never generated.
 /// </para>
 /// <para>
-/// <b>Only script-created elements are eligible.</b> The set is populated from the
-/// <c>document.createElement</c>/<c>createElementNS</c> funnel alone, which is what keeps the two
-/// kinds of script that must <em>not</em> run here out of it: the parser-inserted ones (the host
+/// <b>Only a script that has not started is eligible.</b> There are three kinds: one made by
+/// <c>document.createElement</c>/<c>createElementNS</c>, one that the page has in a <c>&lt;template&gt;</c>, whose
+/// contents are in no document, and a copy of either. That keeps the two kinds of script that must
+/// <em>not</em> run here out of it: the parser-inserted ones (the host
 /// already ran those from the document source — running them again would double every side effect),
 /// and the ones an <c>innerHTML</c> parse produces, which per spec are "already started" at birth and
-/// never execute. Neither reaches <c>createElement</c>, so neither is ever a candidate.
+/// never execute, in a template either.
 /// </para>
 /// <para>
 /// <b>Insertion is observed, not intercepted.</b> The runner subscribes to the canonical
@@ -55,7 +56,7 @@ internal sealed class ScriptInsertionRunner
     private readonly IScriptInsertionHost _host;
 
     /// <summary>
-    /// Script elements built by <c>document.createElement</c> that have not started yet.
+    /// Script elements that a script of the page made, or that are from a template, and have not started yet.
     /// </summary>
     /// <remarks>
     /// Membership <em>is</em> the spec's "already started" flag, inverted: an element enters once, at
@@ -72,18 +73,55 @@ internal sealed class ScriptInsertionRunner
     public ScriptInsertionRunner(IScriptInsertionHost host) => _host = host;
 
     /// <summary>
-    /// Records that <paramref name="element"/> came from <c>document.createElement</c> — the one
-    /// origin that makes a script eligible to run on insertion. Ignores everything that is not a
+    /// Records that <paramref name="element"/> came from <c>document.createElement</c>, which makes a
+    /// script eligible to run on insertion. Ignores everything that is not a
     /// <c>&lt;script&gt;</c>, so the common case costs one tag-name comparison.
     /// </summary>
     public void NoteCreatedByScript(DomElement element)
     {
-        if (!IsScriptElement(element))
+        if (IsScriptElement(element))
+            NoteNotStarted(element);
+    }
+
+    /// <summary>
+    /// Records the scripts in the templates of <paramref name="tree"/>, which the parser has just made of the page's
+    /// source. They run when a script of the page inserts them, or a copy of them.
+    /// </summary>
+    public void NoteTemplateScripts(DomNode tree)
+    {
+        foreach (var contents in tree.Descendants().OfType<DomElement>().Select(static element => element.TemplateContents))
+        {
+            foreach (var script in contents is null ? [] : ScriptsIn(contents))
+                NoteNotStarted(script);
+        }
+    }
+
+    /// <summary>
+    /// Records that <paramref name="copy"/> was made of <paramref name="source"/>. The copy of a script that has not
+    /// started has not either, and that of one that has never runs (HTML's cloning steps for a script).
+    /// </summary>
+    public void NoteCopy(DomNode source, DomNode copy)
+    {
+        if (_pending.Count == 0)
             return;
 
-        EnsureSubscribed();
-        _pending.Add(element);
+        foreach (var (script, copied) in ScriptsIn(source).Zip(ScriptsIn(copy)))
+        {
+            if (_pending.Contains(script))
+                _pending.Add(copied);
+        }
     }
+
+    private void NoteNotStarted(DomElement script)
+    {
+        EnsureSubscribed();
+        _pending.Add(script);
+    }
+
+    // In tree order, with those in the contents of a template.
+    private static IEnumerable<DomElement> ScriptsIn(DomNode node) =>
+        node.InclusiveDescendants().OfType<DomElement>().SelectMany(static element =>
+            IsScriptElement(element) ? [element] : element.TemplateContents is { } contents ? ScriptsIn(contents) : []);
 
     /// <summary>
     /// Drops every subscription and all per-document state. Runs on re-parse and disposal, alongside
@@ -99,7 +137,7 @@ internal sealed class ScriptInsertionRunner
     }
 
     /// <summary>
-    /// Subscribed lazily on the first script-created <c>&lt;script&gt;</c>, so a document that never
+    /// Subscribed lazily on the first <c>&lt;script&gt;</c> that is noted, so a document that never
     /// injects one carries no subscription and pays nothing per mutation.
     /// </summary>
     private void EnsureSubscribed()

@@ -120,6 +120,11 @@ public sealed partial class DomBridge
             _firstSlots.AddOrUpdate(tree, FirstSlotsOf(tree));
         }
 
+        // The host runs the scripts in the document, and those in a template are not in it. Without the
+        // text there is no template, as the parser never decodes a name.
+        if (html.Contains("<template", StringComparison.OrdinalIgnoreCase))
+            _scriptInsertion.NoteTemplateScripts(_parsedRoot);
+
         // Stylesheet discovery is document-scoped and lazy through the shared
         // CssStyleEngine. A rebuilt document must not retain the prior engines.
         ResetComputedStyleEngines();
