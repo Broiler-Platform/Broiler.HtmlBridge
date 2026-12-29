@@ -19,8 +19,12 @@ internal interface IAttributesHost : IRealmHost, IStyleInvalidationHost
     /// (clearing and reparsing it) and invalidates the element's style scope.</summary>
     void ApplyStyleAttribute(DomElement element, string value);
 
-    /// <summary>Compiles an <c>on*</c> inline event-handler attribute into a listener on the element.</summary>
+    /// <summary>Compiles an <c>on*</c> inline event-handler attribute into a listener on the element. An empty one leaves
+    /// none.</summary>
     void CompileInlineEventAttribute(DomElement element, string attributeName, string code);
+
+    /// <summary>Takes the listener of an <c>on*</c> attribute away that the element does not have any more.</summary>
+    void RemoveInlineEventAttribute(DomElement element, string attributeName);
 
     /// <summary>Points a wrapper at a named interface's prototype. Needed here because an attribute
     /// is not a <c>DomNode</c>, so its wrapper is not minted at the choke point that links every

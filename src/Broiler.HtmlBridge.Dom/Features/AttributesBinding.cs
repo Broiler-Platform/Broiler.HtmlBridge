@@ -453,8 +453,18 @@ internal sealed partial class AttributesBinding(IAttributesHost host)
             _host.InvalidateStyleScope(element);
     }
 
+    /// <summary>
+    /// Whether <paramref name="element"/> has <paramref name="attrName"/> as the attribute of an event handler, which is in no
+    /// namespace. A handler that a script has only set as the property has none, and a removal leaves it alone.
+    /// </summary>
+    private static bool HasEventHandlerAttribute(DomElement element, string attrName) =>
+        attrName.Length > 2 && attrName.StartsWith("on", StringComparison.OrdinalIgnoreCase) &&
+        element.Attributes.Values.Any(attribute =>
+            attribute.NamespaceUri is null && string.Equals(attribute.LocalName, attrName, StringComparison.OrdinalIgnoreCase));
+
     internal void RemoveAttributeLikeRemoveAttribute(DomElement element, string attrName)
     {
+        var hadHandler = HasEventHandlerAttribute(element, attrName);
         // Before the removal, so the wrapper can keep the value it had.
         DetachAttrNode(element, attrName);
         DomBridgeUtils.RemoveAttr(element, attrName);
@@ -466,6 +476,10 @@ internal sealed partial class AttributesBinding(IAttributesHost host)
         {
             // What a script has set on el.style goes with the attribute that shows it.
             _host.ApplyStyleAttribute(element, string.Empty);
+        }
+        else if (hadHandler && !HasEventHandlerAttribute(element, attrName))
+        {
+            _host.RemoveInlineEventAttribute(element, attrName);
         }
 
         _host.InvalidateStyleScope(element);
@@ -507,8 +521,10 @@ internal sealed partial class AttributesBinding(IAttributesHost host)
         if (!DomBridgeUtils.TryGetNsAttribute(element, namespaceUri, localName, out var attrName, out _))
             return;
 
+        var hadHandler = HasEventHandlerAttribute(element, attrName);
         DetachAttrNode(element, attrName);
-        DomBridgeUtils.RemoveAttr(element, attrName);
+        // Not by its qualified name, which an attribute in another namespace can have as well.
+        element.RemoveAttributeNS(namespaceUri, localName);
         if (string.Equals(attrName, "id", StringComparison.OrdinalIgnoreCase))
             element.Id = null;
         else if (string.Equals(attrName, "class", StringComparison.OrdinalIgnoreCase))
@@ -517,6 +533,10 @@ internal sealed partial class AttributesBinding(IAttributesHost host)
         {
             // What a script has set on el.style goes with the attribute that shows it.
             _host.ApplyStyleAttribute(element, string.Empty);
+        }
+        else if (hadHandler && !HasEventHandlerAttribute(element, attrName))
+        {
+            _host.RemoveInlineEventAttribute(element, attrName);
         }
 
         _host.InvalidateStyleScope(element);
