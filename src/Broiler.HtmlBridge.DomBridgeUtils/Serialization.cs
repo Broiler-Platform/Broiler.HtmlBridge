@@ -116,7 +116,7 @@ public static partial class DomBridgeUtils
 
     internal static bool ShouldApplySvgSerializationAttributes(DomElement element)
     {
-        var tag = element.TagName.ToLowerInvariant();
+        var tag = AsciiToLower(element.TagName);
         return tag is "svg" or "defs" or "path" or "rect" or "line" or "text" or "textpath" or "polygon" or "polyline";
     }
 

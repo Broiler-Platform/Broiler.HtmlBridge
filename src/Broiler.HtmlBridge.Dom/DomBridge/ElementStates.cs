@@ -300,7 +300,7 @@ public sealed partial class DomBridge
     /// </remarks>
     internal string? LiveValueOf(DomElement element)
     {
-        switch (element.LocalName.ToLowerInvariant())
+        switch (AsciiToLower(element.LocalName))
         {
             case "input" when InputTypeOf(element) == "file":
                 return HasAttr(element, "required") ? FileInputValue(element) : string.Empty;

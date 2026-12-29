@@ -551,7 +551,7 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
     /// (<c>createDocumentType</c>, <c>createHTMLDocument</c>) over the canonical document factory; a
     /// parsed document's doctype is the shared parser's own node, moved across with the tree.</summary>
     private DomDocumentType CreateBridgeDocumentType(string name, string publicId, string systemId) =>
-        NodeFactoryDocument.CreateDocumentType(name.ToLowerInvariant(), publicId, systemId);
+        NodeFactoryDocument.CreateDocumentType(AsciiToLower(name), publicId, systemId);
 
     /// <summary>Mints a canonical <see cref="DomDocumentFragment"/>.
     /// The funnel for the page's <c>createDocumentFragment</c> over the canonical document factory. The

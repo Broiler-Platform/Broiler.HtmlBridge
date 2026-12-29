@@ -24,7 +24,7 @@ public sealed partial class DomBridge
     {
         // -- HTML DOM Interfaces --
 
-        var tag = element.TagName.ToLowerInvariant();
+        var tag = AsciiToLower(element.TagName);
 
         // HTMLTableElement / HTMLTableSectionElement / HTMLTableRowElement interfaces (the
         // co-located TableBinding feature module).

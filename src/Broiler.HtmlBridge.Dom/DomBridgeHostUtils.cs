@@ -333,7 +333,8 @@ internal static class DomBridgeHostUtils
                     'select slot small source span strike strong style sub summary sup table ' +
                     'tbody td template textarea tfoot th thead time title tr track tt u ul var ' +
                     'video wbr xmp').split(' ');
-                for (var i = 0; i < names.length; i++) known[names[i]] = true;
+                // In upper case, as tagName has them (DomBridgeUtils.RegisterHtmlElementInterfaces says why).
+                for (var i = 0; i < names.length; i++) known[names[i].toUpperCase()] = true;
 
                 function define(ctor, test) {
                     Object.defineProperty(ctor, Symbol.hasInstance, {
@@ -366,7 +367,7 @@ internal static class DomBridgeHostUtils
                 // !(x instanceof HTMLUnknownElement)` check relies on exactly that split.
                 define(HTMLUnknownElement, function (o) {
                     if (!isHtmlElement(o)) return false;
-                    var tag = typeof o.tagName === 'string' ? o.tagName.toLowerCase() : '';
+                    var tag = typeof o.tagName === 'string' ? o.tagName : '';
                     if (tag === '' || known[tag] === true) return false;
                     return tag.indexOf('-') === -1;
                 });

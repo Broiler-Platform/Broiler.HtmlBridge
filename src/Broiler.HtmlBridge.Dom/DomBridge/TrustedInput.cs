@@ -714,7 +714,7 @@ public sealed partial class DomBridge
     }
 
     private static bool IsLabelable(DomElement element) =>
-        element.TagName.ToLowerInvariant() switch
+        AsciiToLower(element.TagName) switch
         {
             "button" or "meter" or "output" or "progress" or "select" or "textarea" => true,
             "input" => !(TryGetAttribute(element, "type", out var type) && type.Trim().Equals("hidden", StringComparison.OrdinalIgnoreCase)),
@@ -743,7 +743,7 @@ public sealed partial class DomBridge
     /// </remarks>
     private static bool IsDisabledFormControl(DomElement element)
     {
-        var tag = element.TagName.ToLowerInvariant();
+        var tag = AsciiToLower(element.TagName);
         if (tag is not ("button" or "input" or "select" or "textarea" or "optgroup" or "option" or "fieldset"))
             return false;
         if (HasAttr(element, "disabled"))

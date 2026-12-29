@@ -88,7 +88,7 @@ public sealed partial class DomBridge
         if (_realm is null) return false;
         if (_browsingContexts.HasOnloadFired(element)) return false;
 
-        var tag = element.TagName?.ToLowerInvariant();
+        var tag = AsciiToLower(element.TagName);
         if (!IsNestedBrowsingContextContainer(tag) || IsInGoneDocument(element)) return false;
 
         // One that is in no document yet loads once it is put in one.
@@ -160,7 +160,7 @@ public sealed partial class DomBridge
         // concurrent structural race, like the other DomBridge tree walks.
         foreach (var child in SnapshotChildren(root))
         {
-            var childTag = child.TagName?.ToLowerInvariant();
+            var childTag = AsciiToLower(child.TagName);
             if (IsNestedBrowsingContextContainer(childTag))
             {
                 // One that a frame before it has taken out does not load.

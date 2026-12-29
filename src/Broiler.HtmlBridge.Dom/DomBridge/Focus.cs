@@ -450,7 +450,7 @@ public sealed partial class DomBridge
 
     /// <summary>Whether <paramref name="element"/> is focusable without a <c>tabindex</c>: what <c>tabIndex</c> reports 0 for.</summary>
     internal static bool IsFocusableByDefault(DomElement element) =>
-        element.TagName.ToLowerInvariant() switch
+        AsciiToLower(element.TagName) switch
         {
             "a" or "area" => HasAttr(element, "href"),
             "button" or "select" or "textarea" or "iframe" or "frame" or "embed" or "object" => true,

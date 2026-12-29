@@ -101,7 +101,7 @@ public sealed partial class DomBridge
     /// </summary>
     private DomElement BuildDomElementFromXElement(XElement xe)
     {
-        var tagName = xe.Name.LocalName.ToLowerInvariant();
+        var tagName = AsciiToLower(xe.Name.LocalName);
         var el = CreateBridgeElement(tagName);
 
         foreach (var attr in xe.Attributes())

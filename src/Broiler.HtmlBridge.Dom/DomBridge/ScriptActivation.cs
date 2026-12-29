@@ -175,7 +175,7 @@ public sealed partial class DomBridge
         var elements = new List<DomElement>();
         for (var current = target; current != null && !ReferenceEquals(current, beyond); current = FlatParentOf(current))
         {
-            var tag = current.TagName.ToLowerInvariant();
+            var tag = AsciiToLower(current.TagName);
             if (tag == "button" || IsHyperlink(current) ||
                 elements.Count == 0 && tag is "input" or "select" or "textarea" or "label" or "summary")
             {
