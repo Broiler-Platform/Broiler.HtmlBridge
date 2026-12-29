@@ -134,7 +134,8 @@ internal sealed partial class FetchBinding(IFetchHost host, ResourceLoader resou
         // XMLHttpRequest — basic polyfill over a fetch function of its own, captured here so a page that
         // replaces window.fetch cannot see or redirect what XHR sends, and whose sends Resource Timing
         // records as XMLHttpRequest's.
-        RegisterXMLHttpRequest(realm, window, NativeFetch("xmlhttprequest"), NativeFetch("xmlhttprequest", synchronous: true), realm.NewMethod("decodeText", DecodeXhrText, 2));
+        RegisterXMLHttpRequest(realm, window, NativeFetch("xmlhttprequest"), NativeFetch("xmlhttprequest", synchronous: true), realm.NewMethod("decodeText", DecodeXhrText, 2),
+            realm.NewMethod("parseXml", (in call) => _host.ParseXml(call.Realm.ToJsString(call[0])), 1));
         return fetchFn;
     }
 

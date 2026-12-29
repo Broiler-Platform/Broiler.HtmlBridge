@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Xml;
 using System.Xml.Linq;
 using Broiler.Dom;
 using Broiler.HtmlBridge.Dom.Runtime;
@@ -25,7 +26,7 @@ public sealed partial class DomBridge
     /// <summary>
     /// Builds a sub-document tree from XML/SVG/XHTML content using an XML parser, and answers the text
     /// of the document's HTML <c>script</c> elements — <c>script</c> in the XHTML namespace — whatever XML
-    /// type it was served as. XML well-formedness errors result in an empty document.
+    /// type it was served as, and the policy it declares. XML well-formedness errors result in an empty document.
     /// </summary>
     /// <remarks>
     /// Whether a script runs is the element's namespace, not the response's type: a browser runs an
@@ -39,10 +40,12 @@ public sealed partial class DomBridge
         string xmlContent,
         string contentType,
         DomElement containerElement,
-        out IReadOnlyList<string> scripts)
+        out IReadOnlyList<string> scripts,
+        out ContentSecurityPolicy? declaredPolicy)
     {
         var document = CreateBrowsingContextDocument();
         scripts = [];
+        declaredPolicy = null;
 
         try
         {
@@ -86,8 +89,9 @@ public sealed partial class DomBridge
                 .Select(script => script.Value)
                 .Where(text => !string.IsNullOrWhiteSpace(text))
                 .ToList();
+            declaredPolicy = DeclaredPolicy(xdoc.Root);
         }
-        catch (System.Xml.XmlException)
+        catch (XmlException)
         {
             // XML well-formedness error — return empty document, don't execute scripts
             LinkContentDocument(containerElement, document);
@@ -95,6 +99,24 @@ public sealed partial class DomBridge
 
         return document;
     }
+
+    /// <summary>
+    /// The first policy that an XHTML document declares, with a <c>&lt;meta http-equiv&gt;</c> anywhere in its head,
+    /// or <see langword="null"/>.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="ContentSecurityPolicy.FromHtml"/> reads HTML, where a <c>&lt;title/&gt;</c> or a <c>&lt;script src="…"/&gt;</c>
+    /// is not closed. A policy after one is its text there, and the scripts of the document would run without it. What counts
+    /// was measured in Chromium.
+    /// </remarks>
+    private static ContentSecurityPolicy? DeclaredPolicy(XElement root) =>
+        root.Element(XName.Get("head", XhtmlNamespace))?
+            .Descendants(XName.Get("meta", XhtmlNamespace))
+            .Where(static meta => string.Equals(meta.Attribute("http-equiv")?.Value, "Content-Security-Policy", StringComparison.OrdinalIgnoreCase))
+            .Select(static meta => meta.Attribute("content")?.Value)
+            .FirstOrDefault(static content => !string.IsNullOrWhiteSpace(content)) is { } policy
+            ? PolicyOf(policy)
+            : null;
 
     /// <summary>
     /// Recursively builds a Broiler.Dom.DomElement tree from an XElement.
@@ -125,6 +147,56 @@ public sealed partial class DomBridge
         }
 
         return el;
+    }
+
+    /// <summary>
+    /// The nodes of the XML document that <paramref name="text"/> is, or <see langword="null"/> when it is not well-formed.
+    /// </summary>
+    /// <remarks>
+    /// The HTML parser read the XML of a response, and the names are still what it makes of them: in lower case, and with
+    /// their prefix. But it goes by HTML in more with each version. What follows an <c>&lt;item/&gt;</c> is in it, an
+    /// <c>image</c> is an <c>img</c>, and a <c>td</c> without a table is none.
+    /// </remarks>
+    private DomDocumentFragment? ParseXml(string text)
+    {
+        var read = CreateBridgeDocumentFragment();
+        try
+        {
+            using var reader = XmlReader.Create(new StringReader(text), new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore });
+            for (DomNode open = read; reader.Read();)
+            {
+                switch (reader.NodeType)
+                {
+                    case XmlNodeType.Element:
+                        var element = read.OwnerDocument.CreateElement(reader.Name);
+                        open.AppendChild(element);
+                        if (!reader.IsEmptyElement)
+                            open = element;
+                        while (reader.MoveToNextAttribute())
+                            SetAttr(element, AsciiToLower(reader.Name), reader.Value);
+                        break;
+
+                    case XmlNodeType.EndElement:
+                        open = open.ParentNode!;
+                        break;
+
+                    // The white space around the root is no node of the document.
+                    case XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.Whitespace or XmlNodeType.SignificantWhitespace when open != read:
+                        open.AppendChild(CreateBridgeTextNode(reader.Value));
+                        break;
+
+                    case XmlNodeType.Comment:
+                        open.AppendChild(CreateBridgeCommentNode(reader.Value));
+                        break;
+                }
+            }
+        }
+        catch (XmlException)
+        {
+            return null;
+        }
+
+        return read;
     }
 
     /// <summary>

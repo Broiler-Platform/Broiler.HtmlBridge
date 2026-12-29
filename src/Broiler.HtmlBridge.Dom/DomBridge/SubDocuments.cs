@@ -456,8 +456,8 @@ public sealed partial class DomBridge
                     IsXmlContentType(contentType))
                 {
                     // XML/SVG/XHTML content → parse with XML parser
-                    docRoot = BuildSubDocumentFromXml(fetchedContent, contentType, containerElement, out xmlScripts);
-                    xmlPolicies = new ContentSecurityPolicySet(deliveredPolicy, ContentSecurityPolicy.FromHtml(fetchedContent));
+                    docRoot = BuildSubDocumentFromXml(fetchedContent, contentType, containerElement, out xmlScripts, out var declaredPolicy);
+                    xmlPolicies = new ContentSecurityPolicySet(deliveredPolicy, declaredPolicy);
                 }
                 else if (!string.IsNullOrEmpty(fetchedContent) &&
                     (contentType.Contains("html", StringComparison.OrdinalIgnoreCase) ||

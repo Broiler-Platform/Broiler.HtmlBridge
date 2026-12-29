@@ -662,6 +662,16 @@ public sealed partial class DomBridge : IFetchHost
     /// </summary>
     JsValue IFetchHost.FormDataForForm(JsValue candidate, JsValue submitter) => FormDataForForm(candidate, submitter);
 
+    JsValue IFetchHost.ParseXml(string text)
+    {
+        if (ParseXml(text) is not { } parsed)
+            return JsValue.Null;
+
+        var document = CreateScriptMadeDocument(CurrentScriptDomDocument());
+        document.AppendChild(parsed);
+        return _subDocuments.Build(document);
+    }
+
     JsValue IFetchHost.StreamOverText(string text) => _streams.StreamOverText(text);
 
     JsValue IFetchHost.StreamOverBytesObserved(byte[] bytes, System.Action onDisturbed) =>
