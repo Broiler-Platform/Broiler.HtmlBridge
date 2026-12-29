@@ -673,13 +673,13 @@ public sealed partial class DomBridge
         if (!TryGetAttribute(radio, "name", out var name) || name.Length == 0)
             yield break;
 
-        var form = NearestAncestor(radio, "form");
+        var form = FormOwnerOf(radio);
         foreach (var candidate in radio.GetRootNode().Descendants().OfType<DomElement>())
         {
             if (!ReferenceEquals(candidate, radio) &&
                 IsCheckable(candidate, out var isRadio) && isRadio &&
                 TryGetAttribute(candidate, "name", out var candidateName) && candidateName == name &&
-                ReferenceEquals(NearestAncestor(candidate, "form"), form))
+                ReferenceEquals(FormOwnerOf(candidate), form))
             {
                 yield return candidate;
             }
