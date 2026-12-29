@@ -25,8 +25,17 @@ public sealed partial class DomBridge : IAttributesHost
         InvalidateStyleAfterWriteTo(element);
     }
 
-    void IAttributesHost.CompileInlineEventAttribute(DomElement element, string attributeName, string code) =>
-        CompileInlineEventAttribute(element, attributeName, code);
+    void IAttributesHost.CompileInlineEventAttribute(DomElement element, string attributeName, string code)
+    {
+        // It says nothing now, and what it said before goes.
+        if (code.Length == 0)
+            ((IAttributesHost)this).RemoveInlineEventAttribute(element, attributeName);
+        else
+            CompileInlineEventAttribute(element, attributeName, code);
+    }
+
+    void IAttributesHost.RemoveInlineEventAttribute(DomElement element, string attributeName) =>
+        ((IEventHandlerReflectorHost)this).RemoveInlineEventHandler(element, AsciiToLower(attributeName[2..]));
 
     void IAttributesHost.LinkToInterface(JsValue wrapper, string interfaceName) =>
         LinkToInterface(wrapper, interfaceName);
