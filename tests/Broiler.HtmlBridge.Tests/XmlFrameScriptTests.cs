@@ -58,13 +58,38 @@ public class XmlFrameScriptTests
         Assert.Equal("notified by the frame\nthe frame, marked, undefined", scene.Said);
     }
 
+    private const string NoScripts = "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'\"/>";
+
+    /// <summary>
+    /// The scripts of an XHTML document go by the policy in its head, whatever is before that. In XML a <c>&lt;title/&gt;</c>
+    /// is closed. The policy was looked for as in HTML, where it is not, so it was the text of the title, and the scripts
+    /// ran. One in the body has no effect.
+    /// </summary>
+    [Theory]
+    [InlineData("", "", "ran")]
+    [InlineData(NoScripts, "", "")]
+    [InlineData("<title/>" + NoScripts, "", "")]
+    [InlineData("<script src=\"/x.js\"/>" + NoScripts, "", "")]
+    [InlineData("<style/><template/>" + NoScripts, "", "")]
+    [InlineData("<noscript>" + NoScripts + "</noscript>", "", "")]
+    [InlineData("<title><![CDATA[" + NoScripts + "]]></title><!-- " + NoScripts + " -->", "", "ran")]
+    [InlineData("<meta xmlns=\"\" http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'\"/>", "", "ran")]
+    [InlineData("", NoScripts, "ran")]
+    public void AnXhtmlFramesScriptsGoByThePolicyInItsHead(string head, string body, string expected)
+    {
+        using var scene = new FrameScene(SameOriginXhtml, Xhtml("say('ran');", head, body));
+
+        Assert.Equal(expected, scene.Said);
+    }
+
     /// <summary>
     /// The policy an XHTML document declares is the frame's, whether or not it has a script: a <c>javascript:</c> URL
     /// the page gives the frame runs only if it allows that.
     /// </summary>
     [Theory]
     [InlineData("", "ran in the frame")]
-    [InlineData("<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'\"/>", "")]
+    [InlineData(NoScripts, "")]
+    [InlineData("<style/>" + NoScripts, "")]
     public void AnXhtmlFramesPolicyIsTheFrames(string policy, string expected)
     {
         using var scene = new FrameScene(

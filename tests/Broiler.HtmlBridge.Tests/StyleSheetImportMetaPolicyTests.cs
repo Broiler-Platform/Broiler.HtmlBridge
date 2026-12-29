@@ -100,6 +100,22 @@ public class StyleSheetImportMetaPolicyTests
     }
 
     /// <summary>
+    /// So it is behind a <c>&lt;template&gt;</c> in the head. The parser puts the meta into the body then, where it
+    /// would deliver no policy, but the discovery goes by the source and finds it.
+    /// </summary>
+    [Fact]
+    public void ATemplateBeforeTheMetaChangesNothing()
+    {
+        using var server = new LoopbackStyleServer(Sheets);
+        var html = Run(
+            EarlyAndLatePage(UnsafeInlineOnly).Replace("<meta", "<template></template><meta", StringComparison.Ordinal), server.PageUrl);
+
+        Assert.Equal(new[] { "/early.css" }, server.RequestedPaths());
+        Assert.Contains(EarlyRule, StyleText(html, "early"));
+        Assert.DoesNotContain(LateRule, StyleText(html, "late"));
+    }
+
+    /// <summary>
     /// What the element gate already does with the same page under <c>style-src 'none'</c>, and what
     /// the import gate must agree with: the block before the meta is kept, and its import with it (it
     /// was requested and inlined before the import gate existed); the block after it is removed whole,
@@ -205,21 +221,27 @@ public class StyleSheetImportMetaPolicyTests
         Assert.Contains(BlockedB, StyleText(html, "inserted"));
     }
 
-    private static string BlockThenUnrecognizedMeta =>
-        Page($"<style id=\"s\">@import url(/blocked/b.css); {OwnRule}</style>" +
-             CspFixture.Meta("style-src *", httpEquiv: "Content-Security-Policy "));
+    // Two that deliver no policy: one with a space at the end of its http-equiv, and one in the body.
+    private const string PaddedMeta = "<meta http-equiv=\"Content-Security-Policy \" content=\"style-src *\">";
+    private const string MetaInTheBody = "</head><body><meta http-equiv=\"Content-Security-Policy\" content=\"style-src *\">";
+
+    private static string BlockThen(string ignoredMeta) =>
+        Page($"<style id=\"s\">@import url(/blocked/b.css); {OwnRule}</style>" + ignoredMeta);
 
     /// <summary>
     /// HTML matches <c>http-equiv</c> without trimming it, so a meta whose value ends in a space delivers
     /// no policy (the policy discovery ignores it), and the header policy binds the block before it. The
     /// old answer trimmed the value when looking for the meta in the tree, exempted the block from the
-    /// header policy, and requested and inlined <c>/blocked/b.css</c>.
+    /// header policy, and requested and inlined <c>/blocked/b.css</c>. It did so for a meta in the body as
+    /// well, which HTML ignores (§4.2.5.3), and which even took the header policy's place.
     /// </summary>
-    [Fact]
-    public void AMetaThePolicyDiscoveryIgnoresDoesNotExemptABlockFromAHeaderPolicy()
+    [Theory]
+    [InlineData(PaddedMeta)]
+    [InlineData(MetaInTheBody)]
+    public void AMetaThePolicyDiscoveryIgnoresDoesNotExemptABlockFromAHeaderPolicy(string meta)
     {
         using var server = new LoopbackStyleServer(Sheets);
-        var html = Run(BlockThenUnrecognizedMeta, server.PageUrl,
+        var html = Run(BlockThen(meta), server.PageUrl,
             headerPolicy: $"style-src 'unsafe-inline' {server.Origin}/ok/");
 
         Assert.Empty(server.RequestedPaths());
@@ -233,22 +255,26 @@ public class StyleSheetImportMetaPolicyTests
     /// <c>style-src 'none'</c> the block before the ignored meta is removed, as every block is. The old
     /// answer kept it, exempt from the header policy. Its control is the test below, where it survives.
     /// </summary>
-    [Fact]
-    public void AMetaThePolicyDiscoveryIgnoresDoesNotExemptABlockFromTheElementGateEither()
+    [Theory]
+    [InlineData(PaddedMeta)]
+    [InlineData(MetaInTheBody)]
+    public void AMetaThePolicyDiscoveryIgnoresDoesNotExemptABlockFromTheElementGateEither(string meta)
     {
         using var server = new LoopbackStyleServer(Sheets);
-        var html = Run(BlockThenUnrecognizedMeta, server.PageUrl, headerPolicy: "style-src 'none'");
+        var html = Run(BlockThen(meta), server.PageUrl, headerPolicy: "style-src 'none'");
 
         Assert.Empty(server.RequestedPaths());
         Assert.DoesNotContain("id=\"s\"", html);
     }
 
     /// <summary>The control: the same page under no policy requests and inlines the import.</summary>
-    [Fact]
-    public void TheBlockBeforeTheIgnoredMetaImportsUnderNoPolicy()
+    [Theory]
+    [InlineData(PaddedMeta)]
+    [InlineData(MetaInTheBody)]
+    public void TheBlockBeforeTheIgnoredMetaImportsUnderNoPolicy(string meta)
     {
         using var server = new LoopbackStyleServer(Sheets);
-        var html = Run(BlockThenUnrecognizedMeta, server.PageUrl);
+        var html = Run(BlockThen(meta), server.PageUrl);
 
         Assert.Equal(new[] { "/blocked/b.css" }, server.RequestedPaths());
         Assert.Contains(BlockedB, StyleText(html, "s"));

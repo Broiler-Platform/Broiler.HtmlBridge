@@ -14,6 +14,7 @@ internal sealed partial class FetchBinding
     /// <param name="window">The window it is published on.</param>
     /// <param name="nativeFetch">This binding's own <c>fetch</c> function, which every send goes through.</param>
     /// <param name="decodeText">Decodes a response this binding made as <c>responseText</c> (<see cref="DecodeXhrText"/>).</param>
+    /// <param name="parseXml">Makes a document of an XML text (<see cref="IFetchHost.ParseXml"/>).</param>
     /// <remarks>
     /// <para>
     /// The source is this repository's own, not the page's, so it goes through
@@ -47,11 +48,11 @@ internal sealed partial class FetchBinding
     /// override MIME type's), where fetch's <c>text()</c> is always UTF-8.
     /// </para>
     /// </remarks>
-    private static void RegisterXMLHttpRequest(IJsRealm realm, JsValue window, JsValue nativeFetch, JsValue syncFetch, JsValue decodeText)
+    private static void RegisterXMLHttpRequest(IJsRealm realm, JsValue window, JsValue nativeFetch, JsValue syncFetch, JsValue decodeText, JsValue parseXml)
     {
         var factory = realm.EvaluateHostScript(XMLHttpRequestFactorySource, "polyfill:xmlhttprequest");
         var checkRequestHeader = realm.NewMethod("setRequestHeader", (in call) => CheckXhrRequestHeader(in call), 2);
-        var constructor = realm.Invoke(factory, JsValue.Undefined, [nativeFetch, checkRequestHeader, decodeText, syncFetch]);
+        var constructor = realm.Invoke(factory, JsValue.Undefined, [nativeFetch, checkRequestHeader, decodeText, syncFetch, parseXml]);
         realm.DefineValue(window, "XMLHttpRequest", constructor);
         realm.SetProperty(realm.Global, "XMLHttpRequest", constructor);
     }
@@ -80,7 +81,16 @@ internal sealed partial class FetchBinding
     /// <c>XMLHttpRequest</c> constructor.
     /// </summary>
     private const string XMLHttpRequestFactorySource = @"
-            (function (nativeFetch, checkRequestHeader, decodeText, syncFetch) {
+            (function (nativeFetch, checkRequestHeader, decodeText, syncFetch, parseXml) {
+                // The document of a response. One that is not HTML is XML, in which an <item/> is closed and an <image>
+                // is no picture. If it is not well-formed, it is read as HTML after all, where a browser has no document.
+                function documentOf(text, mimeType) {
+                    var xml = mimeType.indexOf('text/html') < 0 ? parseXml(text) : null;
+                    if (xml) return xml;
+                    var html = document.implementation.createHTMLDocument('');
+                    html.body.innerHTML = text;
+                    return html;
+                }
                 function XMLHttpRequest() {
                     this.readyState = 0;
                     this.status = 0;
@@ -527,23 +537,9 @@ internal sealed partial class FetchBinding
                                     // the same textual payload via both response and responseText.
                                     self.response = bodyValue;
                                     self.responseText = '' + bodyValue;
-                                    if (shouldPopulateResponseXml) {
-                                        var parsedDocument = document.implementation.createHTMLDocument('');
-                                        parsedDocument.body.innerHTML = '' + bodyValue;
-                                        self.responseXML = parsedDocument;
-                                    } else {
-                                        self.responseXML = null;
-                                    }
+                                    self.responseXML = shouldPopulateResponseXml ? documentOf('' + bodyValue, lowerMimeType) : null;
                                 } else if (self.responseType === 'document') {
-                                    if (shouldPopulateResponseXml) {
-                                        var responseDocument = document.implementation.createHTMLDocument('');
-                                        responseDocument.body.innerHTML = '' + bodyValue;
-                                        self.response = responseDocument;
-                                        self.responseXML = responseDocument;
-                                    } else {
-                                        self.response = null;
-                                        self.responseXML = null;
-                                    }
+                                    self.response = self.responseXML = shouldPopulateResponseXml ? documentOf('' + bodyValue, lowerMimeType) : null;
                                     self.responseText = '';
                                 } else if (self.responseType === 'json') {
                                     try {

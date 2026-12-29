@@ -1,5 +1,3 @@
-using Broiler.Dom;
-
 using static Broiler.HtmlBridge.Tests.FrameScene;
 
 namespace Broiler.HtmlBridge.Tests;
@@ -16,8 +14,8 @@ namespace Broiler.HtmlBridge.Tests;
 /// And an element <c>lin</c> with the sign had what a <c>link</c> has.
 /// </para>
 /// <para>
-/// Broiler.Dom did the same up to 0.1.0-preview.20. A test of what is its part is skipped with such a one
-/// (<see cref="DomKeepsNames"/>), as it could only fail. The others say what the bridge does with either.
+/// Broiler.Dom did the same up to 0.1.0-preview.20. So the attribute was a handler where the parser made it, or a copy of
+/// the element had it.
 /// </para>
 /// </remarks>
 public class NonAsciiNameTests
@@ -71,21 +69,47 @@ public class NonAsciiNameTests
         Assert.Equal("click, keydown", ClickAndType(page));
     }
 
+    /// <summary>
+    /// One with the sign in the markup of the page is none, after a filter has let it pass. Neither is it in a copy of the
+    /// element, or in what a script makes of its markup. The one without the sign runs in each.
+    /// </summary>
+    [Theory]
+    [InlineData("onclic\u212A", "")]
+    [InlineData("onclick", "ran, ran, ran")]
+    public void TheMarkupHasAHandlerOnlyByItsName(string name, string expected)
+    {
+        using var page = new ComponentPage($"<p id=\"b\" {name}=f()>x</p>", "b 10,10,100,50", "function f() { note('ran'); }");
+        page.Click(20, 20).Do(
+            "$('b').cloneNode(true).click();" +
+            "var parsed = document.createElement('div'); parsed.innerHTML = $('b').outerHTML; parsed.firstChild.click();");
+
+        Assert.Equal(expected, page.Notes());
+        Assert.Equal($"{expected.Length > 0}, {expected.Length > 0}, f()", page.Ask(
+            $"[$('b').onclick !== null, $('b').hasAttribute('onclick'), $('b').getAttribute('{name}')].join(', ')"), ignoreCase: true);
+    }
+
+    /// <summary>
+    /// Nor is what belongs to another attribute. Only ASCII white space divides two, and a name can begin with an <c>=</c>.
+    /// </summary>
+    [Theory]
+    [InlineData("title=x\u00A0onclick=f()")]
+    [InlineData("title=\"x\"\u00A0onclick=f()")]
+    [InlineData("=\"a\"onclick=f()")]
+    public void WhatIsNoAttributeOfItsOwnIsNoHandler(string attributes)
+    {
+        using var page = new ComponentPage($"<p id=\"b\" {attributes}>x</p>", "b 10,10,100,50", "function f() { note('ran'); }");
+
+        Assert.Equal("", page.Click(20, 20).Notes());
+        Assert.Equal("false", page.Ask("$('b').onclick !== null || $('b').hasAttribute('onclick')"));
+    }
+
     /// <summary>The attribute has the name that it was given, and is not found by the other one.</summary>
     [Theory]
-    [InlineData("onclic\u212A", "onclick")]
-    [InlineData("on\u212Aeydown", "onkeydown")]
-    public void AnAttributeOfANamespaceKeepsItsName(string name, string other) => KeepsItsName(SetNS, name, other);
-
-    /// <summary>Whether the DOM keeps every letter of a name that is not an ASCII one. Broiler.Dom 0.1.0-preview.20 does not.</summary>
-    public static bool DomKeepsNames => new DomDocument().CreateElement("lin\u212A").LocalName == "lin\u212A";
-
-    [Theory(Skip = "The Broiler.Dom in use makes a k of U+212A in the name of an attribute, as 0.1.0-preview.20 does.", SkipUnless = nameof(DomKeepsNames))]
-    [InlineData("onclic\u212A", "onclick")]
-    [InlineData("on\u212Aeydown", "onkeydown")]
-    public void AnAttributeKeepsItsName(string name, string other) => KeepsItsName(Set, name, other);
-
-    private static void KeepsItsName(string set, string name, string other)
+    [InlineData(Set, "onclic\u212A", "onclick")]
+    [InlineData(SetNS, "onclic\u212A", "onclick")]
+    [InlineData(Set, "on\u212Aeydown", "onkeydown")]
+    [InlineData(SetNS, "on\u212Aeydown", "onkeydown")]
+    public void AnAttributeKeepsItsName(string set, string name, string other)
     {
         using var page = Page();
 

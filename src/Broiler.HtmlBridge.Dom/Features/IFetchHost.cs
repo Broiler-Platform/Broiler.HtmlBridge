@@ -97,6 +97,12 @@ internal interface IFetchHost : IRealmHost
     JsValue StreamOverText(string text);
 
     /// <summary>
+    /// The document that <paramref name="text"/> is as XML, for <c>responseXML</c>, or null for text that is not
+    /// well-formed.
+    /// </summary>
+    JsValue ParseXml(string text);
+
+    /// <summary>
     /// A stream over a body's bytes, reporting the first read or cancel through
     /// <paramref name="onDisturbed"/> — the Body mixin's <c>bodyUsed</c>, which is what makes
     /// <c>text()</c>, <c>json()</c> and <c>clone()</c> refuse a body something has already consumed.

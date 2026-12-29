@@ -1,5 +1,6 @@
 using System.Linq;
 using Broiler.Dom;
+using Broiler.Dom.Html;
 using Broiler.JSeal;
 using Broiler.HtmlBridge.Logging;
 
@@ -12,7 +13,7 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// appended to <c>&lt;body&gt;</c> as a fallback — matching real browser behaviour. <c>writeln</c>
 /// is <c>write</c> with a trailing newline. The document root and the current script
 /// are reached through the narrow <see cref="IDocumentWriteHost"/> contract; the fragment is parsed as
-/// for <c>innerHTML</c> (<see cref="DomBridgeUtils.TryParseFragment"/>), and the structural moves use the
+/// for <c>innerHTML</c> (<see cref="HtmlFragmentParsing"/>), and the structural moves use the
 /// bridge's neutral <c>internal static</c> tree helpers.
 /// </summary>
 /// <remarks>
@@ -80,7 +81,7 @@ internal static class DocumentWriteBinding
             // The parser's fragment belongs to a private document, so its nodes are adopted, and a
             // defined custom element among them upgraded, only as they are inserted below.
             // It is parsed for the script's parent element, or for body, so a <tr> written into a table is one.
-            if (!DomBridgeUtils.TryParseFragment(targetParent, fragment, out var fragmentRoot) || fragmentRoot.ChildNodes.Count == 0)
+            if (!HtmlFragmentParsing.TryBuildFragment(targetParent, fragment, out var fragmentRoot) || fragmentRoot.ChildNodes.Count == 0)
                 return JsValue.Undefined;
 
             var writtenChildren = fragmentRoot.ChildNodes.ToArray();

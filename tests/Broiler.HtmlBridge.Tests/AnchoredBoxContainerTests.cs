@@ -366,7 +366,7 @@ public class AnchoredBoxContainerTests
     {
         var html = Page(
             $"#card {{ display: inline; position: relative }} #q {{ position: {position}; {declarations} }}",
-            "<p id=\"p\">some text <span id=\"card\">" + Anchor + Box + "</span></p>", "", "", drawnOnce: true);
+            "<div id=\"p\">some text <span id=\"card\">" + Anchor + Box + "</span></div>", "", "", drawnOnce: true);
 
         if (expected.Length > 0)
             AssertDrawn(expected, StyleOf("q", html));

@@ -1,4 +1,5 @@
 using Broiler.Dom;
+using Broiler.HtmlBridge.Internal.Scripting;
 using Broiler.HtmlBridge.Scripting;
 using static Broiler.HtmlBridge.DomBridgeUtils;
 
@@ -13,6 +14,12 @@ namespace Broiler.HtmlBridge;
 /// </summary>
 public sealed partial class DomBridge
 {
+    /// <summary>
+    /// Whether the source of the page declares a policy, as <see cref="CspMetaDiscovery"/> finds it. Set by
+    /// <see cref="ParseHtml"/>.
+    /// </summary>
+    private bool _sourceDeclaresPolicy;
+
     /// <summary>
     /// Enforces the Content Security Policy <c>style-src</c> family on the parsed
     /// DOM so blocked inline styles do not render: an inline <c>style="…"</c>
@@ -40,7 +47,10 @@ public sealed partial class DomBridge
         // A pre-order walk visits an element's start tag in parse order, and visits ancestors before
         // descendants, so "not yet reached the meta" is exactly "this start tag was parsed first".
         // A policy with no meta in the document came from a header and applies document-wide.
-        var policyMeta = FindCspMetaElement(root);
+        //
+        // The discovery says whether there is one, and the tree only where. A meta in the body delivers
+        // no policy (HTML §4.2.5.3), so it must not exempt what is before it from a header's.
+        var policyMeta = _sourceDeclaresPolicy ? FindCspMetaElement(root) : null;
         ApplyStyleCsp(
             root, csp,
             blockStyleAttribute: !csp.AllowsInlineStyleAttribute(),
@@ -50,11 +60,11 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// The <c>&lt;meta http-equiv="Content-Security-Policy"&gt;</c> element that delivered the
-    /// document's policy, in document order, or <c>null</c> when none is present (a header-delivered
-    /// policy). Mirrors the acceptance rules of <c>CspMetaDiscovery.FindPolicyContent</c>, which
-    /// parses the same meta out of the source text, exactly: <c>http-equiv</c> is compared untrimmed, as
-    /// HTML compares it. A trim here found a meta the discovery had ignored, so a header policy stayed in
-    /// force while every block before that meta was exempted from it.
+    /// document's policy, in document order. Only asked for when the discovery has found one in the
+    /// source. That is the first in the tree, as the discovery takes none from behind the start of the body.
+    /// <c>http-equiv</c> is compared untrimmed, as HTML and the discovery compare it. A trim here found a
+    /// meta the discovery had ignored, so a policy stayed in force while every block before that meta was
+    /// exempted from it.
     /// </summary>
     private DomElement? FindCspMetaElement(DomElement element) =>
         FindInTree(element, e =>

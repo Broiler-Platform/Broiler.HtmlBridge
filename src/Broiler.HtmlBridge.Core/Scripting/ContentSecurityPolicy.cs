@@ -319,7 +319,7 @@ public sealed class ContentSecurityPolicy
 
     /// <summary>
     /// Extract the first CSP policy declared through a
-    /// <c>&lt;meta http-equiv=\"Content-Security-Policy\"&gt;</c> tag.
+    /// <c>&lt;meta http-equiv=\"Content-Security-Policy\"&gt;</c> tag in the head.
     /// Returns <c>null</c> when no supported policy is present.
     /// </summary>
     public static ContentSecurityPolicy? FromHtml(string html)
@@ -358,9 +358,10 @@ public sealed class ContentSecurityPolicy
     /// blocks, so it answers <c>null</c>.
     /// </para>
     /// <para>
-    /// Where the tokenizer otherwise departs from the HTML Standard, so does this — notably, a character
-    /// reference is decoded only when it ends in <c>;</c> and names an HTML 4 entity, and attributes are
-    /// separated by any Unicode whitespace rather than ASCII whitespace alone.
+    /// Only ASCII whitespace separates attributes, as in the HTML Standard: a <c>nonce</c> behind a no-break
+    /// space is part of the name or the value before it, and no attribute. Where the tokenizer departs from
+    /// the Standard, so does this — notably, a character reference is decoded only when it names an HTML 4
+    /// entity or <c>&amp;apos;</c>.
     /// </para>
     /// </remarks>
     public static string? ExtractNonceFromAttributes(string attributes)
@@ -394,7 +395,7 @@ public sealed class ContentSecurityPolicy
     {
         // The tokenizer is lazy and the start tag is its first token, so nothing after it is read. When
         // the tag is unfinished at the end of the text, the first token is the end of the input instead.
-        var tag = new HtmlTokenizer().Tokenize("<script " + tagText).First();
+        var tag = HtmlTokenizer.Tokenize("<script " + tagText).First();
         nonce = tag.Type == TokenType.StartTag && tag.Attributes.TryGetValue("nonce", out var value) ? value : null;
         return tag.Type == TokenType.StartTag;
     }

@@ -433,13 +433,13 @@ public class PreloadScanBaseHrefAlignmentTests
 
     /// <summary>
     /// PRESERVED: a <c>&lt;base&gt;</c> inside a <c>&lt;template&gt;</c> is not an element of the
-    /// document, so it does not set the base — nesting included. A self-closing
-    /// <c>&lt;template/&gt;</c> opens no contents, so the one after it does count.
+    /// document, so it does not set the base — nesting included. CHANGED: neither does one behind a
+    /// <c>&lt;template/&gt;</c>, which holds all up to its end tag, as HTML ignores the slash.
     /// </summary>
     [Theory]
     [InlineData("<template><base href=\"/inert/\"></template><base href=\"/real/\">")]
     [InlineData("<template><template><base href=\"/inert/\"></template></template><base href=\"/real/\">")]
-    [InlineData("<template/><base href=\"/real/\">")]
+    [InlineData("<template/><base href=\"/inert/\"></template><base href=\"/real/\">")]
     public void BaseInsideAnInertContainerDoesNotCount(string head) =>
         Assert.Equal("https://example.test/real/", ScanWith(head).DocumentBaseUrl);
 
@@ -459,14 +459,21 @@ public class PreloadScanBaseHrefAlignmentTests
     /// PRESERVED: taking the base rule out of the token pass left that pass's own inert-depth
     /// counter in place, so a resource inside a <c>&lt;template&gt;</c> is still never speculated
     /// on. The counter served both jobs and only one of them moved; this is the half that stayed.
+    /// CHANGED: so is one behind a <c>&lt;template/&gt;</c>, which was taken for one without contents.
+    /// Only an SVG element is closed by the slash, and what is behind that is loaded.
     /// </summary>
-    [Fact]
-    public void ResourcesInsideAnInertContainerAreStillSkipped()
+    [Theory]
+    [InlineData("<template><img src=\"inert.png\"></template>")]
+    [InlineData("<template/><img src=\"inert.png\"></template>")]
+    [InlineData("<template/><template/><img src=\"inert.png\"></template><img src=\"inert.png\"></template>")]
+    [InlineData("<template></noscript><img src=\"inert.png\"></template>")]
+    [InlineData("<noscript><img src=\"noscript.png\"></noscript>")]
+    [InlineData("<noscript/><img src=\"noscript.png\"></noscript>")]
+    [InlineData("<svg><noscript/></svg>")]
+    public void ResourcesInsideAnInertContainerAreStillSkipped(string container)
     {
         var scan = PreloadScanner.Scan(
-            "<!DOCTYPE html><html><head><base href=\"/assets/\"></head><body>" +
-            "<template><img src=\"inert.png\"></template>" +
-            "<noscript><img src=\"noscript.png\"></noscript>" +
+            "<!DOCTYPE html><html><head><base href=\"/assets/\"></head><body>" + container +
             "<img src=\"real.png\"></body></html>",
             PageUrl);
 

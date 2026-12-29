@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Broiler.CSS;
 using Broiler.CSS.Dom;
 using Broiler.Dom;
+using Broiler.Dom.Html;
 using Broiler.HtmlBridge.Dom.Runtime;
 using Broiler.JSeal;
 using Broiler.HtmlBridge.Logging;
@@ -309,7 +310,7 @@ public sealed partial class DomBridge
         if (string.IsNullOrEmpty(html))
             return nodes;
 
-        if (!TryParseFragment(contextElement, html, out var fragmentContainer))
+        if (!HtmlFragmentParsing.TryBuildFragment(contextElement, html, out var fragmentContainer))
             return nodes;
 
         // Move ALL children (raw ChildNodes) so text/comment
@@ -338,7 +339,7 @@ public sealed partial class DomBridge
 
         DomDocumentFragment? content = null;
         if (!string.IsNullOrEmpty(html))
-            TryParseFragment(element, html, out content);
+            HtmlFragmentParsing.TryBuildFragment(element, html, out content);
         ReplaceContent(target, content);
 
         ResetComputedStyleEngines();
@@ -352,7 +353,7 @@ public sealed partial class DomBridge
         var contextElement = shadowRoot.Host;
         DomDocumentFragment? content = null;
         if (!string.IsNullOrEmpty(html))
-            TryParseFragment(contextElement, html, out content);
+            HtmlFragmentParsing.TryBuildFragment(contextElement, html, out content);
         ReplaceContent(shadowRoot, content);
 
         ResetComputedStyleEngines();
@@ -394,7 +395,7 @@ public sealed partial class DomBridge
             var parsingContext = parent.TagName.StartsWith('#')
                 ? CreateBridgeElement("body")
                 : parent;
-            if (TryParseFragment(parsingContext, html, out var fragmentContainer))
+            if (HtmlFragmentParsing.TryBuildFragment(parsingContext, html, out var fragmentContainer))
                 parsedContainer = fragmentContainer;
         }
 

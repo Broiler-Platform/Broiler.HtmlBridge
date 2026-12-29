@@ -93,6 +93,26 @@ public class MarkupInElementsTests
         Assert.Equal(expected, page.Ask($"put('{tag}', '{markup}')"));
     }
 
+    /// <summary>
+    /// The markup of a page is no other case, and nor is a table in what a script sets. What a table does not take goes in
+    /// front of it, and of the parts of one without a table only the content stays.
+    /// </summary>
+    [Theory]
+    [InlineData("a<tr>b", "ab")]
+    [InlineData("a<td>b</td>c", "abc")]
+    [InlineData("<table><tr>a<td>b</td></tr></table>", "a<table><tbody><tr><td>b</td></tr></tbody></table>")]
+    [InlineData("<table><tr><td>a</td></tr>b</table>", "b<table><tbody><tr><td>a</td></tr></tbody></table>")]
+    [InlineData("<table><tr><input><td>a</td></tr></table>", "<input><table><tbody><tr><td>a</td></tr></tbody></table>")]
+    [InlineData("<table><tr><input type=\"hidden\"><td>a</td></tr></table>", "<table><tbody><tr><input type=\"hidden\"><td>a</td></tr></tbody></table>")]
+    [InlineData("<table><tr><form><td>a</td></form></tr></table>", "<table><tbody><tr><form></form><td>a</td></tr></tbody></table>")]
+    public void APageAndAScriptGetTheSameTable(string markup, string expected)
+    {
+        using var page = Page(markup);
+
+        Assert.Equal(expected, page.Ask("box.innerHTML"));
+        Assert.Equal(expected, page.Ask($"put('div', '{markup}')"));
+    }
+
     /// <summary>What may stand between the parts of a table stays right there.</summary>
     [Theory]
     [InlineData("table", " <tr> <td>a</td> </tr> <!--b--><script>c<\\/script><tr><td>d", " <tbody><tr> <td>a</td> </tr> <!--b--><script>c</script><tr><td>d</td></tr></tbody>")]
@@ -154,10 +174,27 @@ public class MarkupInElementsTests
         Assert.Equal(expected, page.Ask($"(x = made('{tag}', '{markup}'), all(x.children.length, x.innerHTML))"));
     }
 
+    /// <summary>
+    /// An element that contains only text has all of the markup as its text, its own end tag too. What came behind that was
+    /// markup, so what a script had set on a text area made a picture with a handler.
+    /// </summary>
+    [Theory]
+    [InlineData("textarea", "&lt;/textarea&gt;&lt;i&gt;a&lt;/i&gt;")]
+    [InlineData("title", "&lt;/title&gt;&lt;i&gt;a&lt;/i&gt;")]
+    [InlineData("style", "</style><i>a</i>")]
+    [InlineData("xmp", "</xmp><i>a</i>")]
+    public void NothingGetsOutOfAText(string tag, string expected)
+    {
+        using var page = Page();
+
+        Assert.Equal($"0, {expected}", page.Ask($"(x = made('{tag}', '</{tag}><i>a</i>'), all(x.children.length, x.innerHTML))"));
+    }
+
     /// <summary>What a script puts into a drawing is drawn, and not what it puts into an element that is only called so.</summary>
     [Theory]
     [InlineData("document.createElementNS('http://www.w3.org/2000/svg', 'g')", "http://www.w3.org/2000/svg, <circle></circle>a")]
     [InlineData("document.createElement('svg')", "http://www.w3.org/1999/xhtml, <circle></circle>a")]
+    [InlineData("document.createElement('math')", "http://www.w3.org/1999/xhtml, <circle></circle>a")]
     public void ADrawingHoldsADrawing(string element, string expected)
     {
         using var page = Page();

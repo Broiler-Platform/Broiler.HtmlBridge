@@ -764,18 +764,23 @@ public sealed partial class DomBridge
         key is "Shift" or "Control" or "Alt" or "AltGraph" or "Meta" or "CapsLock" or "NumLock" or "ScrollLock" or "Fn" or "OS";
 
     /// <summary>
-    /// The form a control belongs to: the one its <c>form</c> attribute names, or the one around it. The attribute
-    /// names the first element with that id, and when that is no form -- the root, say -- the control belongs to none.
+    /// The form a control belongs to: the one its <c>form</c> attribute names, the one that was open where the parser
+    /// met it, or the one around it. The attribute names the first element with that id, and when that is no form --
+    /// the root, say -- the control belongs to none.
     /// </summary>
+    /// <remarks>
+    /// In <c>&lt;table&gt;&lt;form&gt;&lt;tr&gt;&lt;td&gt;&lt;input&gt;</c>, as old pages have it, the form is empty,
+    /// and the field is in it all the same (HTML §13.2.6.1). Only the parser knows that, so the library is asked.
+    /// </remarks>
     private static DomElement? FormOwnerOf(DomElement control)
     {
         if (TryGetAttribute(control, "form", out var id) && id.Length > 0)
             return FindElementById(control.GetRootNode(), id) is { } named && IsFormElement(named) ? named : null;
 
-        return NearestAncestor(control, "form");
+        return Broiler.Dom.Html.HtmlFormQueries.GetFormOwner(control);
     }
 
-    /// <summary>The controls of <paramref name="form"/>, in tree order: those inside it that no <c>form</c> attribute takes elsewhere, and those elsewhere whose attribute names it.</summary>
+    /// <summary>The controls of <paramref name="form"/>, in tree order, wherever they are (<see cref="FormOwnerOf"/>).</summary>
     private static List<DomElement> FormControlsOf(DomElement form) =>
         form.GetRootNode().Descendants().OfType<DomElement>()
             .Where(element => AsciiToLower(element.TagName) is "input" or "button" or "select" or "textarea" &&

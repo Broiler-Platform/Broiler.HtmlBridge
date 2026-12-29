@@ -157,12 +157,6 @@ and where the fix would go.
 - **The numbers of `progress`, `meter` and `li`.** Their `value` is the text of the attribute, so it is `"50"` and not
   `50`, and `null` is written as the word. `max`, `min`, `low`, `high`, `optimum` and `position` are missing, so
   `progress.max = 100` is lost.
-- **What some markup becomes.** Nothing of the markup that a script puts into an element or writes gets lost
-  (`DomBridgeUtils.TryParseFragment`), but the parser, which is Broiler.DOM's, makes something else of it than
-  Chromium in places, measured, and so it does of a page's own. A row or a cell that is in no table keeps its tag,
-  where Chromium keeps only what is in it. And what stands in a row and in no cell gets out of the row. In a page a
-  text or a hidden field there goes after the table, and so does a `<form>`, with the cells that are in it. In
-  Chromium the text goes before the table, the field stays, and so does the form, empty, with the cells after it.
 - **What `document.write()` writes in parts.** Each call is parsed on its own. So a link that is written in three
   calls is empty and has its text after it, and a table has its rows after it. In Chromium a call goes on where the
   last one has ended, and so does the page. And what is written stays in the element that its script is in, also a
@@ -188,10 +182,12 @@ and where the fix would go.
   `loading="lazy"` loads with the others.
 - **What does not run in a frame**, measured. The handlers of the window that a `<body>` has as attributes, such as
   `onload` and `onmessage`: a page that submits its form with `<body onload="document.forms[0].submit()">`, as one on
-  the way to a bank does, stays where it is in a frame. The scripts that a frame's script inserts, as
-  `ScriptInsertionRunner` listens to the page's document alone. Those that `document.write()` writes, which do not
-  run in the page either, and `document.close()` brings what was written into a frame no `load`. And a
-  `<template shadowrootmode>` in the markup of a frame stays a template.
+  the way to a bank does, stays where it is in a frame. The scripts that a frame's script inserts, those of a
+  `<template>` too, as `ScriptInsertionRunner` listens to the page's document alone. Those that `document.write()`
+  writes, which do not run in the page either, and `document.close()` brings what was written into a frame no
+  `load`. And a `<template shadowrootmode>` in the markup of a frame stays a template.
+- **What a script finds that is inserted with other nodes**, measured. The children of a fragment go in one after the
+  other, and a script among them runs as it goes in, so what is behind it is not there yet. In Chromium it is.
 - **What the scripts of a frame in a frame have drawn.** The renderer is handed what the page's own frames have
   become (`ProjectScriptedFrameDocuments`, `DomBridge/Serialization.Rendering.cs`), and what `srcdoc` frames in them
   have. A frame in a frame that has a `src` it reads anew, as it was served.
@@ -292,14 +288,6 @@ and where the fix would go.
   as in Chromium. A `pointer-events: none` or a `display: none` around the slot does not count for what is
   in it, neither drawn nor hit. The hit test follows what is drawn (`DomBridgeUtils.DrawnContentOf`) and
   changes with it.
-- **What changes in a component written in the page.** The `Broiler.Dom` this builds with leaves the shadow
-  tree of a `<template shadowrootmode>` with the document it was parsed in, so the bridge is not told of a
-  change in it: a field in one that is removed loses the focus with no `blur`, one that is disabled keeps
-  it, a `<details>` in one opens without a `toggle` and without closing the others with its `name`, the
-  styles in one stay as they are when the text of its `<style>` changes, its `<link>` gets another address or
-  either is taken out, there is no `slotchange` when a slot in one comes, goes or gets another `name`, and a
-  component that comes into one or leaves it does not hear of that. In a component made by a script all of this
-  is right. Broiler.DOM has the fix, unreleased.
 - **When a component is made and told.** One in the content of a `<template>`, or in a document without a
   window, is made there, and one that has been moved about outside the document is made at once; in Chromium
   they wait until they come into the page. A component is told in the middle of a call such as `append()` that

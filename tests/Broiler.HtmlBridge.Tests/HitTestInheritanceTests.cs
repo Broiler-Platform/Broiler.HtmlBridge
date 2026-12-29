@@ -171,8 +171,7 @@ public class HitTestInheritanceTests
     [Fact]
     public void WhatStaysVisibleKeepsTheFocus()
     {
-        // The bridge is not told yet of a change in the tree of a component that is written in the page.
-        foreach (var body in InEachPlace("", "<input id=\"a\"><input id=\"b\" style=\"visibility: visible\">").Where(static body => !body.StartsWith("<x-c id=\"h\"", StringComparison.Ordinal)))
+        foreach (var body in InEachPlace("", "<input id=\"a\"><input id=\"b\" style=\"visibility: visible\">"))
         {
             using var page = new ComponentPage(body, script: "listen('blur', 'a b'); function innermost() { return focused().split('>').pop(); }");
 
