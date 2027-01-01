@@ -61,6 +61,10 @@ internal sealed class DocumentStyleContext
         return scope;
     }
 
+    /// <summary>Which elements the sheets of the scope of <paramref name="documentRoot"/> can give an animation or a transition.</summary>
+    public MotionRules MotionRulesOf(DomElement documentRoot) =>
+        _engines.TryGetValue(documentRoot, out var scope) ? scope.MotionRules : MotionRules.None;
+
     /// <summary>
     /// Drops every per-document engine scope so rebuilt document roots retain no engine or subscription, and the styles
     /// that came from them, which no engine would tell the end of.
@@ -308,6 +312,45 @@ internal sealed class ComputedStyleEngineScope(CssStyleScopeBuilder scopeBuilder
     /// <see cref="StyleSheetCandidates"/> is one.
     /// </remarks>
     public StyleSourcesStamp? SyncedSources { get; set; }
+
+    private IReadOnlyList<string> _sheets = [];
+    private Dictionary<string, MotionRules> _rulesBySheet = [];
+    private List<MotionRules> _rulesWithMotion = [];
+    private MotionRules _motionRules = MotionRules.None;
+    private bool _areSheetsRead = true;
+
+    public void KeepSheets(IReadOnlyList<string> texts)
+    {
+        if (_sheets.SequenceEqual(texts))
+            return;
+
+        _sheets = texts;
+        _areSheetsRead = false;
+    }
+
+    /// <summary>
+    /// Which elements the sheets of this scope can give an animation or a transition. Each sheet is read once, when this is first asked for,
+    /// and the answer is another one only if one of those with something in them has come, gone or changed.
+    /// </summary>
+    public MotionRules MotionRules
+    {
+        get
+        {
+            if (_areSheetsRead)
+                return _motionRules;
+
+            var known = _rulesBySheet;
+            _rulesBySheet = [];
+            foreach (var text in _sheets)
+                _rulesBySheet.TryAdd(text, known.TryGetValue(text, out var rules) ? rules : MotionRules.Read(text));
+
+            var withMotion = _rulesBySheet.Values.Where(static rules => !ReferenceEquals(rules, MotionRules.None)).ToList();
+            if (!withMotion.SequenceEqual(_rulesWithMotion))
+                (_rulesWithMotion, _motionRules) = (withMotion, MotionRules.Of(withMotion));
+            _areSheetsRead = true;
+            return _motionRules;
+        }
+    }
 }
 
 /// <summary>

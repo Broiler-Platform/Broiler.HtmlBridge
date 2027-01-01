@@ -72,7 +72,7 @@ public static partial class DomBridgeUtils
 
 internal readonly record struct AnimationTiming(
     double DurationMs, double DelayMs, string Easing, string Fill,
-    double Iterations, double IterationStart);
+    double Iterations, double IterationStart, double EndDelayMs = 0, string Direction = "normal");
 
 internal sealed record KeyframeEntry(float Position, Dictionary<string, string> Properties);
 
@@ -146,11 +146,11 @@ public static partial class DomBridgeUtils
         return text;
     }
 
-    internal static AnimationTiming ParseAnimationTiming(IJsRealm realm, JsValue optionsValue)
+    /// <param name="before">The timing that stays where <paramref name="optionsValue"/> says nothing else.</param>
+    internal static AnimationTiming ParseAnimationTiming(IJsRealm realm, JsValue optionsValue, AnimationTiming? before = null)
     {
-        double duration = 0, delay = 0, iterations = 1, iterationStart = 0;
-        var easing = "linear";
-        var fill = "none";
+        var (duration, delay, easing, fill, iterations, iterationStart, endDelay, direction) =
+            before ?? new AnimationTiming(DurationMs: 0, DelayMs: 0, "linear", "none", Iterations: 1, IterationStart: 0);
 
         if (optionsValue.IsNumber)
         {
@@ -162,6 +162,8 @@ public static partial class DomBridgeUtils
                 duration = d.AsNumber;
             if (realm.GetProperty(optionsValue, "delay") is { IsNumber: true } dl)
                 delay = dl.AsNumber;
+            if (realm.GetProperty(optionsValue, "endDelay") is { IsNumber: true } ed)
+                endDelay = ed.AsNumber;
             if (realm.GetProperty(optionsValue, "iterations") is { IsNumber: true } it)
                 iterations = it.AsNumber;
             if (realm.GetProperty(optionsValue, "iterationStart") is { IsNumber: true } iterStart)
@@ -170,9 +172,11 @@ public static partial class DomBridgeUtils
                 easing = realm.ToJsString(e);
             if (realm.GetProperty(optionsValue, "fill") is { } f && !f.IsNullish)
                 fill = realm.ToJsString(f);
+            if (realm.GetProperty(optionsValue, "direction") is { } way && !way.IsNullish)
+                direction = realm.ToJsString(way);
         }
 
-        return new AnimationTiming(duration, delay, easing, fill, iterations, iterationStart);
+        return new AnimationTiming(duration, delay, easing, fill, iterations, iterationStart, endDelay, direction);
     }
 
     /// <summary>

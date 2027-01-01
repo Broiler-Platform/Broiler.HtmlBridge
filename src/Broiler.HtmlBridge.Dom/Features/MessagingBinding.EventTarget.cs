@@ -110,7 +110,7 @@ internal sealed partial class MessagingBinding
     /// short-circuits, which is what the former <c>?.ToString() ?? "unknown"</c> did.
     /// </para>
     /// </remarks>
-    private JsValue DispatchEventTarget(JsValue target, JsValue evt, string logContext)
+    internal JsValue DispatchEventTarget(JsValue target, JsValue evt, string logContext)
     {
         var realm = _host.Realm;
 

@@ -89,6 +89,7 @@ public sealed partial class DomBridge : IDisposable
     private void ClearRuntimeSessionState()
     {
         _eventLoop.Clear();
+        ForgetAnimations();
         _images.Clear();
         ResumeResourceTimingDelivery();
         _smoothScrollTokens.Clear();
@@ -325,6 +326,9 @@ public sealed partial class DomBridge
         SetDocumentReadyState("complete");
         _navigationTiming?.MarkDomComplete();
         _navigationTiming?.MarkLoadEventStart();
+
+        // The page has been drawn by the time that it is loaded.
+        FollowStyles();
 
         // 1. Fire window.onload if it was set by script.
         //    In browsers, setting `window.onload = fn` registers a handler

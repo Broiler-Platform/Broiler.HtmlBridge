@@ -174,6 +174,8 @@ public sealed partial class DomBridge
         // by accident.
         Realm.DefineMethod(target, "animate", 2,
             (in call) => ElementAnimate(element(in call, "animate"), in call));
+        Realm.DefineMethod(target, "getAnimations", 0,
+            (in call) => ElementGetAnimations(element(in call, "getAnimations"), in call));
     }
 
     /// <summary>
@@ -543,7 +545,7 @@ public sealed partial class DomBridge
     /// </remarks>
     private Action InlineStyleMutation(DomElement element) => () =>
     {
-        WriteStyleAttribute(element, () => SyncStyleAttributeFromInlineStyle(element));
+        WriteStyleAttribute(element, () => SyncStyleAttributeFromInlineStyle(element, withBaked: false));
     };
 
     /// <summary>

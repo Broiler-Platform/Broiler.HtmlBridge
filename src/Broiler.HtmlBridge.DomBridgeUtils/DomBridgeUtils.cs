@@ -53,9 +53,14 @@ public static partial class DomBridgeUtils
     /// (<see cref="InlineEventAttributeNames"/>), and <c>compositionstart</c>, <c>compositionupdate</c> and
     /// <c>compositionend</c> have neither.
     /// </remarks>
-    internal static readonly string[] InlineEventNames = [.. SvgWrapperEventNames, "beforeinput", "beforetoggle",
+    internal static readonly string[] InlineEventNames = [.. SvgWrapperEventNames, "animationcancel", "animationend",
+        "animationiteration", "animationstart", "beforeinput", "beforetoggle",
         "cancel", "close", "contextmenu", "formdata", "gotpointercapture", "invalid", "lostpointercapture", "mousewheel",
-        "reset", "select", "selectionchange", "slotchange", "wheel"];
+        "reset", "select", "selectionchange", "slotchange", .. TransitionEventNamesWithoutAttribute, "transitionend",
+        "webkitanimationend", "webkitanimationiteration", "webkitanimationstart", "webkittransitionend", "wheel"];
+
+    /// <summary>The events of a transition that have a property and no attribute (Chromium 159, measured).</summary>
+    internal static string[] TransitionEventNamesWithoutAttribute => ["transitioncancel", "transitionrun", "transitionstart"];
 
     /// <summary>The events whose <c>on…</c> attribute in an element's markup is compiled into a handler.</summary>
     /// <remarks>
@@ -63,7 +68,13 @@ public static partial class DomBridgeUtils
     /// ran already when <c>setAttribute</c> set it, and now runs from the markup too.
     /// </remarks>
     internal static readonly string[] InlineEventAttributeNames =
-        [.. InlineEventNames, "fullscreenchange", "focusin", "focusout"];
+        [.. InlineEventNames.Except(TransitionEventNamesWithoutAttribute), "fullscreenchange", "focusin", "focusout"];
+
+    /// <summary>
+    /// The event whose handler the attribute for <paramref name="eventName"/> is. <c>ontransitionend</c> in the markup is the handler of
+    /// <c>webkitTransitionEnd</c>, as in Chromium (measured); the property of that name is the one of <c>transitionend</c>.
+    /// </summary>
+    internal static string EventOfAttribute(string eventName) => eventName == "transitionend" ? "webkittransitionend" : eventName;
 
     /// <summary>The viewport a bridge assumes when its host does not say otherwise.</summary>
     public const int DefaultViewportWidth = 1024;

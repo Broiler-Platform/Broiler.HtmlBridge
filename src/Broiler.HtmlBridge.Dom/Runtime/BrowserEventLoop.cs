@@ -85,6 +85,9 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
     /// </summary>
     public ITaskMonitor? TaskMonitor { get; set; }
 
+    /// <summary>The page's animations, which the clock moves as it does the timers. <see langword="null"/> for none.</summary>
+    public IAnimationClock? Animations { get; set; }
+
     /// <summary>The virtual clock's current time, in ms from document start.</summary>
     public double VirtualNowMs => CurrentTime;
 
@@ -194,9 +197,11 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
     //  Drain
     // ------------------------------------------------------------------
 
-    /// <summary>Whether any timer (timeout/interval), animation-frame callback or frame action is queued.</summary>
+    /// <summary>
+    /// Whether any timer (timeout/interval), animation-frame callback or frame action is queued, or a script waits for an animation.
+    /// </summary>
     public bool HasPendingWork =>
-        !_timers.IsEmpty || !_rafCallbacks.IsEmpty || !_frameActions.IsEmpty;
+        !_timers.IsEmpty || !_rafCallbacks.IsEmpty || !_frameActions.IsEmpty || Animations is { IsAwaited: true };
 
     /// <summary>
     /// Whether any queued work is due at or before <paramref name="horizonMs"/> on the virtual clock.
@@ -232,7 +237,7 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
                 return true;
         }
 
-        return false;
+        return Animations?.IsDueBy(horizonMs) == true;
     }
 
     /// <summary>
@@ -254,7 +259,7 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
                     return true;
             }
 
-            return false;
+            return Animations?.NextChange <= now;
         }
     }
 
@@ -319,13 +324,26 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
             if (!_clearedTimerIds.ContainsKey(kv.Key) && kv.Value.Deadline < earliest)
                 earliest = kv.Value.Deadline;
         }
-        if (!double.IsPositiveInfinity(earliest))
+
+        // A frame is drawn before time passes, and none between two tasks of the same time: a change that a timer of 4 ms takes back
+        // has been seen, and one that a timer of 0 ms takes back has not (measured). What a frame starts can be due before a timer.
+        var animationsDue = double.PositiveInfinity;
+        if (Animations is { } animations)
+        {
+            if (earliest > _virtualNowMs && _frameActions.IsEmpty && (_rafCallbacks.IsEmpty || !double.IsPositiveInfinity(earliest)))
+                animations.DrawFrame();
+            animationsDue = animations.NextChange;
+        }
+
+        var next = Math.Min(earliest, animationsDue);
+        if (!double.IsPositiveInfinity(next))
         {
             // A frame action was queued for now -- a posted message, a worker's reply -- so the clock
             // waits for it: it runs this step, at the current time, and a later timer the next. Moving
             // the clock first ran the timer before the message: a page that posts and gives up after a
             // timeout gave up on an answer that was already there.
-            if (earliest > _virtualNowMs && _frameActions.IsEmpty && !HasAsyncWork) _virtualNowMs = earliest;
+            if (next > _virtualNowMs && _frameActions.IsEmpty && !HasAsyncWork) _virtualNowMs = next;
+            Animations?.Pass(_virtualNowMs);
             foreach (var kv in timerSnapshot)
             {
                 if (kv.Value.Deadline <= _virtualNowMs && !_clearedTimerIds.ContainsKey(kv.Key)
@@ -354,7 +372,8 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
                 frameActionSnapshot.Add(action);
         }
 
-        if (pending.Count == 0 && rafIds.Count == 0 && frameActionSnapshot.Count == 0)
+        var hasAnimationsDue = animationsDue <= _virtualNowMs;
+        if (pending.Count == 0 && rafIds.Count == 0 && frameActionSnapshot.Count == 0 && !hasAnimationsDue)
             return false;
 
         try
@@ -397,6 +416,26 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
                 }
             }
 
+            // As in a browser's frame: the events of animations before the callbacks, and the page is there before its first callback.
+            if (hasAnimationsDue)
+            {
+                var monitor = TaskMonitor;
+                monitor?.TaskStarted();
+                try
+                {
+                    using var turn = JsEntryTrace.Enter(JsEntryKind.AnimationFrame, "animations");
+                    Animations!.Run(RunTaskCheckpoint);
+                }
+                catch (Exception ex) { RenderLogger.LogError(LogCategory.JavaScript, "BrowserEventLoop.DrainStep", $"animation event error: {ex.Message}", ex); }
+                finally
+                {
+                    monitor?.TaskEnded();
+                }
+            }
+
+            if (rafIds.Count > 0)
+                Animations?.DrawFrame(onlyFirst: true);
+
             // Execute rAF callbacks in registration order, removing immediately before invocation
             foreach (var id in rafIds)
             {
@@ -417,6 +456,9 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
                     monitor?.TaskEnded();
                 }
             }
+
+            if (rafIds.Count > 0)
+                Animations?.DrawFrame();
 
             foreach (var action in frameActionSnapshot)
             {

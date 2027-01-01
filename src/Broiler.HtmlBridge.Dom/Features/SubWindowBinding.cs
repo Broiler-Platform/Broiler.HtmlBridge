@@ -80,6 +80,7 @@ internal sealed class SubWindowBinding(
         "Event", "CustomEvent", "MouseEvent", "FocusEvent", "KeyboardEvent",
         "WheelEvent", "UIEvent", "MessageChannel", "PointerEvent", "InputEvent", "CompositionEvent",
         "SubmitEvent", "FormDataEvent", "PopStateEvent", "HashChangeEvent", "ToggleEvent",
+        "AnimationEvent", "TransitionEvent", "AnimationPlaybackEvent", "Animation", "CSSAnimation", "CSSTransition",
 
         // Fundamental objects and their namespaces.
         "Object", "Function", "Boolean", "Symbol", "Math", "JSON", "Reflect",

@@ -50,6 +50,11 @@ internal sealed class EventTargetRegistry
     public Dictionary<string, List<EventListenerRegistration>> NodeListeners(DomNode node) =>
         _nodeListeners.GetValue(node, static _ => new Dictionary<string, List<EventListenerRegistration>>(StringComparer.OrdinalIgnoreCase));
 
+    /// <summary>Whether <paramref name="node"/> itself has a listener for one of <paramref name="types"/>.</summary>
+    public bool HasNodeListenerFor(DomNode node, string[] types) =>
+        _nodeListeners.TryGetValue(node, out var byType) && byType.Count > 0 &&
+        Array.Exists(types, type => byType.TryGetValue(type, out var listeners) && listeners.Count > 0);
+
     // ------------------------------------------------------------------
     //  Window listeners (by event type)
     // ------------------------------------------------------------------

@@ -246,7 +246,7 @@ public class NonFiniteValueSurfaceTests
              [
                  "document.getElementById('t').animate(" +
                  "[{ transform: 'translateX(0px)' }, { transform: 'translateX(1" +
-                 new string('0', 400) + "px)' }], { duration: 100, delay: -50, fill: 'both' });",
+                 new string('0', 400) + "px)' }], { duration: 1000000, delay: -500000, fill: 'both' });",
              ],
              "<div id=\"t\"",
              "<div id=\"t\" style=\"transform: translateX(0px)\">"),

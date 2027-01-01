@@ -38,6 +38,7 @@ public sealed partial class DomBridge
     /// <summary>Records that the user has just activated <paramref name="document"/>, and so every document around it.</summary>
     private void NotifyUserActivation(DomDocument document)
     {
+        FollowStylesAfterInput();
         var now = Environment.TickCount64;
         for (DomDocument? current = document; current is not null;)
         {
