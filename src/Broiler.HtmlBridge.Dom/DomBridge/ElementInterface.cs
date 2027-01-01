@@ -543,8 +543,7 @@ public sealed partial class DomBridge
     /// </remarks>
     private Action InlineStyleMutation(DomElement element) => () =>
     {
-        SyncStyleAttributeFromInlineStyle(element);
-        InvalidateStyleAfterWriteTo(element);
+        WriteStyleAttribute(element, () => SyncStyleAttributeFromInlineStyle(element));
     };
 
     /// <summary>

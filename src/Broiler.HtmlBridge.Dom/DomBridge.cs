@@ -260,7 +260,12 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
         get => _viewportWidth;
         set
         {
-            _scrollsInDoubt |= value != _viewportWidth;
+            if (value != _viewportWidth)
+            {
+                _scrollsInDoubt = true;
+                ClearComputedPropsCache();
+            }
+
             _viewportWidth = value > 0 ? value : DefaultViewportWidth;
         }
     }
@@ -271,7 +276,12 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
         get => _viewportHeight;
         set
         {
-            _scrollsInDoubt |= value != _viewportHeight;
+            if (value != _viewportHeight)
+            {
+                _scrollsInDoubt = true;
+                ClearComputedPropsCache();
+            }
+
             _viewportHeight = value > 0 ? value : DefaultViewportHeight;
         }
     }

@@ -34,6 +34,12 @@ internal sealed class DocumentStyleContext
     private readonly ConcurrentDictionary<DomElement, Dictionary<string, string>> _computedPropsCache = new();
     private readonly ConcurrentDictionary<DomElement, Dictionary<string, string>> _computedPropsInProgress = new();
 
+    // With these a style is kept only if no change came while it was resolved: a change that drops a few styles would
+    // leave a stale one there for good. The engines are those that styles are kept from.
+    private readonly Lock _memoSync = new();
+    private readonly HashSet<CssStyleEngine> _memoizedEngines = [];
+    private long _memoGeneration;
+
     private int _batchDepth;
     private HashSet<DomElement>? _pendingRoots;
 
@@ -55,8 +61,19 @@ internal sealed class DocumentStyleContext
         return scope;
     }
 
-    /// <summary>Drops every per-document engine scope so rebuilt document roots retain no engine or subscription.</summary>
-    public void ResetEngines() => _engines.Clear();
+    /// <summary>
+    /// Drops every per-document engine scope so rebuilt document roots retain no engine or subscription, and the styles
+    /// that came from them, which no engine would tell the end of.
+    /// </summary>
+    public void ResetEngines()
+    {
+        _engines.Clear();
+        ForgetComputedProps();
+    }
+
+    /// <summary>Whether there are styles of another document than <paramref name="document"/>, such as that of a frame.</summary>
+    public bool StylesOtherThan(DomDocument? document) =>
+        _engines.Any(scope => !ReferenceEquals(scope.Key.OwnerDocument, document));
 
     /// <summary>
     /// Drops the engine scopes of the trees <paramref name="document"/> owns: a render projection's,
@@ -80,8 +97,58 @@ internal sealed class DocumentStyleContext
     public bool TryGetComputedProps(DomElement element, out Dictionary<string, string> props) =>
         _computedPropsCache.TryGetValue(element, out props!);
 
-    public void SetComputedProps(DomElement element, Dictionary<string, string> props) =>
-        _computedPropsCache[element] = props;
+    /// <summary>What <see cref="SetComputedProps"/> is to be given, from before the style is resolved.</summary>
+    public long ComputedPropsGeneration => Interlocked.Read(ref _memoGeneration);
+
+    /// <summary>
+    /// Keeps what <paramref name="engine"/> has resolved for <paramref name="element"/>, unless something was forgotten
+    /// since <paramref name="generation"/>.
+    /// </summary>
+    public void SetComputedProps(DomElement element, Dictionary<string, string> props, CssStyleEngine engine, long generation)
+    {
+        lock (_memoSync)
+        {
+            if (generation != _memoGeneration)
+                return;
+
+            _computedPropsCache[element] = props;
+            _memoizedEngines.Add(engine);
+        }
+    }
+
+    /// <summary>
+    /// Forgets the styles that <paramref name="engine"/> has cleared (<see cref="CssStyleEngine.StylesCleared"/>): those of
+    /// <paramref name="elements"/>, or every one when that is null. An engine that none are from, such as that of a tree
+    /// nobody has asked about lately, takes none with it.
+    /// </summary>
+    public void OnStylesCleared(CssStyleEngine engine, IReadOnlyCollection<DomElement>? elements)
+    {
+        lock (_memoSync)
+        {
+            _memoGeneration++;
+            if (!_memoizedEngines.Contains(engine))
+                return;
+
+            if (elements is null)
+            {
+                ForgetComputedProps();
+                return;
+            }
+
+            foreach (var element in elements)
+                _computedPropsCache.TryRemove(element, out _);
+        }
+    }
+
+    private void ForgetComputedProps()
+    {
+        lock (_memoSync)
+        {
+            _memoGeneration++;
+            _memoizedEngines.Clear();
+            _computedPropsCache.Clear();
+        }
+    }
 
     public bool TryGetComputedPropsInProgress(DomElement element, out Dictionary<string, string> props) =>
         _computedPropsInProgress.TryGetValue(element, out props!);
@@ -116,9 +183,13 @@ internal sealed class DocumentStyleContext
     /// style from the bridge's live InlineStyleRuntimeState map — a write to it is invisible to the
     /// engine's own DOM-mutation subscription, so clearing one without the other leaks stale values.
     /// </summary>
+    /// <remarks>
+    /// A change that an engine does see needs none of this: it clears what the change can reach, and
+    /// <see cref="OnStylesCleared"/> follows it.
+    /// </remarks>
     public void InvalidateComputedStyle()
     {
-        _computedPropsCache.Clear();
+        ForgetComputedProps();
         foreach (var scope in _engines.Values)
             scope.Engine.InvalidateComputedStyleCaches();
     }
@@ -129,8 +200,13 @@ internal sealed class DocumentStyleContext
     /// </summary>
     public void InvalidateComputedStyle(IReadOnlySet<DomElement> elements)
     {
-        foreach (var element in elements)
-            _computedPropsCache.TryRemove(element, out _);
+        lock (_memoSync)
+        {
+            _memoGeneration++;
+            foreach (var element in elements)
+                _computedPropsCache.TryRemove(element, out _);
+        }
+
         foreach (var scope in _engines.Values)
             scope.Engine.InvalidateComputedStyleCaches(elements);
     }

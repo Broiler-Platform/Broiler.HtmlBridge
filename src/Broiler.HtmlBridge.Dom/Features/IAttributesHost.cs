@@ -16,8 +16,12 @@ namespace Broiler.HtmlBridge.Dom.Features;
 internal interface IAttributesHost : IRealmHost, IStyleInvalidationHost
 {
     /// <summary>Applies a <c>style</c> attribute value to the element's inline style declaration
-    /// (clearing and reparsing it) and invalidates the element's style scope.</summary>
+    /// (clearing and reparsing it). The caller invalidates the element's style scope.</summary>
     void ApplyStyleAttribute(DomElement element, string value);
+
+    /// <summary>As <see cref="ApplyStyleAttribute"/>, and then has <paramref name="write"/> write the attribute and the
+    /// styles follow it.</summary>
+    void WriteStyleAttribute(DomElement element, string value, Action write);
 
     /// <summary>Compiles an <c>on*</c> inline event-handler attribute into a listener on the element. An empty one leaves
     /// none.</summary>

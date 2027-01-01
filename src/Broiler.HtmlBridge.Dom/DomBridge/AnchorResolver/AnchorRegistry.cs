@@ -328,8 +328,10 @@ public sealed partial class DomBridge
         // inherited properties propagate only from explicitly-declared ancestor values, so
         // a nowhere-declared inherited property stays absent — the null-for-undeclared
         // contract the ~90 layout/anchor/serialization/scroll consumers of this map depend on.
+        var engine = GetSyncedScopedEngine(element);
+        var generation = _styleContext.ComputedPropsGeneration;
         var props = new Dictionary<string, string>(
-            GetSyncedScopedEngine(element).GetSparseComputedStyle(element, sparseInheritance: true),
+            engine.GetSparseComputedStyle(element, sparseInheritance: true),
             StringComparer.OrdinalIgnoreCase);
         _styleContext.SetComputedPropsInProgress(element, props);
         try
@@ -348,7 +350,7 @@ public sealed partial class DomBridge
                 props["display"] = "none";
             ApplyUserAgentPropertyDefaults(props, element);
 
-            _styleContext.SetComputedProps(element, props);
+            _styleContext.SetComputedProps(element, props, engine, generation);
             return props;
         }
         finally
