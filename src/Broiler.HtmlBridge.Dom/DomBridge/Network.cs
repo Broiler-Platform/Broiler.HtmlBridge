@@ -50,8 +50,8 @@ public sealed partial class DomBridge
     // Contexts whose document is sandboxed without allow-scripts, and so runs none; nor do the frames in it.
     private readonly HashSet<DocumentRequestContext> _scriptlessDocumentContexts = new(ReferenceEqualityComparer.Instance);
 
-    // Frame document → the Content-Security-Policies its scripts were checked against when it loaded,
-    // for the module scripts it asks for later (a classic script's import()).
+    // Frame document → the Content-Security-Policies it is bound by (PoliciesOf), from before anything of it runs: its
+    // scripts, its inline event handlers, and the module scripts it asks for later (a classic script's import()).
     private readonly Dictionary<DomDocument, Scripting.ContentSecurityPolicySet> _frameScriptPolicies = [];
 
     private static readonly Uri AboutBlank = new("about:blank");
@@ -270,7 +270,23 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Records the Content-Security-Policies a frame document's scripts are checked against: what its
+    /// The Content-Security-Policies that bind <paramref name="document"/>: the page's own, those a frame's document was
+    /// given when it was made, or those of the document that a script made it in (<see cref="ResponsibleDocumentOf"/>).
+    /// A frame's document that was given none goes by the one around its frame, as a blank one does in Chromium (measured).
+    /// </summary>
+    private Scripting.ContentSecurityPolicySet PoliciesOf(DomDocument document)
+    {
+        document = ResponsibleDocumentOf(document);
+        if (_frameScriptPolicies.TryGetValue(document, out var policies))
+            return policies;
+
+        return GetFrameForContentDocument(document) is { } frame
+            ? PoliciesOf(GetOwningDocument(frame))
+            : new Scripting.ContentSecurityPolicySet(Csp);
+    }
+
+    /// <summary>
+    /// Records the Content-Security-Policies a frame document is bound by: what its
     /// response delivered or it inherited, and what its own markup declares.
     /// </summary>
     private void SetFrameScriptPolicies(DomDocument frameDocument, Scripting.ContentSecurityPolicySet policies) =>

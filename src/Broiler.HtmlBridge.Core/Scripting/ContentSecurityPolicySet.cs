@@ -69,6 +69,10 @@ public readonly struct ContentSecurityPolicySet
     public bool AllowsInlineScript(string? nonce = null, string? scriptText = null) =>
         Policies.All(policy => policy.AllowsInlineScript(nonce, scriptText));
 
+    /// <inheritdoc cref="ContentSecurityPolicy.AllowsInlineEventHandler"/>
+    internal bool AllowsInlineEventHandler(string? handlerText = null) =>
+        Policies.All(policy => policy.AllowsInlineEventHandler(handlerText));
+
     /// <inheritdoc cref="ContentSecurityPolicy.AllowsExternalScript"/>
     public bool AllowsExternalScript(string scriptUrl, string? pageUrl, string? nonce = null) =>
         Policies.All(policy => policy.AllowsExternalScript(scriptUrl, pageUrl, nonce));

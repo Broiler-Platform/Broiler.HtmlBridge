@@ -233,12 +233,17 @@ public sealed partial class DomBridge
         var eventName = AsciiToLower(attrName[2..]);
         var windowsHandler = IsWindowReflectingBodyHandler(element, eventName);
         if (!IsEventHandlerName(eventName)) return;
-        if (Csp != null && !Csp.AllowsInlineEventHandler(code) || RunsNoScript(element))
+        if (RunsNoScript(element))
         {
             if (!windowsHandler)
                 GetInlineEventHandlers(element).Remove(eventName);
             return;
         }
+
+        // The policies are those of the document the element is in, a frame's or the page's. One that they refuse leaves
+        // the handler there was, as in Chromium (measured): the attribute's before it, or what a script had set.
+        if (!PoliciesOf(GetOwningDocument(element)).AllowsInlineEventHandler(code))
+            return;
 
         try
         {
