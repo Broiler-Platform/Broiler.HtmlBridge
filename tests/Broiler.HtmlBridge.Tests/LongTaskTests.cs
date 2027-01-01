@@ -1,5 +1,8 @@
 using System.Net;
 
+using Broiler.HtmlBridge.Dom;
+using Broiler.Net.Http;
+
 namespace Broiler.HtmlBridge.Tests;
 
 /// <summary>
@@ -112,6 +115,34 @@ public class LongTaskTests
                 "    .map(function (e) { var a = e.attribution[0]; return [e.name, a.containerType, a.containerSrc, a.containerId, a.containerName].join(' '); });" +
                 "  done(['frame: ' + heard.frame[1], 'other: ' + heard.other[1], 'page: ' + page.join(';')].join(' | ')); }, 200);",
                 same + other));
+    }
+
+    /// <summary>
+    /// What a task waits for the network is not its time, as in a browser, which goes on with other tasks meanwhile. Here a
+    /// script that puts a frame into the page waits for the frame's document.
+    /// </summary>
+    [Fact]
+    public void AWaitForTheNetworkIsNotTheTasks()
+    {
+        using var network = new BrowserNetworkSession(new() { Handler = new SlowHandler() });
+        using var session = new ScriptEngine(new DomBridgeFactory(new DomBridgeSessionOptions { Network = network, Cookies = network })).ExecuteInteractive(
+            [Helpers,
+             "var seen = [], took = 0;" +
+             "new PerformanceObserver(function (list) { seen = seen.concat(list.getEntries()); }).observe({ type: 'longtask' });" +
+             "setTimeout(function () { t0 = performance.now(); var f = document.createElement('iframe'); f.src = '/slow'; document.body.append(f); f.contentDocument; took = performance.now() - t0; }, 0);" +
+             "setTimeout(function () { done([took >= 990, seen.filter(function (e) { return e.duration >= 990; }).length].join()); }, 50);"],
+            [], $"<!DOCTYPE html><html><head></head><body>{Out}</body></html>", "https://example.test/page");
+
+        Assert.Equal("true,0", PageProbe.OutOf(session!.SettleLoadWindow(), decode: true));
+    }
+
+    private sealed class SlowHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(1000, cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = request, Content = new StringContent("<p>x</p>", null, "text/html") };
+        }
     }
 
     /// <summary>

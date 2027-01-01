@@ -93,15 +93,15 @@ internal sealed partial class FetchBinding(IFetchHost host, ResourceLoader resou
                 : throw call.Realm.Error(JsErrorKind.TypeError, "Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.");
         }, 1);
         InstallFormDataMembers(realm, formDataCtor);
-        var headersCtor = realm.NewConstructor("Headers", (in call) => CreateHeadersObject(realm, call[0]), 1);
-        var requestCtor = realm.NewConstructor(
+        var headersCtor = realm.NewInterface("Headers", (in call) => CreateHeadersObject(realm, call[0]), 1);
+        var requestCtor = realm.NewInterface(
             "Request",
             // The first argument keeps its `undefined` default and the second its "not supplied" one:
             // an input that was never passed is coerced to the string "undefined" for the URL, while
             // an init that was never passed must not be read as an object.
             (in call) => CreateRequestObject(realm, call.Length > 0 ? call[0] : JsValue.Undefined, call[1]),
             2);
-        var responseCtor = realm.NewConstructor("Response", (in call) => JsRegistrationResponse113Core(parseResponseInit, createResponse, in call), 2);
+        var responseCtor = realm.NewInterface("Response", (in call) => JsRegistrationResponse113Core(parseResponseInit, createResponse, in call), 2);
         realm.DefineMethod(responseCtor, "json", 2, (in call) => JsRegistrationJson114Core(parseResponseInit, createResponse, in call));
         realm.DefineMethod(
             responseCtor,

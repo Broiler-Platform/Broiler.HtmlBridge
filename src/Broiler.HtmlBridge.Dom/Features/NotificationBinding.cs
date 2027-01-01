@@ -42,7 +42,7 @@ internal static class NotificationBinding
     /// </summary>
     public static JsValue Build(IJsRealm realm)
     {
-        var constructor = realm.NewConstructor("Notification", (in call) => NewNotification(in call), 2);
+        var constructor = realm.NewInterface("Notification", (in call) => NewNotification(in call), 2);
 
         realm.DefineValue(constructor, "permission", JsValue.String(Permission));
 

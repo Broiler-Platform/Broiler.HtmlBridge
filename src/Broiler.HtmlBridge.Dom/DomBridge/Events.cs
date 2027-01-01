@@ -14,12 +14,12 @@ namespace Broiler.HtmlBridge;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The realm carries its own <c>EventTarget</c>, a JS-engine class whose <c>addEventListener</c>
-/// keeps its listeners in fields on the C# instance. A DOM wrapper is an ordinary object and never
+/// The realm's <c>EventTarget</c> (<c>Polyfills/event-target.js</c>) keeps the listeners of what it has constructed. A DOM
+/// wrapper is an ordinary object and never
 /// one of those, so borrowing the prototype method threw: <c>node instanceof EventTarget</c>
 /// answered <see langword="true"/> — the interface graph says so — while
 /// <c>EventTarget.prototype.addEventListener.call(node, 'x', fn)</c> was a
-/// <c>TypeError: Failed to convert this to EventTarget</c>. The bridge's own
+/// <c>TypeError</c>. The bridge's own
 /// <c>addEventListener</c> was a separate function installed as an own property of every wrapper, so
 /// <c>node.addEventListener === EventTarget.prototype.addEventListener</c> was
 /// <see langword="false"/> where a browser says <see langword="true"/>.
@@ -31,13 +31,12 @@ namespace Broiler.HtmlBridge;
 /// never added.
 /// </para>
 /// <para>
-/// <b>Routing by receiver, with the engine's own behaviour preserved.</b> The replacement resolves
+/// <b>Routing by receiver.</b> The replacement resolves
 /// the receiver in three steps: the window object, then any registered node wrapper — which covers
 /// elements, text, comments, fragments <em>and</em> the document, since the document's wrapper is
 /// registered as its node's and its listener store is the same per-node one — and otherwise
-/// delegates to the function the engine installed. So <c>new EventTarget()</c>, an
-/// <c>AbortSignal</c> and every other engine-side target keep working exactly as before, and only a
-/// receiver this bridge owns is taken over.
+/// delegates to the function that was there, whose receiver is <c>new EventTarget()</c> or an object of a class that
+/// extends it.
 /// </para>
 /// <para>
 /// With one function serving every receiver, the per-wrapper copies are redundant and are gone: a
@@ -69,35 +68,33 @@ public sealed partial class DomBridge
     private bool _eventTargetRoutingReady;
 
     /// <summary>
-    /// Replaces <c>EventTarget.prototype</c>'s <c>addEventListener</c>, <c>removeEventListener</c>
-    /// and <c>dispatchEvent</c> with versions that route by receiver. A no-op when the realm has no
-    /// <c>EventTarget</c>.
+    /// Installs <c>EventTarget</c>, and replaces its prototype's <c>addEventListener</c>, <c>removeEventListener</c>
+    /// and <c>dispatchEvent</c> with versions that route by receiver.
     /// </summary>
     /// <remarks>
-    /// The three functions the engine installed are read out first and captured, because the very
+    /// The three functions the interface came with are read out first and captured, because the very
     /// next thing this does is overwrite them; each routed method keeps its own so that a receiver
     /// this bridge does not own still reaches the one that was there.
     /// </remarks>
     internal void RegisterEventTargetRouting()
     {
-        var proto = PrototypeHandleOfInterface("EventTarget");
-        if (!proto.IsObject)
-            return;
-
         var realm = Realm;
-        var engineAdd = realm.GetProperty(proto, "addEventListener");
-        var engineRemove = realm.GetProperty(proto, "removeEventListener");
-        var engineDispatch = realm.GetProperty(proto, "dispatchEvent");
+        realm.EvaluateHostScript(PolyfillAssets.EventTarget, "polyfill:event-target");
 
-        RouteEventTargetMethod(proto, "addEventListener", 2, engineAdd,
+        var proto = PrototypeHandleOfInterface("EventTarget");
+        var plainAdd = realm.GetProperty(proto, "addEventListener");
+        var plainRemove = realm.GetProperty(proto, "removeEventListener");
+        var plainDispatch = realm.GetProperty(proto, "dispatchEvent");
+
+        RouteEventTargetMethod(proto, "addEventListener", 2, plainAdd,
             (in JsCall call, DomNode node) => Dom.Features.EventTargetBinding.AddEventListener(this, node, in call),
             (in JsCall call) => Dom.Features.WindowEventTargetBinding.AddEventListener(this, in call));
 
-        RouteEventTargetMethod(proto, "removeEventListener", 2, engineRemove,
+        RouteEventTargetMethod(proto, "removeEventListener", 2, plainRemove,
             (in JsCall call, DomNode node) => Dom.Features.EventTargetBinding.RemoveEventListener(this, node, in call),
             (in JsCall call) => Dom.Features.WindowEventTargetBinding.RemoveEventListener(this, in call));
 
-        RouteEventTargetMethod(proto, "dispatchEvent", 1, engineDispatch,
+        RouteEventTargetMethod(proto, "dispatchEvent", 1, plainDispatch,
             (in JsCall call, DomNode node) => Dom.Features.EventTargetBinding.DispatchEvent(this, node, in call),
             (in JsCall call) => Dom.Features.WindowEventTargetBinding.DispatchEvent(this, in call));
 
@@ -111,16 +108,16 @@ public sealed partial class DomBridge
     private delegate JsValue WindowEventTargetOperation(in JsCall call);
 
     /// <summary>
-    /// Installs one routed method on <c>EventTarget.prototype</c>, keeping the engine's own as the
+    /// Installs one routed method on <c>EventTarget.prototype</c>, keeping the one that was there as the
     /// fallback for a receiver this bridge does not own.
     /// </summary>
     /// <remarks>
-    /// The property is enumerable, configurable and writable — the attributes the engine's own three
-    /// carried and the ones Web IDL asks for on a prototype — so only the <em>body</em> of each
+    /// The property is enumerable, configurable and writable — the attributes the three it replaces
+    /// carry and the ones Web IDL asks for on a prototype — so only the <em>body</em> of each
     /// changes, not its descriptor. The declared <c>length</c> is Web IDL's, measured against
     /// Chromium: 2, 2, 1.
     /// </remarks>
-    private void RouteEventTargetMethod(JsValue proto, string name, int length, JsValue engineMethod,
+    private void RouteEventTargetMethod(JsValue proto, string name, int length, JsValue plainMethod,
         NodeEventTargetOperation onNode, WindowEventTargetOperation onWindow)
     {
         Realm.DefineValue(proto, name, Realm.NewMethod(name, (in call) =>
@@ -150,7 +147,7 @@ public sealed partial class DomBridge
                     return onNode(in call, node);
             }
 
-            return InvokeEngineEventTargetMethod(engineMethod, name, in call);
+            return InvokePlainEventTargetMethod(plainMethod, in call);
         }, length));
     }
 }

@@ -13,8 +13,7 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// <remarks>
 /// <para>
 /// <b>Prototype hierarchy:</b> <c>DedicatedWorkerGlobalScope</c> inherits from
-/// <c>WorkerGlobalScope</c>, which inherits from <c>EventTarget</c> (if present) or
-/// <c>Object.prototype</c>. The global object's prototype is set to
+/// <c>WorkerGlobalScope</c>, which inherits from <c>EventTarget</c>. The global object's prototype is set to
 /// <c>DedicatedWorkerGlobalScope.prototype</c>, ensuring <c>self instanceof DedicatedWorkerGlobalScope</c>
 /// and <c>self instanceof WorkerGlobalScope</c> are both true.
 /// </para>
@@ -137,6 +136,7 @@ internal static class WorkerEnvironmentBinding
 
     private static void EnsureInterfaces(IJsRealm realm)
     {
+        realm.EvaluateHostScript(PolyfillAssets.EventTarget, "polyfill:event-target");
         realm.EvaluateHostScript("""
             (function () {
                 function WorkerGlobalScope() { throw new TypeError("Failed to construct 'WorkerGlobalScope': Illegal constructor"); }
@@ -144,11 +144,8 @@ internal static class WorkerEnvironmentBinding
                 function WorkerNavigator() { throw new TypeError("Failed to construct 'WorkerNavigator': Illegal constructor"); }
                 function WorkerLocation() { throw new TypeError("Failed to construct 'WorkerLocation': Illegal constructor"); }
 
-                if (typeof EventTarget === 'function') {
-                    Object.setPrototypeOf(WorkerGlobalScope, EventTarget);
-                    Object.setPrototypeOf(WorkerGlobalScope.prototype, EventTarget.prototype);
-                }
-
+                Object.setPrototypeOf(WorkerGlobalScope, EventTarget);
+                Object.setPrototypeOf(WorkerGlobalScope.prototype, EventTarget.prototype);
                 Object.setPrototypeOf(DedicatedWorkerGlobalScope, WorkerGlobalScope);
                 Object.setPrototypeOf(DedicatedWorkerGlobalScope.prototype, WorkerGlobalScope.prototype);
 

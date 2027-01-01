@@ -75,7 +75,7 @@ internal static class MediaCapabilityBinding
     /// <param name="realm">The realm the interface object and each source it builds are minted in.</param>
     public static JsValue BuildMediaSource(IJsRealm realm)
     {
-        var constructor = realm.NewConstructor("MediaSource", (in _) => NewMediaSource(realm), 0);
+        var constructor = realm.NewInterface("MediaSource", (in _) => NewMediaSource(realm), 0);
 
         realm.DefineMethod(constructor, "isTypeSupported", 1, static (in _) => JsValue.False);
 

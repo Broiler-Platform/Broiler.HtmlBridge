@@ -87,7 +87,7 @@ internal sealed class WorkerMessaging
     /// <summary>Installs <c>MessageChannel</c> and <c>MessagePort</c> on the worker's global.</summary>
     public void Install(JsValue global)
     {
-        _realm.SetProperty(global, "MessageChannel", _realm.NewConstructor("MessageChannel", (in _) => CreateChannel(), 0));
+        _realm.SetProperty(global, "MessageChannel", _realm.NewInterface("MessageChannel", (in _) => CreateChannel(), 0));
 
         // There to be detected, as in a browser, and not to be constructed: a port comes from a channel.
         _realm.SetProperty(global, "MessagePort", _realm.NewConstructor("MessagePort",

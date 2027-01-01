@@ -77,10 +77,9 @@ public sealed partial class DomBridge
         _realm = realm;
         _proxyBuiltIns = new Dom.Features.ProxyBuiltIns(realm);
 
-        // EventTarget.prototype's three methods, routed by receiver
+        // EventTarget, and its prototype's three methods, routed by receiver
         // (DomBridge/Events.cs). First, because every wrapper registration below asks
         // whether the routing is in place before installing its own copies — the document's included.
-        // It depends only on the realm's own EventTarget, which the context already carries.
         RegisterEventTargetRouting();
 
         var document = realm.NewObject();
@@ -135,14 +134,14 @@ public sealed partial class DomBridge
         // MessageChannel (messaging) and getComputedStyle (CSSOM) historically lived inside the fetch
         // registration; they are registered here alongside the other window globals now that the fetch
         // networking surface is an isolated feature module.
-        var messageChannelCtor = realm.NewConstructor(
+        var messageChannelCtor = realm.NewInterface(
             "MessageChannel",
             (in _) => _messaging.CreateChannel(),
             0);
         realm.DefineValue(window, "MessageChannel", messageChannelCtor);
         realm.SetProperty(realm.Global, "MessageChannel", messageChannelCtor);
         // CSSStyleSheet constructor (constructable stylesheets / adoptedStyleSheets — CSSOM).
-        var cssStyleSheetCtor = realm.NewConstructor(
+        var cssStyleSheetCtor = realm.NewInterface(
             "CSSStyleSheet", (in _) => BuildConstructedStyleSheetObject([]), 0);
         realm.DefineValue(window, "CSSStyleSheet", cssStyleSheetCtor);
         realm.SetProperty(realm.Global, "CSSStyleSheet", cssStyleSheetCtor);
@@ -290,14 +289,15 @@ public sealed partial class DomBridge
     /// </remarks>
     private void RegisterDocumentEventsAndMutationObservers()
     {
-        // Event / typed event constructors — DOM Level 4
+        // Event / typed event constructors — DOM Level 4. Each returns the host's object, so a class that extends one has to
+        // have its own prototype put into that: super() gives the class what the constructor returns, as it is.
         Realm.EvaluateHostScript(@"
                 function Event(type, options) {
                     options = options || {};
                     var evt = document.createEvent('Event');
                     evt.composed = options.composed === true;
                     evt.initEvent(type, options.bubbles === true, options.cancelable === true);
-                    return evt;
+                    return new.target ? Object.setPrototypeOf(evt, new.target.prototype) : evt;
                 }
 
                 function CustomEvent(type, options) {
@@ -309,7 +309,7 @@ public sealed partial class DomBridge
                         options.bubbles === true,
                         options.cancelable === true,
                         options.detail !== undefined ? options.detail : null);
-                    return evt;
+                    return new.target ? Object.setPrototypeOf(evt, new.target.prototype) : evt;
                 }
 
                 function MouseEvent(type, options) {
@@ -332,7 +332,7 @@ public sealed partial class DomBridge
                         options.metaKey === true,
                         options.button !== undefined ? options.button : 0,
                         options.relatedTarget !== undefined ? options.relatedTarget : null);
-                    return evt;
+                    return new.target ? Object.setPrototypeOf(evt, new.target.prototype) : evt;
                 }
 
                 function FocusEvent(type, options) {
@@ -346,7 +346,7 @@ public sealed partial class DomBridge
                         options.view !== undefined ? options.view : null,
                         options.detail !== undefined ? options.detail : 0,
                         options.relatedTarget !== undefined ? options.relatedTarget : null);
-                    return evt;
+                    return new.target ? Object.setPrototypeOf(evt, new.target.prototype) : evt;
                 }
 
                 function KeyboardEvent(type, options) {
@@ -367,7 +367,7 @@ public sealed partial class DomBridge
                         options.repeat === true,
                         options.keyCode !== undefined ? options.keyCode : 0,
                         options.charCode !== undefined ? options.charCode : 0);
-                    return evt;
+                    return new.target ? Object.setPrototypeOf(evt, new.target.prototype) : evt;
                 }
 
                 function WheelEvent(type, options) {
@@ -396,7 +396,7 @@ public sealed partial class DomBridge
                         options.deltaY !== undefined ? options.deltaY : 0,
                         options.deltaZ !== undefined ? options.deltaZ : 0,
                         options.deltaMode !== undefined ? options.deltaMode : 0);
-                    return evt;
+                    return new.target ? Object.setPrototypeOf(evt, new.target.prototype) : evt;
                 }
 
                 function UIEvent(type, options) {
@@ -409,7 +409,7 @@ public sealed partial class DomBridge
                         options.cancelable === true,
                         options.view !== undefined ? options.view : null,
                         options.detail !== undefined ? options.detail : 0);
-                    return evt;
+                    return new.target ? Object.setPrototypeOf(evt, new.target.prototype) : evt;
                 }
 
                 function InputEvent(type, options) {
@@ -424,7 +424,7 @@ public sealed partial class DomBridge
                         options.data !== undefined ? options.data : null,
                         options.inputType !== undefined ? options.inputType : '',
                         options.isComposing === true);
-                    return evt;
+                    return new.target ? Object.setPrototypeOf(evt, new.target.prototype) : evt;
                 }
 
                 function PointerEvent(type, options) {
@@ -460,7 +460,7 @@ public sealed partial class DomBridge
                     evt.azimuthAngle = options.azimuthAngle !== undefined ? Number(options.azimuthAngle) : 0;
                     evt.pointerType = options.pointerType !== undefined ? String(options.pointerType) : '';
                     evt.isPrimary = options.isPrimary === true;
-                    return evt;
+                    return new.target ? Object.setPrototypeOf(evt, new.target.prototype) : evt;
                 }
 
                 function CompositionEvent(type, options) {
@@ -474,7 +474,7 @@ public sealed partial class DomBridge
                         options.view !== undefined ? options.view : null,
                         options.detail !== undefined ? options.detail : 0);
                     evt.data = options.data !== undefined ? String(options.data) : '';
-                    return evt;
+                    return new.target ? Object.setPrototypeOf(evt, new.target.prototype) : evt;
                 }
 
                 function SubmitEvent(type, options) {
@@ -483,7 +483,7 @@ public sealed partial class DomBridge
                     evt.composed = options.composed === true;
                     evt.initEvent(type, options.bubbles === true, options.cancelable === true);
                     evt.submitter = options.submitter !== undefined ? options.submitter : null;
-                    return evt;
+                    return new.target ? Object.setPrototypeOf(evt, new.target.prototype) : evt;
                 }
 
                 function FormDataEvent(type, options) {
@@ -493,7 +493,7 @@ public sealed partial class DomBridge
                     evt.composed = options.composed === true;
                     evt.initEvent(type, options.bubbles === true, options.cancelable === true);
                     evt.formData = options.formData;
-                    return evt;
+                    return new.target ? Object.setPrototypeOf(evt, new.target.prototype) : evt;
                 }
 
                 function PopStateEvent(type, options) {
@@ -503,7 +503,7 @@ public sealed partial class DomBridge
                     evt.initEvent(type, options.bubbles === true, options.cancelable === true);
                     evt.state = options.state !== undefined ? options.state : null;
                     evt.hasUAVisualTransition = options.hasUAVisualTransition === true;
-                    return evt;
+                    return new.target ? Object.setPrototypeOf(evt, new.target.prototype) : evt;
                 }
 
                 function ToggleEvent(type, options) {
@@ -513,7 +513,7 @@ public sealed partial class DomBridge
                     evt.initEvent(type, options.bubbles === true, options.cancelable === true);
                     evt.oldState = options.oldState !== undefined ? String(options.oldState) : '';
                     evt.newState = options.newState !== undefined ? String(options.newState) : '';
-                    return evt;
+                    return new.target ? Object.setPrototypeOf(evt, new.target.prototype) : evt;
                 }
 
                 function HashChangeEvent(type, options) {
@@ -523,7 +523,7 @@ public sealed partial class DomBridge
                     evt.initEvent(type, options.bubbles === true, options.cancelable === true);
                     evt.oldURL = options.oldURL !== undefined ? String(options.oldURL) : '';
                     evt.newURL = options.newURL !== undefined ? String(options.newURL) : '';
-                    return evt;
+                    return new.target ? Object.setPrototypeOf(evt, new.target.prototype) : evt;
                 }
 
                 // The interfaces inherit as they do in a browser, so a MouseEvent is a UIEvent and an
@@ -773,6 +773,8 @@ internal static class PolyfillAssets
 
     private static readonly string[] UserActivationParts = ["user-activation.js"];
 
+    private static readonly string[] EventTargetParts = ["event-target.js"];
+
     private static string? _contentRendering;
 
     private static string? _streams;
@@ -782,6 +784,8 @@ internal static class PolyfillAssets
     private static string? _performanceTimeline;
 
     private static string? _userActivation;
+
+    private static string? _eventTarget;
 
     /// <summary>
     /// The content-rendering polyfill bundle: <c>Image</c>, <c>IntersectionObserver</c>,
@@ -817,6 +821,12 @@ internal static class PolyfillAssets
     /// <c>DomBridge.InstallUserActivation</c> hands it.
     /// </summary>
     public static string UserActivation => _userActivation ??= Load(UserActivationParts);
+
+    /// <summary>
+    /// The <c>EventTarget</c> interface, of a page's global and of a worker's. It comes before everything that inherits
+    /// from it.
+    /// </summary>
+    public static string EventTarget => _eventTarget ??= Load(EventTargetParts);
 
     private static string Load(string[] parts) => string.Join("\n", parts.Select(LoadPart));
 

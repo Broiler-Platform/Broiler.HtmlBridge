@@ -128,11 +128,11 @@ internal sealed partial class TraversalBinding
                 // `new Range()` is a real constructor (DOM §4.5), and it is the one interface here
                 // that is: it returns a range over the document with both boundaries at (document, 0).
                 // Called without `new` it throws, which is what a browser does for every DOM
-                // interface object.
+                // interface object. It is one of the class that extends Range, if one does, and so is a StaticRange.
                 function Range() {
                     if (!new.target)
                         throw new TypeError("Failed to construct 'Range': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
-                    return create();
+                    return Object.setPrototypeOf(create(), new.target.prototype);
                 }
 
                 Object.setPrototypeOf(Range.prototype, AbstractRange.prototype);
@@ -157,7 +157,7 @@ internal sealed partial class TraversalBinding
                 function StaticRange(init) {
                     if (!new.target)
                         throw new TypeError("Failed to construct 'StaticRange': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
-                    return createStatic(init);
+                    return Object.setPrototypeOf(createStatic(init), new.target.prototype);
                 }
 
                 Object.setPrototypeOf(StaticRange.prototype, AbstractRange.prototype);

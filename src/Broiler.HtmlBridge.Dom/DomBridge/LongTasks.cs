@@ -70,6 +70,7 @@ public sealed partial class DomBridge : Dom.Runtime.ITaskMonitor, ITaskClock
     private readonly Stack<TaskSegment> _taskSegments = new();
     private readonly List<(DomElement? Window, TaskShare Share)> _taskShares = [];
     private ITaskClock? _clockBeforeTask;
+    private int _taskThread;
     private JsValue _longTaskEnded;
 
     // The segments are the page's thread's, and a fetch's wait may end on another while that thread
@@ -89,6 +90,7 @@ public sealed partial class DomBridge : Dom.Runtime.ITaskMonitor, ITaskClock
         }
 
         _clockBeforeTask = TaskClock.Current;
+        _taskThread = Environment.CurrentManagedThreadId;
         TaskClock.Current = this;
     }
 
@@ -161,12 +163,19 @@ public sealed partial class DomBridge : Dom.Runtime.ITaskMonitor, ITaskClock
         }
     }
 
-    void ITaskClock.Pause()
+    bool ITaskClock.Pause()
     {
+        // The task is on the thread it began on, and where its script runs.
+        if (Environment.CurrentManagedThreadId != _taskThread && _realm?.IsEntered != true)
+            return false;
+
         lock (_taskGate)
         {
-            if (_taskSegments.Count > 0)
-                _taskSegments.Push(new TaskSegment(window: null, Stopwatch.GetTimestamp(), waiting: true));
+            if (_taskSegments.Count == 0)
+                return false;
+
+            _taskSegments.Push(new TaskSegment(window: null, Stopwatch.GetTimestamp(), waiting: true));
+            return true;
         }
     }
 

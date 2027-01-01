@@ -520,14 +520,14 @@ public static partial class DomBridgeUtils
 public static partial class DomBridgeUtils
 {
     /// <summary>
-    /// Hands the call back to the function the engine installed, for a receiver this bridge does not
-    /// own — <c>new EventTarget()</c>, an <c>AbortSignal</c>, anything else engine-side. Its own
-    /// receiver check is what still rejects a receiver that is neither.
+    /// Hands the call back to the function <c>EventTarget</c> came with, for a receiver this bridge does not
+    /// own — <c>new EventTarget()</c>, or an object of a class that extends it. Its
+    /// receiver check is what rejects any other.
     /// </summary>
     /// <remarks>
     /// <para>
     /// The receiver and every supplied argument go through unchanged: an argument the page did not
-    /// pass is not invented, so the engine's own arity checks see the call the page actually made.
+    /// pass is not invented, so the function's arity check sees the call the page actually made.
     /// </para>
     /// <para>
     /// <b>The rethrow is not tidiness.</b> A realm's <c>Invoke</c> reports what the callee threw as a
@@ -539,16 +539,11 @@ public static partial class DomBridgeUtils
     /// the object the page catches the object the engine threw.
     /// </para>
     /// </remarks>
-    internal static JsValue InvokeEngineEventTargetMethod(JsValue engineMethod, string name, in JsCall call)
+    internal static JsValue InvokePlainEventTargetMethod(JsValue plainMethod, in JsCall call)
     {
-        if (!engineMethod.IsFunction)
-            throw call.Realm.Error(
-                JsErrorKind.TypeError,
-                $"Failed to execute '{name}' on 'EventTarget': Illegal invocation");
-
         try
         {
-            return call.Realm.Invoke(engineMethod, call.This, call.Arguments);
+            return call.Realm.Invoke(plainMethod, call.This, call.Arguments);
         }
         catch (JsEngineException wrapped) when (wrapped.InnerException is { } thrownByEngine)
         {

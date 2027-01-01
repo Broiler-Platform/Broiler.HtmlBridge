@@ -57,4 +57,25 @@ public static partial class DomBridgeUtils
         this IJsRealm realm, JsValue target, string name, JsNativeFunction body,
         JsPropertyFlags flags = JsPropertyFlags.Default) =>
         realm.DefineValue(target, name, realm.NewConstructor(name, body), flags);
+
+    /// <summary>
+    /// A constructor whose objects are instances of it, or of the class that extends it: <paramref name="body"/> makes the
+    /// object, which then inherits from the <c>prototype</c> of <c>new.target</c>.
+    /// </summary>
+    /// <remarks>
+    /// An object that a constructor returns stays what it is (ECMA-262, [[Construct]]). Broiler.JS gives it the prototype
+    /// by itself, where others make <c>new Headers() instanceof Headers</c> false.
+    /// </remarks>
+    internal static JsValue NewInterface(this IJsRealm realm, string name, JsNativeFunction body, int length = 0) =>
+        realm.NewConstructor(name, (in call) =>
+        {
+            var made = body(in call);
+            if (made.IsObject && call.NewTarget.IsObject &&
+                call.Realm.GetProperty(call.NewTarget, "prototype") is { IsObject: true } prototype)
+            {
+                call.Realm.SetPrototype(made, prototype);
+            }
+
+            return made;
+        }, length);
 }
