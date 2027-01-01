@@ -267,7 +267,14 @@ internal sealed class AnimationRuntimeState
 {
     public RuntimeValue<double> CurrentTimeMilliseconds { get; } = new();
 
-    public void CopyTo(AnimationRuntimeState target) => CurrentTimeMilliseconds.CopyTo(target.CurrentTimeMilliseconds);
+    /// <summary>Whether a script has read or set the time. Until then it is only what the bridge takes it for.</summary>
+    public bool IsSeenByScript { get; set; }
+
+    public void CopyTo(AnimationRuntimeState target)
+    {
+        CurrentTimeMilliseconds.CopyTo(target.CurrentTimeMilliseconds);
+        target.IsSeenByScript = IsSeenByScript;
+    }
 }
 
 /// <summary>

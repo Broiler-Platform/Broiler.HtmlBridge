@@ -21,6 +21,7 @@ internal static class AnimationObjectBinding
 {
     public static JsValue GetCurrentTime(AnimationRuntimeState state, in JsCall call)
     {
+        state.IsSeenByScript = true;
         if (state.CurrentTimeMilliseconds.TryGet(out var value) && value is double currentTimeMs)
             return JsValue.Number(currentTimeMs);
 
@@ -35,6 +36,7 @@ internal static class AnimationObjectBinding
     /// </remarks>
     public static JsValue SetCurrentTime(AnimationRuntimeState state, in JsCall call)
     {
+        state.IsSeenByScript = true;
         if (call.Length > 0)
             state.CurrentTimeMilliseconds.Set(call.Realm.ToNumber(call[0]));
         return JsValue.Undefined;
