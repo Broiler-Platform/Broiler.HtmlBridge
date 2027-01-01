@@ -48,11 +48,13 @@ public class CspUnsafeInlineTests
         "<p onclick=\"" + Handler + "\">x</p><i id=\"s\">x</i><i id=\"a\" style=\"" + Attribute + "\">x</i><script>" + Plain + "</script>" +
         "<script nonce=\"a\">" + Last + "</script></body></html>";
 
+    /// <summary>The source that admits <paramref name="text"/>. A parser makes each CRLF, as a checkout on Windows has them here, a LF.</summary>
+    private static string HashOf(string text) =>
+        $"'sha256-{Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(text.ReplaceLineEndings("\n"))))}'";
+
     /// <summary>The policy with the hash of what is in braces: <c>{own}</c> is for the page's two scripts that have the nonce.</summary>
     private static string Hashed(string policy)
     {
-        static string HashOf(string text) => $"'sha256-{Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(text)))}'";
-
         return policy.Replace("{own}", $"{HashOf(First)} {HashOf(Last)}").Replace("{script}", HashOf(Plain))
             .Replace("{handler}", HashOf(Handler)).Replace("{style}", HashOf(Style)).Replace("{attribute}", HashOf(Attribute));
     }
@@ -128,6 +130,18 @@ public class CspUnsafeInlineTests
     [InlineData("https://example.com", true)]
     public void ItCountsNextToAnythingElse(string source, bool counts) =>
         Assert.Equal(counts ? Scripts + " " + Styles : "nothing", Allowed($"script-src 'unsafe-inline' {source}; style-src 'unsafe-inline' {source}"));
+
+    /// <summary>
+    /// The hash of a script or a style is that of all its text. The bridge took the white space around a script away first, and
+    /// one that is written over some lines ran by <c>'unsafe-inline'</c> alone.
+    /// </summary>
+    [Theory]
+    [InlineData("\n  log('script');\n", "\n  log('script');\n", "script")]
+    [InlineData("\r\nlog('script');\r\n", "\nlog('script');\n", "script")]
+    [InlineData("\n  log('script');\n", "log('script');", "none")]
+    public void AHashIsOfAllTheText(string script, string hashed, string expected) =>
+        Assert.Equal(expected, Allowed(
+            $"script-src 'nonce-a' 'unsafe-inline' {HashOf(hashed)}; style-src 'none'", Page.Replace(">" + Plain + "<", ">" + script + "<")));
 
     /// <summary>A policy that a frame's document declares is read alike.</summary>
     [Theory]

@@ -97,8 +97,9 @@ public static partial class ScriptExtractionService
         switch (kind)
         {
             case ScriptSourceKind.Inline:
+                // A policy has the hash of the text as it is, with the white space around it.
                 var body = rawContent.Trim();
-                return !string.IsNullOrEmpty(body) && csp.AllowsInlineScript(nonce, body) ? body : null;
+                return !string.IsNullOrEmpty(body) && csp.AllowsInlineScript(nonce, rawContent) ? body : null;
 
             case ScriptSourceKind.DataUri:
                 if (!csp.AllowsExternalScript(url!, pageUrl, nonce))
@@ -160,7 +161,7 @@ public static partial class ScriptExtractionService
 
             // Inline script
             var content = tag.RawContent.Trim();
-            if (!string.IsNullOrEmpty(content) && csp.AllowsInlineScript(nonce, content))
+            if (!string.IsNullOrEmpty(content) && csp.AllowsInlineScript(nonce, tag.RawContent))
             {
                 scripts.Add(content);
             }
