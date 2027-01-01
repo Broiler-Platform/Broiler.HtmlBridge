@@ -1,4 +1,5 @@
-﻿using System.Runtime.InteropServices;
+﻿using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Broiler.Dom;
 using Broiler.JSeal;
@@ -241,8 +242,6 @@ public sealed partial class DomBridge
 
         try
         {
-            RequireFunctionBody(realm, code);
-
             // SVG 1.1 §16.2.2 names the event object `evt` inside an event-handler attribute,
             // where HTML §8.1.5.1 names it `event`. Both are real: an element in SVG content is
             // reached through the SVG rule, and the SVG test suites are written to it —
@@ -265,8 +264,8 @@ public sealed partial class DomBridge
             // they had to go on.
             //
             // The code can end in a comment, which goes on to the end of its line.
-            var fn = realm.EvaluateClassicScript(
-                $"(function(event) {{ {svgEventAlias}{code}\n}})", LabelOf(element.OwnerDocument, "inline-event-handler"));
+            var fn = NewHandler(
+                realm, code, $"(function(event) {{ {svgEventAlias}{code}\n}})", LabelOf(element.OwnerDocument, "inline-event-handler"));
             if (fn.IsFunction && windowsHandler)
                 SetPageWindowHandler("on" + eventName, fn);
             else if (fn.IsFunction)
@@ -279,6 +278,32 @@ public sealed partial class DomBridge
             RenderLogger.LogWarning(LogCategory.JavaScript, "DomBridge.CompileInlineEventAttribute",
                 $"Failed to compile on{eventName} handler: {ex.Message}", ex);
         }
+    }
+
+    // By label and source: a function that answers a new handler with that source.
+    private static readonly ConditionalWeakTable<IJsRealm, Dictionary<(string Label, string Source), JsValue>> HandlerFactories = [];
+    private const int MostHandlerFactories = 1_000;
+
+    /// <summary>A new function with <paramref name="source"/>, whose body is <paramref name="code"/>.</summary>
+    /// <remarks>
+    /// Every element has one of its own, and it is compiled once: a table that a page draws anew has the same handlers in
+    /// every row, and a realm takes its time over each script and may keep it for good.
+    /// </remarks>
+    private static JsValue NewHandler(IJsRealm realm, string code, string source, string label)
+    {
+        var factories = HandlerFactories.GetOrCreateValue(realm);
+        if (!factories.TryGetValue((label, source), out var factory))
+        {
+            RequireFunctionBody(realm, code);
+            factory = realm.EvaluateClassicScript($"(function () {{ return {source}; }})", label);
+
+            // A page may well give every row a text of its own.
+            if (factories.Count == MostHandlerFactories)
+                factories.Clear();
+            factories.Add((label, source), factory);
+        }
+
+        return realm.Invoke(factory, JsValue.Undefined);
     }
 
     /// <summary>

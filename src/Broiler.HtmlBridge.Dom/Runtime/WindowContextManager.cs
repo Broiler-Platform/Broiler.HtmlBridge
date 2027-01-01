@@ -24,9 +24,7 @@ namespace Broiler.HtmlBridge.Dom.Runtime;
 /// </para>
 /// <para>
 /// <b>A window is a <see cref="JsValue"/> here, and the seven globals are saved and restored through the
-/// realm.</b> The seven evaluations below are host script by the contract's definition — this repository
-/// authored every one of them, they read a global and nothing else, and none is subject to the page's
-/// content policy — so they go through <see cref="IJsSource.EvaluateHostScript"/>. Nothing here is
+/// realm</b>, as properties of its global object. Nothing here is
 /// engine-typed. The sub-window <em>identity</em> state is <see cref="BrowsingContextManager"/>'s
 /// alone, and it holds <see cref="JsValue"/> handles, so the four members of it read below take and
 /// answer the handles this file already holds.
@@ -281,7 +279,7 @@ internal sealed class WindowContextManager(
             return;
         }
 
-        // Undefined rather than "unset": an evaluation below that throws leaves its slot at this
+        // Undefined rather than "unset": a read below that throws leaves its slot at this
         // value, and the restore then clears the binding.
         var previousWindow = JsValue.Undefined;
         var previousDocument = JsValue.Undefined;
@@ -311,34 +309,37 @@ internal sealed class WindowContextManager(
 
         try
         {
-            previousWindow = Snapshot(realm, "window");
-            previousDocument = Snapshot(realm, "document");
-            previousParent = Snapshot(realm, "parent");
-            previousPostMessage = Snapshot(realm, "postMessage");
-            previousSelf = Snapshot(realm, "self");
-            previousTop = Snapshot(realm, "top");
+            // It loads the frame's document when nothing has yet, and that runs scripts: not in the turn.
+            var targetDocument = GetWindowDocument(targetWindow);
+            realm.RunTurn(() =>
+            {
+                previousWindow = Snapshot(realm, "window");
+                previousDocument = Snapshot(realm, "document");
+                previousParent = Snapshot(realm, "parent");
+                previousPostMessage = Snapshot(realm, "postMessage");
+                previousSelf = Snapshot(realm, "self");
+                previousTop = Snapshot(realm, "top");
 
-            SetGlobal(realm, "window", targetWindow);
-            SetGlobal(realm, "document", GetWindowDocument(targetWindow));
+                SetGlobal(realm, "window", targetWindow);
+                SetGlobal(realm, "document", targetDocument);
+                _browsingContexts.CurrentScriptDocument =
+                    _browsingContexts.TryGetSubWindowContainer(targetWindow, out var container)
+                        ? _browsingContexts.GetContentDocument(container)
+                        : null;
 
-            // After the line above, which loads the frame's document when nothing has yet.
-            _browsingContexts.CurrentScriptDocument =
-                _browsingContexts.TryGetSubWindowContainer(targetWindow, out var container)
-                    ? _browsingContexts.GetContentDocument(container)
-                    : null;
+                // `location` is not swapped: the global's is an accessor that answers the Location of the
+                // window whose script is running, which the override below names, and assigning it
+                // navigates (DomBridge.CurrentLocation) -- so writing it here would navigate.
+                SetGlobal(realm, "postMessage", realm.GetProperty(targetWindow, "postMessage"));
+                SetGlobal(realm, "self", targetWindow);
+                _browsingContexts.CurrentWindowOverride = targetWindow;
 
-            // `location` is not swapped: the global's is an accessor that answers the Location of the
-            // window whose script is running, which the override below names, and assigning it
-            // navigates (DomBridge.CurrentLocation) -- so writing it here would navigate.
-            SetGlobal(realm, "postMessage", realm.GetProperty(targetWindow, "postMessage"));
-            SetGlobal(realm, "self", targetWindow);
-            _browsingContexts.CurrentWindowOverride = targetWindow;
-
-            // After the override: what a frame's script has as its parent and its top depends on whose
-            // script it is, and for a frame that is a view of the top window rather than the global.
-            SetGlobal(realm, "parent", GetWindowParent(targetWindow));
-            SetGlobal(realm, "top", GetWindowTop(targetWindow));
-            EnterRedeclared(realm, _browsingContexts.CurrentScriptDocument is { } document && _redeclared.TryGetValue(document, out var redeclared) ? redeclared : null);
+                // After the override: what a frame's script has as its parent and its top depends on whose
+                // script it is, and for a frame that is a view of the top window rather than the global.
+                SetGlobal(realm, "parent", GetWindowParent(targetWindow));
+                SetGlobal(realm, "top", GetWindowTop(targetWindow));
+                EnterRedeclared(realm, _browsingContexts.CurrentScriptDocument is { } document && _redeclared.TryGetValue(document, out var redeclared) ? redeclared : null);
+            });
             if (pump is not null)
                 ActiveJobs = pump;
             if (engineJobs is not null)
@@ -365,13 +366,16 @@ internal sealed class WindowContextManager(
             if (pump is not null)
                 ActiveJobs = previousPump;
 
-            EnterRedeclared(realm, previousRedeclared);
-            SetGlobal(realm, "window", previousWindow);
-            SetGlobal(realm, "document", previousDocument);
-            SetGlobal(realm, "parent", previousParent);
-            SetGlobal(realm, "postMessage", previousPostMessage);
-            SetGlobal(realm, "self", previousSelf);
-            SetGlobal(realm, "top", previousTop);
+            realm.RunTurn(() =>
+            {
+                EnterRedeclared(realm, previousRedeclared);
+                SetGlobal(realm, "window", previousWindow);
+                SetGlobal(realm, "document", previousDocument);
+                SetGlobal(realm, "parent", previousParent);
+                SetGlobal(realm, "postMessage", previousPostMessage);
+                SetGlobal(realm, "self", previousSelf);
+                SetGlobal(realm, "top", previousTop);
+            });
             _browsingContexts.CurrentWindowOverride = previousCurrentWindow;
             _browsingContexts.CurrentScriptDocument = previousScriptDocument;
         }
@@ -399,16 +403,13 @@ internal sealed class WindowContextManager(
         next?.Enter(realm);
     }
 
-    /// <summary>
-    /// The binding's current value, or <c>undefined</c> when the name is not declared at all.
-    /// </summary>
+    /// <summary>The global's current value, or <c>undefined</c> for a name it has not got.</summary>
     /// <remarks>
-    /// A <c>typeof</c> guard rather than a plain read, because a bare name that was never declared is
-    /// a <c>ReferenceError</c> and this runs before the switch has declared anything.
+    /// Read as a property, as <see cref="SetGlobal"/> writes it. A script that says the name does the same and costs an engine
+    /// that keeps what it compiles some memory for good, and this runs six times for every callback of a frame.
     /// </remarks>
     private static JsValue Snapshot(IJsRealm realm, string name) =>
-        realm.EvaluateHostScript(
-            $"typeof {name} === 'undefined' ? undefined : {name}", $"broiler:window-context-save:{name}");
+        realm.GetProperty(realm.Global, name) is { IsMissing: false } value ? value : JsValue.Undefined;
 
     private static void SetGlobal(IJsRealm realm, string name, JsValue value) =>
         realm.SetProperty(realm.Global, name, value);
