@@ -14,13 +14,7 @@ namespace Broiler.HtmlBridge.Tests;
 /// </remarks>
 public class CanvasRealmTests
 {
-    static CanvasRealmTests()
-    {
-        JsEngineHosting.EnsureRegistered();
-#if BROILER_VM_JS
-        VmJsealHosting.EnsureRegistered();
-#endif
-    }
+    static CanvasRealmTests() => JsEngineHosting.EnsureRegistered();
 
     public static TheoryData<string> Engines => [.. JsEngineRegistry.All.Select(static provider => provider.Name)];
 
