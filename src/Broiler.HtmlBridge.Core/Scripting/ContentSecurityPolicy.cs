@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using Broiler.Dom.Html;
 using Broiler.HtmlBridge.Dom;
 using Broiler.HtmlBridge.Internal.Scripting;
@@ -25,7 +26,7 @@ namespace Broiler.HtmlBridge.Scripting;
 /// non-script directives are intentionally not yet implemented and therefore
 /// remain explicit gaps.
 /// </summary>
-public sealed class ContentSecurityPolicy
+public sealed partial class ContentSecurityPolicy
 {
     private readonly HashSet<string> _defaultSrcTokens = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _scriptSrcTokens = new(StringComparer.OrdinalIgnoreCase);
@@ -133,8 +134,7 @@ public sealed class ContentSecurityPolicy
         if (!string.IsNullOrEmpty(scriptText) && MatchesHash(sources, scriptText))
             return true;
 
-        var ignoreUnsafeInline = StrictDynamic && ContainsNonceOrHashSource(sources);
-        return !ignoreUnsafeInline && sources.Contains("'unsafe-inline'");
+        return AllowsAllInline(sources, script: true);
     }
 
     /// <summary>
@@ -150,25 +150,23 @@ public sealed class ContentSecurityPolicy
         if (IsNoneOnly(sources))
             return false;
 
-        if (sources.Contains("'unsafe-inline'"))
-            return true;
-
-        if (!string.IsNullOrEmpty(handlerText) &&
-            sources.Contains("'unsafe-hashes'") &&
-            MatchesHash(sources, handlerText))
-            return true;
-
-        return false;
+        return AllowsAllInline(sources, script: true) || MatchesAttributeHash(sources, handlerText);
     }
 
     /// <summary>
     /// Returns whether an inline <c>style="…"</c> attribute is allowed under the
     /// effective style-attribute directive (<c>style-src-attr</c>, falling back
-    /// to <c>style-src</c> then <c>default-src</c>). Style attributes cannot carry
+    /// to <c>style-src</c> then <c>default-src</c>), whatever it says. Style attributes cannot carry
     /// a nonce, so only <c>'unsafe-inline'</c> (or the absence of any applicable
-    /// directive) permits them.
+    /// directive) permits them all.
     /// </summary>
-    public bool AllowsInlineStyleAttribute()
+    public bool AllowsInlineStyleAttribute() => AllowsInlineStyleAttribute(styleText: null);
+
+    /// <summary>
+    /// Returns whether a <c>style</c> attribute that says <paramref name="styleText"/> is allowed: as every one is, or by
+    /// its hash, if the directive has <c>'unsafe-hashes'</c> too.
+    /// </summary>
+    internal bool AllowsInlineStyleAttribute(string? styleText)
     {
         var sources = GetEffectiveStyleAttributeSources();
         if (sources.Count == 0)
@@ -177,7 +175,7 @@ public sealed class ContentSecurityPolicy
         if (IsNoneOnly(sources))
             return false;
 
-        return sources.Contains("'unsafe-inline'");
+        return AllowsAllInline(sources, script: false) || MatchesAttributeHash(sources, styleText);
     }
 
     /// <summary>
@@ -201,7 +199,7 @@ public sealed class ContentSecurityPolicy
         if (!string.IsNullOrEmpty(styleText) && MatchesHash(sources, styleText))
             return true;
 
-        return sources.Contains("'unsafe-inline'");
+        return AllowsAllInline(sources, script: false);
     }
 
     /// <summary>
@@ -221,7 +219,7 @@ public sealed class ContentSecurityPolicy
         if (IsNoneOnly(elementSources))
             return true;
 
-        return !elementSources.Contains("'unsafe-inline'");
+        return !AllowsAllInline(elementSources, script: false);
     }
 
     /// <summary>
@@ -434,6 +432,32 @@ public sealed class ContentSecurityPolicy
 
     private static bool IsNoneOnly(HashSet<string> sources)
         => sources.Count == 1 && sources.Contains("'none'");
+
+    /// <summary>
+    /// Whether <paramref name="sources"/> allow everything inline, by <c>'unsafe-inline'</c> (CSP3 §6.7.3.2, "Does a source
+    /// list allow all inline behavior for type?").
+    /// </summary>
+    /// <remarks>
+    /// <b>It counted next to a nonce.</b> It does not count next to one, nor next to a hash, nor, for
+    /// <paramref name="script"/>, next to <c>'strict-dynamic'</c>: a policy names it there for browsers that know
+    /// none of those, and means the nonce. A nonce or a hash that is not written as one says nothing, so the keyword
+    /// counts next to that (Chromium, measured).
+    /// </remarks>
+    private static bool AllowsAllInline(HashSet<string> sources, bool script) =>
+        sources.Contains("'unsafe-inline'") &&
+        !(script && sources.Contains("'strict-dynamic'")) &&
+        !sources.Any(static source => NonceOrHashSource().IsMatch(source));
+
+    /// <summary>A <c>nonce-source</c> or a <c>hash-source</c>, by the grammar of CSP3 §2.3.1.</summary>
+    [GeneratedRegex(@"^'(nonce|sha256|sha384|sha512)-[A-Za-z0-9+/_-]+={0,2}'\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex NonceOrHashSource();
+
+    /// <summary>
+    /// Whether <paramref name="text"/>, an event handler or a <c>style</c> attribute, is admitted by its hash: for what is in
+    /// an attribute that takes <c>'unsafe-hashes'</c>.
+    /// </summary>
+    private static bool MatchesAttributeHash(HashSet<string> sources, string? text) =>
+        !string.IsNullOrEmpty(text) && sources.Contains("'unsafe-hashes'") && MatchesHash(sources, text);
 
     private static bool ContainsNonceOrHashSource(HashSet<string> sources)
     {

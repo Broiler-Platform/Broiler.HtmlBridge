@@ -53,6 +53,7 @@ public sealed partial class DomBridge
         var policyMeta = _sourceDeclaresPolicy ? FindCspMetaElement(root) : null;
         ApplyStyleCsp(
             root, csp,
+            // Each is asked about by itself only when they are not all allowed.
             blockStyleAttribute: !csp.AllowsInlineStyleAttribute(),
             policyMeta,
             enforcing: policyMeta == null);
@@ -102,7 +103,7 @@ public sealed partial class DomBridge
                 }
             }
 
-            if (blockStyleAttribute && HasAttr(element, "style"))
+            if (blockStyleAttribute && TryGetAttribute(element, "style", out var style) && !csp.AllowsInlineStyleAttribute(style))
             {
                 RemoveAttr(element, "style");
                 InlineStyle(element).Clear();
