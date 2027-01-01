@@ -119,6 +119,25 @@ public class VmPageTests
         Assert.NotNull(session.CurrentDocument().DocumentElement);
     }
 
+    /// <summary>
+    /// So does a module, and the document keeps the style sheets it had adopted, though the list of them is the script's.
+    /// </summary>
+    [Fact]
+    public void AModuleThatDoesNotEndStopsThePagesScripts()
+    {
+        const string html = """
+            <!DOCTYPE html><html><head></head><body><p>text</p><script type="module">document.body.id = 'ran'; for (;;);</script></body></html>
+            """;
+        using var session = new VmScriptEngine().ExecuteInteractive(
+            ["var sheet = new CSSStyleSheet(); sheet.replaceSync('p { color: rgb(1, 2, 3) }'); document.adoptedStyleSheets = [sheet];"],
+            [], html, Url, ScriptExtractionService.ExtractAll(html, Url).ModuleRoots)!;
+
+        Assert.True(session.ScriptsStopped);
+        Assert.Contains("id=\"ran\"", session.CurrentHtml());
+        Assert.Contains("rgb(1, 2, 3)", session.CurrentHtml());
+        Assert.NotNull(session.CurrentDocument().DocumentElement);
+    }
+
     /// <summary>A worker's that does not end is the worker's own: the page is told with an <c>error</c> event, and goes on.</summary>
     [Fact]
     public void AWorkerThatDoesNotEndIsStoppedAlone()
@@ -127,7 +146,8 @@ public class VmPageTests
             [
                 """
                 var worker = new Worker('data:text/javascript,' + encodeURIComponent('onmessage = function () { for (;;); };'));
-                worker.onerror = function () { document.body.id = 'told'; };
+                var errors = 0;
+                worker.onerror = function () { document.body.id = 'told' + ++errors; };
                 worker.postMessage(1);
                 """,
             ],
@@ -140,7 +160,10 @@ public class VmPageTests
             Thread.Sleep(20);
         }
 
-        Assert.Contains("id=\"told\"", session.CurrentHtml());
+        // And told once, though its handler and the checkpoint after it have both found the realm ended.
+        Thread.Sleep(200);
+        session.SettleLoadWindow();
+        Assert.Contains("id=\"told1\"", session.CurrentHtml());
         Assert.False(session.ScriptsStopped);
     }
 }

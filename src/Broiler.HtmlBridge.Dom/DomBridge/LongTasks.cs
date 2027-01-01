@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Broiler.Dom;
+using Broiler.HtmlBridge.Logging;
 using Broiler.JSeal;
 using static Broiler.HtmlBridge.DomBridgeUtils;
 
@@ -111,8 +112,18 @@ public sealed partial class DomBridge : Dom.Runtime.ITaskMonitor, ITaskClock
         {
             foreach (var (window, share) in _taskShares)
             {
-                if (share.Time.TotalMilliseconds > LongTaskThresholdMs)
+                if (share.Time.TotalMilliseconds <= LongTaskThresholdMs)
+                    continue;
+
+                try
+                {
                     ReportLongTask(realm, RelativeToTimeOrigin(share.Start), Math.Round(share.Time.TotalMilliseconds), window);
+                }
+                catch (JsEngineException ex)
+                {
+                    // The task is over, whatever becomes of the report.
+                    RenderLogger.LogWarning(LogCategory.JavaScript, "DomBridge.TaskEnded", $"A long task is not reported: {ex.Message}", ex);
+                }
             }
         }
 

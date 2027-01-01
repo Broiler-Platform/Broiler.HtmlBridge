@@ -761,6 +761,8 @@ public sealed partial class DomBridge
                 RenderLogger.LogWarning(LogCategory.JavaScript, "DomBridge.ExecuteSubDocumentScripts",
                     $"{errorMessage}: {ex.Message}", ex);
             }
+
+            RunJobsAfterCallback(realm);
         }
     }
 

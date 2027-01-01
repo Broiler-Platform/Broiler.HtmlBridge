@@ -334,6 +334,8 @@ public sealed partial class DomBridge
                 $"Error firing window.onload: {ex.Message}", ex);
         }
 
+        RunJobsAfterCallback(realm);
+
         try
         {
             DispatchWindowEvent("load");

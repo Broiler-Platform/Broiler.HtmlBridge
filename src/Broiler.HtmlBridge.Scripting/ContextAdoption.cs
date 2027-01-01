@@ -29,7 +29,9 @@ public static class ContextAdoption
         var realm = Adopt(context, DomBridgeUtils.RealmOptionsFor(bridge.Csp));
         if (bridge is DomBridge domBridge)
         {
-            domBridge.Engine ??= new ContextEngine(context);
+            // The one of the context it was attached to before does nothing for this one.
+            if (domBridge.Engine is not ContextEngine engine || !engine.IsOf(context))
+                domBridge.Engine = new ContextEngine(context);
 
             // Nobody else knows of the realm. Disposing of it gives the adoption up, and not the context.
             domBridge.DisposeWith(realm);

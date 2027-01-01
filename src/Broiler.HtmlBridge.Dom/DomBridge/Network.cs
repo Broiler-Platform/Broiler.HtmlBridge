@@ -258,15 +258,15 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// <paramref name="label"/> for a classic script of <paramref name="document"/>. An engine may tell by it whose script
-    /// calls <c>import()</c>, so a frame document's has the document in it then.
+    /// calls <c>import()</c>, so it has the document in it then (<see cref="Dom.Runtime.IPageModules.LabelScript"/>).
     /// </summary>
     private string LabelOf(DomDocument? document, string label)
     {
-        if (document is null || Engine?.Modules is not { } modules)
+        if (Engine?.Modules is not { } modules)
             return label;
 
-        var responsible = ResponsibleDocumentOf(document);
-        return ReferenceEquals(responsible, _document) ? label : modules.LabelScript(label, responsible);
+        var responsible = document is null ? _document : ResponsibleDocumentOf(document);
+        return modules.LabelScript(label, ReferenceEquals(responsible, _document) ? null : responsible);
     }
 
     /// <summary>

@@ -517,7 +517,10 @@ internal sealed class JSWorker
         {
             RenderLogger.LogError(LogCategory.JavaScript, "JSWorker.DispatchToWorker",
                 $"Worker '{_name}' message handler threw: {ex.Message}", ex);
-            QueueError($"Worker message handler error: {ex.Message}");
+
+            // That the realm has ended, the loop's checkpoint finds out and tells the page (DrainJobs).
+            if (ex is not JsEngineException { RealmEnded: true })
+                QueueError($"Worker message handler error: {ex.Message}");
         }
     }
 

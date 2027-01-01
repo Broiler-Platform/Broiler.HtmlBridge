@@ -347,7 +347,11 @@ internal sealed class WindowContextManager(
             WindowEntered?.Invoke();
             try
             {
-                callback();
+                // Where no script is running, text that is in no script of its own is nobody's, and imports nothing.
+                if (_host.Engine?.Modules is { } modules && realm.IsEntered)
+                    modules.RunCallback(CallbackLabel(modules, targetWindow), callback);
+                else
+                    callback();
             }
             finally
             {
@@ -371,6 +375,14 @@ internal sealed class WindowContextManager(
             _browsingContexts.CurrentWindowOverride = previousCurrentWindow;
             _browsingContexts.CurrentScriptDocument = previousScriptDocument;
         }
+    }
+
+    // A window that shows no document any more has nobody's callbacks.
+    private string CallbackLabel(IPageModules modules, JsValue window)
+    {
+        const string callback = "callback";
+        var document = _browsingContexts.CurrentScriptDocument;
+        return document is not null || IsMainWindow(window) ? modules.LabelScript(callback, document) : callback;
     }
 
     /// <summary>

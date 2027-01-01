@@ -35,6 +35,9 @@ namespace Broiler.HtmlBridge;
 /// </remarks>
 internal sealed class ContextEngine(JSContext context) : IPageEngine
 {
+    /// <summary>Whether it is that of <paramref name="other"/>.</summary>
+    public bool IsOf(JSContext other) => ReferenceEquals(context, other);
+
     /// <inheritdoc />
     public IPageModules? Modules => context as BridgeModuleContext;
 

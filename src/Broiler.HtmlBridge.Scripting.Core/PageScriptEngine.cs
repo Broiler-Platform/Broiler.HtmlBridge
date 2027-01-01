@@ -148,7 +148,7 @@ public abstract class PageScriptEngine : ITypedScriptEngine
                 // timer queue to completion. So a timer scheduled by an early script fires after all script
                 // execution (in deadline order), not eagerly between scripts, matching the HTML task model.
                 RunPageScripts(page, bridge, scripts, deferredScripts, url, roots,
-                    _ => MicroTasks.Drain(), DrainAsyncWork, $"{GetType().Name}.Execute");
+                    _ => page.Drain(), _ => DrainAsyncWork(page, bridge), $"{GetType().Name}.Execute");
                 return createResult(bridge);
             }
             finally
@@ -174,7 +174,7 @@ public abstract class PageScriptEngine : ITypedScriptEngine
         (DocumentFetchTiming? Fetch, IReadOnlyList<ResourceTimingRecord> Resources) documentTimings)
     {
         bridge.Csp = Csp;
-        bridge.TaskCheckpointCallback = () => MicroTasks.Drain();
+        bridge.TaskCheckpointCallback = page.Drain;
         page.Drive(bridge);
         UseDocumentFetchTiming(bridge, documentTimings.Fetch);
 
@@ -231,26 +231,38 @@ public abstract class PageScriptEngine : ITypedScriptEngine
             deferredElements.Add(initialElements[deferredIndices[di]]);
 
         // Each script, with the checkpoint after it, is one of the page's tasks, and so is the load
-        // event (StartTask).
-        for (var i = 0; i < scripts.Count && !page.HasEnded; i++)
+        // event (StartTask). The checkpoint comes after one that throws, too.
+        void RunAsTask(string label, string what, Action run)
         {
-            bridge.CurrentScriptIndex = i < classicElements.Count ? FindScriptIndex(bridge.Elements, classicElements[i]) : -1;
-            var label = ScriptLabel.Inline(i);
             StartTask(bridge);
             try
             {
-                var source = PrepareSource(scripts[i]);
-                RunMeasured(label, () => page.RunScript(source, label));
+                try
+                {
+                    RunMeasured(label, run);
+                }
+                catch (Exception ex)
+                {
+                    RenderLogger.LogError(LogCategory.JavaScript, logSource, $"{what} failed: {ex.Message}", ex);
+                }
+
                 interScriptDrain(bridge);
             }
             catch (Exception ex)
             {
-                RenderLogger.LogError(LogCategory.JavaScript, logSource, $"Script {label} failed: {ex.Message}", ex);
+                RenderLogger.LogError(LogCategory.JavaScript, logSource, $"The microtasks after {what} failed: {ex.Message}", ex);
             }
             finally
             {
                 EndTask(bridge);
             }
+        }
+
+        for (var i = 0; i < scripts.Count && !page.HasEnded; i++)
+        {
+            bridge.CurrentScriptIndex = i < classicElements.Count ? FindScriptIndex(bridge.Elements, classicElements[i]) : -1;
+            var (source, label) = (PrepareSource(scripts[i]), ScriptLabel.Inline(i));
+            RunAsTask(label, $"Script {label}", () => page.RunScript(source, label));
         }
         bridge.CurrentScriptIndex = -1;
 
@@ -260,22 +272,8 @@ public abstract class PageScriptEngine : ITypedScriptEngine
             // A deferred script is as much the running script as a non-deferred one, so it names
             // document.currentScript and takes document.write at its own position.
             bridge.CurrentScriptIndex = i < deferredElements.Count ? FindScriptIndex(bridge.Elements, deferredElements[i]) : -1;
-            var label = ScriptLabel.Deferred(i);
-            StartTask(bridge);
-            try
-            {
-                var source = PrepareSource(deferredScripts[i]);
-                RunMeasured(label, () => page.RunScript(source, label));
-                interScriptDrain(bridge);
-            }
-            catch (Exception ex)
-            {
-                RenderLogger.LogError(LogCategory.JavaScript, logSource, $"Script {label} failed: {ex.Message}", ex);
-            }
-            finally
-            {
-                EndTask(bridge);
-            }
+            var (source, label) = (PrepareSource(deferredScripts[i]), ScriptLabel.Deferred(i));
+            RunAsTask(label, $"Script {label}", () => page.RunScript(source, label));
         }
 
         bridge.CurrentScriptIndex = -1;
@@ -290,20 +288,7 @@ public abstract class PageScriptEngine : ITypedScriptEngine
                 if (page.HasEnded)
                     break;
 
-                StartTask(bridge);
-                try
-                {
-                    RunMeasured(ScriptLabel.Module(root.Key), () => page.RunModule(root, url));
-                    interScriptDrain(bridge);
-                }
-                catch (Exception ex)
-                {
-                    RenderLogger.LogError(LogCategory.JavaScript, logSource, $"Module root {root.Key} failed: {ex.Message}", ex);
-                }
-                finally
-                {
-                    EndTask(bridge);
-                }
+                RunAsTask(ScriptLabel.Module(root.Key), $"Module root {root.Key}", () => page.RunModule(root, url));
             }
         }
 
@@ -391,9 +376,9 @@ public abstract class PageScriptEngine : ITypedScriptEngine
             // point (inter-script and final) and leaves pending timers for the caller to step through one
             // batch at a time.
             RunPageScripts(page, bridge, scripts, deferredScripts, url, roots,
-                _ => MicroTasks.Drain(), _ => MicroTasks.Drain(), $"{GetType().Name}.ExecuteInteractive");
+                _ => page.Drain(), _ => page.Drain(), $"{GetType().Name}.ExecuteInteractive");
 
-            return new InteractiveSession(page, bridge, MicroTasks);
+            return new InteractiveSession(page, bridge);
         }
         catch
         {
@@ -438,10 +423,10 @@ public abstract class PageScriptEngine : ITypedScriptEngine
     /// Drain queued microtasks and timer tasks until the bridge-backed execution
     /// environment settles, matching the checkpointing used by the WPT harness.
     /// </summary>
-    private void DrainAsyncWork(IDomBridgeRuntime bridge)
+    private void DrainAsyncWork(PageRealm page, IDomBridgeRuntime bridge)
     {
         var status = AsyncDrainOperations.DrainUntilSettled(
-            MicroTasks,
+            page,
             bridge,
             callerName: $"{GetType().Name}.DrainAsyncWork");
 

@@ -27,10 +27,23 @@ internal interface IPageModules
     void AttributeScriptImports(IJsRealm realm, Func<ModuleClient?> current);
 
     /// <summary>
-    /// The label to evaluate a classic script of the frame document <paramref name="document"/> under, on an engine that says
-    /// whose script calls <c>import()</c> by its label: <paramref name="label"/> with the document in it.
+    /// The label to evaluate a classic script under, on an engine that says whose script calls <c>import()</c> by its label:
+    /// <paramref name="label"/>, with the document in it. Script that has another label is no document's, and imports nothing.
     /// </summary>
-    string LabelScript(string label, DomDocument document);
+    /// <param name="label">What the label is to say. It may be a page's text, as the address of a script is.</param>
+    /// <param name="document">The frame document whose script it is, or <see langword="null"/> for the page's own.</param>
+    string LabelScript(string label, DomDocument? document);
+
+    /// <summary>
+    /// Runs <paramref name="callback"/>, which the bridge calls functions of a page in while a script is running, as if the
+    /// script with <paramref name="label"/> had called it, on an engine that goes by labels.
+    /// </summary>
+    /// <remarks>
+    /// The text that <c>eval.bind(null, text)</c> evaluates as a listener is in no script of its own. Such an engine takes an
+    /// <c>import()</c> in it for the running script's, and that can be another document's: the page's, whose script has just
+    /// inserted the frame that is loading.
+    /// </remarks>
+    void RunCallback(string label, Action callback);
 
     /// <summary>
     /// Records a frame document's module roots and answers them as <see cref="StartDocumentRoot"/> takes them: no other

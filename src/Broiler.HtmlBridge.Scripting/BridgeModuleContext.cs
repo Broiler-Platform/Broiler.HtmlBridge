@@ -325,7 +325,10 @@ internal sealed class BridgeModuleContext : JSModuleContext, IPageModules
 
     /// <inheritdoc />
     /// <remarks>The label says nothing to this engine: see <see cref="AttributeScriptImports"/>.</remarks>
-    public string LabelScript(string label, DomDocument document) => label;
+    public string LabelScript(string label, DomDocument? document) => label;
+
+    /// <inheritdoc />
+    public void RunCallback(string label, Action callback) => callback();
 
     /// <summary>
     /// Makes a classic script's <c>import()</c> a request of the document whose script calls it.

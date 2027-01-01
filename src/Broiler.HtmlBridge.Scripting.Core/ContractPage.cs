@@ -12,19 +12,20 @@ namespace Broiler.HtmlBridge;
 /// </summary>
 /// <remarks>
 /// <b>The host runs the realm's promise jobs</b>, where HTML has a microtask checkpoint: once a script, a listener or a
-/// timer's callback has returned and no script is left running. They are in the page's microtask queue for that
-/// (<see cref="MicroTaskQueue.EngineJobs"/>), and the tasks of the module map with them.
+/// timer's callback has returned and no script is left running. The page's microtask queue has them for that
+/// (<see cref="MicroTaskQueue.Add"/>), and the tasks of the module map with them.
 /// </remarks>
 internal sealed class ContractPage : PageRealm, IPageEngine, IEngineJobQueue
 {
-    // What a checkpoint runs before it gives up on a page whose jobs queue jobs for ever: a million, in rounds.
+    // What a checkpoint runs before it gives up on a page whose jobs queue jobs for ever, and how many of them at a time.
+    private const int MostJobs = 1_000_000;
     private const int JobsInRound = 10_000;
-    private const int Rounds = 100;
 
     private readonly MicroTaskQueue _microTasks;
     private readonly WindowJobContexts _contexts = new();
     private readonly IJsRealm _realm;
     private readonly RealmModules _modules;
+    private bool _isDisposed;
 
     /// <summary>Makes the realm.</summary>
     /// <param name="policy">The page's policy, which says whether its <c>eval</c> may compile.</param>
@@ -45,9 +46,9 @@ internal sealed class ContractPage : PageRealm, IPageEngine, IEngineJobQueue
             if (_realm is not IJsModules modules)
                 throw new NotSupportedException($"The '{_realm.EngineName}' engine does not load modules, which a page needs.");
 
-            _modules = new RealmModules(modules, policy, url, () => Bridge);
+            _modules = new RealmModules(_realm, modules, policy, url, () => Bridge);
             _realm.SetProperty(_realm.Global, "queueMicrotask", _realm.NewMethod("queueMicrotask", QueueMicrotask, 1));
-            _microTasks.EngineJobs = this;
+            _microTasks.Add(this);
         }
         catch
         {
@@ -60,6 +61,8 @@ internal sealed class ContractPage : PageRealm, IPageEngine, IEngineJobQueue
 
     public override IPageEngine Engine => this;
 
+    protected override IEngineJobQueue Jobs => this;
+
     IPageModules IPageEngine.Modules => _modules;
 
     public override void Drive(IDomBridgeRuntime bridge)
@@ -68,11 +71,18 @@ internal sealed class ContractPage : PageRealm, IPageEngine, IEngineJobQueue
         _contexts.Bridge = Bridge;
     }
 
-    public override void RunScript(string source, string label)
+    public override void RunScript(string source, string label) =>
+        Run(() => _realm.EvaluateClassicScript(source, _modules.LabelScript(label, document: null)));
+
+    public override void RunModule(ModuleRoot root, string? documentUrl) =>
+        Run(() => _modules.RunPageRoot(root, documentUrl, Drain));
+
+    // One that ends the realm is told so as well as any other.
+    private void Run(Action script)
     {
         try
         {
-            _realm.EvaluateClassicScript(source, label);
+            script();
         }
         catch (Exception ex)
         {
@@ -80,9 +90,6 @@ internal sealed class ContractPage : PageRealm, IPageEngine, IEngineJobQueue
             throw;
         }
     }
-
-    public override void RunModule(ModuleRoot root, string? documentUrl) =>
-        _modules.RunPageRoot(root, documentUrl, () => _microTasks.Drain());
 
     // ---- IPageEngine
 
@@ -103,27 +110,33 @@ internal sealed class ContractPage : PageRealm, IPageEngine, IEngineJobQueue
 
     // ---- IEngineJobQueue
 
-    bool IEngineJobQueue.HasJobs => Do(() => !_realm.IsEntered && (_modules.HasTasks || _realm.HasPendingJobs), false);
+    bool IEngineJobQueue.HasJobs => !_isDisposed && Do(() => !_realm.IsEntered && (_modules.HasTasks || _realm.HasPendingJobs), false);
 
     void IEngineJobQueue.Run(List<Exception> errors)
     {
-        for (var round = 0; !HasEnded && !_realm.IsEntered; round++)
+        for (var left = MostJobs; !_isDisposed && !HasEnded && !_realm.IsEntered;)
         {
-            if (round == Rounds)
+            if (left <= 0)
             {
                 RenderLogger.LogWarning(LogCategory.JavaScript, "ContractPage.Run",
-                    $"Promise jobs are still queued after {Rounds * JobsInRound} of them have run; the page goes on without the rest for now.");
+                    $"Promise jobs are still queued after {MostJobs} of them have run; the page goes on without the rest for now.");
                 return;
             }
 
             try
             {
-                // Fewer than it may run means that none is left. Then the module map's tasks, whose modules queue more.
-                if (_realm.DrainJobs(JobsInRound) < JobsInRound && !_modules.RunTask())
+                var ran = _realm.DrainJobs(JobsInRound);
+                left -= ran;
+
+                // Fewer than it may run means that none is left. Then the module map's tasks, whose modules queue more. They
+                // are as many as the page has modules, which the map limits (JsModuleOptions.MaxModules).
+                if (ran < JobsInRound && !_modules.RunTask())
                     return;
             }
             catch (Exception ex)
             {
+                // How many it ran until then is not known.
+                left -= JobsInRound / 10;
                 errors.Add(ex);
                 if (!Ends(ex))
                     RenderLogger.LogError(LogCategory.JavaScript, "ContractPage.Run", $"Microtask failed: {ex.Message}", ex);
@@ -153,10 +166,8 @@ internal sealed class ContractPage : PageRealm, IPageEngine, IEngineJobQueue
 
     public override void Dispose()
     {
-        // The engine's next page may have its own there by now.
-        if (ReferenceEquals(_microTasks.EngineJobs, this))
-            _microTasks.EngineJobs = null;
-
+        _isDisposed = true;
+        _microTasks.Remove(this);
         _realm.Dispose();
     }
 }

@@ -25,6 +25,15 @@ internal abstract class PageRealm : IDisposable
     /// <summary>The page's bridge, from <see cref="Drive"/> on. <see langword="null"/> for a host's own kind of bridge too.</summary>
     protected DomBridge? Bridge { get; private set; }
 
+    /// <summary>The page's promise jobs, if its engine leaves it to the host when they run.</summary>
+    protected virtual IEngineJobQueue? Jobs => null;
+
+    /// <summary>Whether <see cref="Drain"/> would run anything.</summary>
+    public bool HasMicrotasks => _microTasks.HasWork(Jobs);
+
+    /// <summary>The page's microtask checkpoint.</summary>
+    public void Drain() => _microTasks.Drain(Jobs);
+
     /// <summary>Gives the page's bridge its engine and its microtask queue, before it is attached.</summary>
     public virtual void Drive(IDomBridgeRuntime bridge)
     {

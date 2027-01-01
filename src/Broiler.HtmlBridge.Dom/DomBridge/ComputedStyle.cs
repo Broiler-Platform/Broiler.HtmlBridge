@@ -355,6 +355,9 @@ public sealed partial class DomBridge
     /// application order). Lazily created; <see cref="JsValue.Missing"/> until first read.</summary>
     private JsValue _adoptedStyleSheets;
 
+    // What was in it when somebody last looked (AdoptedStyleSheetRules).
+    private IReadOnlyList<List<CssRule>> _adoptedRules = [];
+
     /// <summary>Rule list backing each constructed <c>CSSStyleSheet</c> object, so the
     /// serialization pass can emit the adopted sheets' rules.</summary>
     /// <remarks>
@@ -505,12 +508,17 @@ public sealed partial class DomBridge
     /// sheets: a hole reads as <c>undefined</c>, and the very next test — is this an object the
     /// constructed-sheet table knows — rejects it exactly as the enumerator's skip did.
     /// </remarks>
-    private IEnumerable<List<CssRule>> AdoptedStyleSheetRules()
+    private IReadOnlyList<List<CssRule>> AdoptedStyleSheetRules()
     {
-        if (!_adoptedStyleSheets.IsObject)
-            yield break;
+        // The array is the page's. Once its scripts are stopped for good, nobody can ask it, and what was in it last stays.
+        if (_adoptedStyleSheets.IsObject && !_eventLoop.IsStopped)
+            _adoptedRules = [.. ReadAdoptedStyleSheetRules(Realm)];
 
-        var realm = Realm;
+        return _adoptedRules;
+    }
+
+    private IEnumerable<List<CssRule>> ReadAdoptedStyleSheetRules(IJsRealm realm)
+    {
         // Array length is a number by construction, so the handle carries it and no coercion is needed.
         var length = realm.GetProperty(_adoptedStyleSheets, "length").AsNumber;
         for (var i = 0u; i < length; i++)
@@ -549,5 +557,6 @@ public sealed partial class DomBridge
         }
 
         _adoptedStyleSheets = realm.NewArray(CollectionsMarshal.AsSpan(members));
+        AdoptedStyleSheetRules();
     }
 }

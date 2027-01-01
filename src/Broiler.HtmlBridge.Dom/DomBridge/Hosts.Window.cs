@@ -242,7 +242,7 @@ public sealed partial class DomBridge : IWindowContextHost
         if (_windowContext.ActiveJobs is { } jobs)
             jobs.Queue(job);
         else if (MicroTaskQueue is { } queue)
-            Dom.Runtime.OnceJob.Queue(queue, Engine, job);
+            Dom.Runtime.OnceJob.Queue(queue, Engine, () => _windowContext.RunJob(owner: null, job));
         else
             _eventLoop.QueueTask(job);
     }
@@ -752,17 +752,23 @@ public sealed partial class DomBridge : Dom.Runtime.IScriptInsertionHost
         // JsEntryTrace. Inactive by default.
         using var turn = JsEntryTrace.Enter(JsEntryKind.Script, label);
 
+        if (_realm is not { } realm)
+            return;
+
         // The script is document.currentScript while it runs, and the one before it — the inserting
         // script's, for an inline script inserted from another — is restored after, even on a throw.
         var previous = RunningInsertedScript;
         RunningInsertedScript = script;
         try
         {
-            _realm?.EvaluateClassicScript(source, label);
+            realm.EvaluateClassicScript(source, LabelOf(script.OwnerDocument, label));
         }
         finally
         {
             RunningInsertedScript = previous;
+
+            // Before the element has its load event, whose listener expects what the script's jobs have set up.
+            RunJobsAfterCallback(realm);
         }
     }
 

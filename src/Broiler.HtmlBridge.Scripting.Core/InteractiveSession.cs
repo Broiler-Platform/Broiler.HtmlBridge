@@ -14,7 +14,6 @@ public sealed class InteractiveSession : IDisposable
 {
     private readonly PageRealm _page;
     private readonly IDomBridgeRuntime _bridge;
-    private readonly MicroTaskQueue _microTasks;
     private bool _disposed;
 
     /// <summary>
@@ -24,11 +23,10 @@ public sealed class InteractiveSession : IDisposable
     private double _horizonMs = DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs;
 
     /// <param name="page">The page's realm, which this session disposes of.</param>
-    internal InteractiveSession(PageRealm page, IDomBridgeRuntime bridge, MicroTaskQueue microTasks)
+    internal InteractiveSession(PageRealm page, IDomBridgeRuntime bridge)
     {
         _page = page ?? throw new ArgumentNullException(nameof(page));
         _bridge = bridge ?? throw new ArgumentNullException(nameof(bridge));
-        _microTasks = microTasks ?? throw new ArgumentNullException(nameof(microTasks));
     }
 
     /// <summary>
@@ -145,7 +143,7 @@ public sealed class InteractiveSession : IDisposable
         {
             result = bridge.DispatchWheelInput(input, out isHeard);
             var version = bridge.RenderVersion;
-            _microTasks.Drain();
+            _page.Drain();
             if (bridge.RenderVersion != version)
                 result = result with { Scrolled = null };
         }
@@ -253,7 +251,7 @@ public sealed class InteractiveSession : IDisposable
         return _page.Do(() =>
         {
             var moved = bridge.NavigateToFragment(url);
-            _microTasks.Drain();
+            _page.Drain();
             _horizonMs = Math.Max(_horizonMs, bridge.VirtualNowMs + DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs);
             return moved;
         }, false);
@@ -323,7 +321,7 @@ public sealed class InteractiveSession : IDisposable
         return _page.Do(() =>
         {
             var moved = bridge.TraverseHistory(delta);
-            _microTasks.Drain();
+            _page.Drain();
             _horizonMs = Math.Max(_horizonMs, bridge.VirtualNowMs + DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs);
             return moved;
         }, false);
@@ -465,7 +463,7 @@ public sealed class InteractiveSession : IDisposable
             try
             {
                 result = dispatch(bridge);
-                _microTasks.Drain();
+                _page.Drain();
             }
             finally
             {
@@ -592,7 +590,7 @@ public sealed class InteractiveSession : IDisposable
 
         AsyncDrainLimitExhausted = _page.Do(
             () => AsyncDrainOperations.DrainUntilSettled(
-                _microTasks,
+                _page,
                 _bridge,
                 batchAction,
                 cancellationToken,
@@ -620,7 +618,7 @@ public sealed class InteractiveSession : IDisposable
         if (!_bridge.FlushTimerStep())
             return false;
 
-        _microTasks.Drain();
+        _page.Drain();
         return true;
     }, otherwise: !_page.HasEnded);
 
@@ -650,7 +648,7 @@ public sealed class InteractiveSession : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         AsyncDrainLimitExhausted = _page.Do(
             () => AsyncDrainOperations.DrainUntilSettled(
-                _microTasks, _bridge, callerName: "InteractiveSession.Complete",
+                _page, _bridge, callerName: "InteractiveSession.Complete",
                 virtualTimeBudgetMs: double.PositiveInfinity),
             AsyncDrainStatus.Settled) == AsyncDrainStatus.Exhausted;
         return _bridge.SerializeToHtml();

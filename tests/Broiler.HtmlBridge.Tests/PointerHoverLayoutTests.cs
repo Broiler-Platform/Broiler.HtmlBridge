@@ -141,7 +141,7 @@ public class PointerHoverLayoutTests
 /// <summary>
 /// Tests that count how often a page is laid out, run with no other test beside them. A retained layout is
 /// keyed on an epoch every page in the process moves, so a test running at the same time lays theirs out
-/// again.
+/// again. So does one that counts what the process allocates.
 /// </summary>
 [CollectionDefinition(nameof(RetainedLayoutCollection), DisableParallelization = true)]
 public sealed class RetainedLayoutCollection;
