@@ -38,7 +38,7 @@ namespace Broiler.HtmlBridge.Tests;
 /// </remarks>
 public class SubWindowMapKeyTests
 {
-    static SubWindowMapKeyTests() => JsEngineHosting.EnsureRegistered();
+    static SubWindowMapKeyTests() => TestEngine.EnsureRegistered();
 
     /// <summary>Every registered provider, by name, as the conformance suite enumerates them.</summary>
     public static IEnumerable<object[]> Engines =>

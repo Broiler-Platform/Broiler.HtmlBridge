@@ -363,10 +363,16 @@ internal sealed class WorkerMessaging
         try
         {
             if (port.OnMessage.IsFunction)
+            {
                 _realm.Invoke(port.OnMessage, port.Handle, [evt]);
+                DomBridgeUtils.RunJobsAfterCallback(_realm);
+            }
 
             foreach (var listener in port.Listeners.ToArray())
+            {
                 _realm.Invoke(listener, port.Handle, [evt]);
+                DomBridgeUtils.RunJobsAfterCallback(_realm);
+            }
         }
         catch (Exception ex)
         {

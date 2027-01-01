@@ -351,7 +351,8 @@ public class RemovedNodeTests
     // How many of the page's refs still lead somewhere. The last one or two may, to something that still looks back at them.
     private static int StillHeld(ComponentPage page)
     {
-        page.Do("box.innerHTML = '<p>last</p>';");
+        // The page makes something first: Broiler.VM's machine code has a collector of its own, which runs once enough was made.
+        page.Do("box.innerHTML = '<p>last</p>'; for (var i = 0, made; i < 50000; i++) made = { i: i };");
         for (var i = 0; i < 3; i++)
         {
             GC.Collect();

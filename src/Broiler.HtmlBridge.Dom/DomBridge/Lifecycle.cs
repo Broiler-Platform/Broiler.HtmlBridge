@@ -524,6 +524,10 @@ public sealed partial class DomBridge
                 RenderLogger.LogWarning(LogCategory.JavaScript, "DomBridge.window.dispatchEvent",
                     $"on{eventType} handler error: {ex.Message}", ex);
             }
+            finally
+            {
+                RunJobsAfterCallback(realm);
+            }
         }
 
         realm.SetProperty(evt, "currentTarget", JsValue.Null);

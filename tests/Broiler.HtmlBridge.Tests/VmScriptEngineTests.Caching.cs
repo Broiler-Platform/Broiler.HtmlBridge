@@ -22,7 +22,7 @@ public partial class VmScriptEngineTests
     public class Caching
     {
         private static VmScriptEngine Engine(VmCompilationCache cache) =>
-            new(new RecordingEngine()) { Cache = cache };
+            new() { Cache = cache };
 
         private static VmCompilationCache Fresh() => new(maximumEntries: 8, maximumBytes: 1 << 20);
 
@@ -302,7 +302,7 @@ public partial class VmScriptEngineTests
                 new(maximumEntries: 8, maximumBytes: 1 << 20) { Store = new VmArtifactStore(_directory, 1 << 20) };
 
             private static VmScriptEngine Engine(VmCompilationCache cache) =>
-                new(new RecordingEngine()) { Cache = cache };
+                new() { Cache = cache };
 
             /// <summary>
             /// A second cache with a cold memory tier and the same directory compiles nothing —

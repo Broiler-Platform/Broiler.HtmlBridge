@@ -109,12 +109,14 @@ public class InlineModuleUrlTests
         // THE OTHER CONTROL. The fix maps ROOT keys only. A module reached by import has its own key,
         // which already is its URL, and must be untouched — a fix that answered the page URL for
         // every module would pass the first test and break this one.
+        // Broiler.JS writes the spaces of a data: URL percent-encoded, and Broiler.VM as they are, which is what a
+        // browser's URL parser does in an opaque path. Which of the two is not this test's claim.
         Assert.Equal(
-            "imported=data:text/javascript,export%20const%20u%20=%20import.meta.url;",
-            Run("""
+            "imported=data:text/javascript,export const u = import.meta.url;",
+            Uri.UnescapeDataString(Run("""
                 import { u } from 'data:text/javascript,export const u = import.meta.url;';
                 document.getElementById('out').textContent = 'imported=' + u;
-                """));
+                """)));
     }
 
     [Fact]
@@ -125,8 +127,9 @@ public class InlineModuleUrlTests
         // even while import.meta.url did not. The rejection text carries the resolved URL, so it
         // distinguishes "resolved against the document and could not be fetched" from "did not
         // resolve at all" — which is what a fix that confused base and key would produce.
-        Assert.Equal(
-            "dyn=REJECTED: module not found: https://example.test/dir/sibling.js",
+        // How an engine words the rest is its own.
+        Assert.Matches(
+            "^dyn=REJECTED: .*https://example.test/dir/sibling.js",
             Run("""
                 var out = document.getElementById('out');
                 import('./sibling.js').then(

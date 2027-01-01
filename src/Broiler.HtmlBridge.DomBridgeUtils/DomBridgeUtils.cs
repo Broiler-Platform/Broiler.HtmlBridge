@@ -364,6 +364,33 @@ public static partial class DomBridgeUtils
         {
             RenderLogger.LogWarning(LogCategory.JavaScript, logContext, $"Event listener error: {ex.Message}", ex);
         }
+        finally
+        {
+            RunJobsAfterCallback(realm);
+        }
+    }
+
+    /// <summary>
+    /// Runs the promise jobs a callback of the page has queued, as soon as it has returned: before the next listener of its
+    /// event, say. Not when a script of the page is still running, which has called it, by <c>dispatchEvent</c> or
+    /// <c>click()</c>; they wait for that one then (HTML, "clean up after running script").
+    /// </summary>
+    /// <remarks>
+    /// Broiler.JS does it by itself as its outermost execution ends, and has left none here. Other engines leave it to the
+    /// host (<see cref="IJsJobs.DrainJobs"/>).
+    /// </remarks>
+    internal static void RunJobsAfterCallback(IJsRealm realm)
+    {
+        try
+        {
+            if (!realm.IsEntered)
+                realm.DrainJobs();
+        }
+        catch (Exception ex)
+        {
+            // It is out of the queue, and the ones behind it wait for the next checkpoint.
+            RenderLogger.LogWarning(LogCategory.JavaScript, "DomBridge.RunJobsAfterCallback", $"Microtask failed: {ex.Message}", ex);
+        }
     }
 
     /// <summary>
