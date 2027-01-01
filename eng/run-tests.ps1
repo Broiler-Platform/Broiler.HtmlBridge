@@ -19,13 +19,10 @@ try {
     }
     Write-Host "Executed $executed tests under $Configuration."
 
-    # THE FLOOR IS PER CONFIGURATION, AND THE DIFFERENCE IS THE POINT.
-    #
-    # The -VM pair compiles the cases guarded by `#if BROILER_VM_JS`.
-    # Measured on 2026-09-19 (after Broiler.JSeal extraction): 895 executed at Release and 950 at Release-VM
-    # (23 skipped in each). Keep the VM floor above the default suite's count so
-    # losing the VM-only cases cannot pass as an ordinary Release run.
-    $floor = if ($Configuration -like '*-VM') { 920 } else { 850 }
+    # Either pair of configurations runs the whole suite, on its own engine, but for some 200 cases that are
+    # about the other one alone. Measured on 2027-01-01: 5,819 executed at Release and 5,619 at Release-VM.
+    # That a -VM run is one on Broiler.VM needs no count here: the tests do not compile without it.
+    $floor = 5000
     if ($executed -lt $floor) {
         throw "Executed test count collapsed to $executed under ${Configuration}; expected at least $floor."
     }

@@ -17,9 +17,9 @@ about *being a browser*. The browser is now one embedder among the possible ones
 
 ## Status
 
-**Preview.** The bridge is real and heavily exercised — 1390 passing tests and 22 skipped at
-`Release`, and 1445 passing with 22 skipped at `Release-VM`, which runs that suite plus the cases
-that only compile under it (both measured on 2026-09-24) — but the *named control surface* described in
+**Preview.** The bridge is real and heavily exercised — the same suite runs on either JavaScript
+engine, with 5,819 passing tests at `Release`, on Broiler.JS, and 5,619 at `Release-VM`, on Broiler.VM
+(20 skipped in each, both measured on 2027-01-01) — but the *named control surface* described in
 [docs/html-control.md](https://github.com/Broiler-Platform/Broiler.HtmlBridge/blob/main/docs/html-control.md) is not written yet. Today a host composes
 `DomBridge`, `ScriptEngine` and a layout view itself, which is what
 `Broiler.Browser.Core` does. That document is the plan for closing the gap, feature by
@@ -32,8 +32,20 @@ feature, against what WebView2 and MSHTML actually offer.
 | `Broiler.HtmlBridge.Core` | Shared models with no engine in them: CSP, origins, the microtask queue, navigation requests, the render logger, fetch timing. |
 | `Broiler.HtmlBridge.DomBridgeUtils` | The bridge's static helpers that need no bridge instance: tree, attribute, CSS, layout-geometry and serialization utilities. Sits *below* `Dom`. |
 | `Broiler.HtmlBridge.Dom` | The DOM bridge itself: tree building, the 227 files of DOM/CSSOM/canvas/forms/frames/workers bindings, and the polyfills shipped as embedded JavaScript. |
-| `Broiler.HtmlBridge.Scripting` | `IScriptEngine` and the interactive session: script extraction, module roots, evaluation policy. References `Broiler.JSeal.BroilerJs`. |
-| `Broiler.HtmlBridge.Scripting.Vm` | An `IScriptEngine` on the same profile, selected by the `Debug-VM` / `Release-VM` configurations. References `Broiler.JSeal.Vm`. |
+| `Broiler.HtmlBridge.Scripting.Core` | `IScriptEngine`, the interactive session, and the pipeline that runs a page's scripts and modules. Names no engine. |
+| `Broiler.HtmlBridge.Scripting` | `ScriptEngine`: pages on Broiler.JS. References `Broiler.JSeal.BroilerJs`. |
+| `Broiler.HtmlBridge.Scripting.Vm` | `VmScriptEngine`: pages on Broiler.VM, as machine code where the process can run it. References `Broiler.JSeal.Vm`. |
+
+A host takes the engine it wants, and has nothing of the other in its closure:
+
+```csharp
+IScriptEngine engine = new ScriptEngine(bridges);      // Broiler.HtmlBridge.Scripting
+IScriptEngine engine = new VmScriptEngine(bridges);    // Broiler.HtmlBridge.Scripting.Vm
+```
+
+An application that is compiled by Native AOT needs the second: one that has Broiler.JS in it does not start.
+Broiler.VM also gives each of a page's tasks an end: a script that runs for ever stops the page's scripts
+(`InteractiveSession.ScriptsStopped`), and the document stays.
 
 External engine abstraction contracts and reference providers arrive via the [Broiler.JSeal](https://github.com/Broiler-Platform/Broiler.JSeal) NuGet packages (`Broiler.JSeal`, `Broiler.JSeal.BroilerJs`, `Broiler.JSeal.Vm`).
 
@@ -80,12 +92,12 @@ dotnet build Broiler.HtmlBridge.slnx -c Release
 dotnet test  Broiler.HtmlBridge.slnx -c Release
 ```
 
-Four build types, and the `-VM` pair is not cosmetic — it changes the project graph:
+Four build types, and the `-VM` pair is not cosmetic — it decides which engine the test suite has:
 
 | Configuration | JavaScript engine | Notes |
 | --- | --- | --- |
-| `Debug` / `Release` | Broiler.JS | The default test and scripting configuration. |
-| `Debug-VM` / `Release-VM` | Broiler.VM JavaScript profile | Adds `Scripting.Vm` and the `Broiler.JSeal.Vm` package, defines `BROILER_VM_JS`, and gains the ~120 tests that only exist under it. |
+| `Debug` / `Release` | Broiler.JS | The tests reference `Scripting`. |
+| `Debug-VM` / `Release-VM` | Broiler.VM JavaScript profile | The tests reference `Scripting.Vm` and nothing of Broiler.JS, and `BROILER_VM_JS` is defined. |
 
 Either engine can also be selected without changing configuration:
 `dotnet build … -p:BroilerJavaScriptEngine=Vm`.
@@ -94,20 +106,20 @@ External Broiler components, including both JavaScript engines, are pinned NuGet
 dependencies restored from nuget.org, the only package source `NuGet.config` lists. A
 fresh clone restores anonymously; no feed credentials are needed.
 
-The solution builds all five shipping assemblies in every configuration. The `-VM`
-configurations additionally link the VM provider into the test suite and compile its
-engine-specific cases. This repository has no submodules: every Broiler component outside
+The solution builds all six shipping assemblies in every configuration, and
+`tests/Broiler.HtmlBridge.NativeAot`, an application with a page on Broiler.VM that CI compiles by
+Native AOT and runs. This repository has no submodules: every Broiler component outside
 it arrives as a NuGet package, so no external component checkout is required.
 
 ## Packaging
 
 Every shipping project carries NuGet metadata and `eng/pack.ps1` builds and validates every
-packable project in the solution — five today, the test project setting `IsPackable=false` —
+packable project in the solution — six today, the two under `tests/` setting `IsPackable=false` —
 including symbols, metadata and internal dependency versions.
 
-CI follows Broiler.JS and Broiler.VM: .NET 10 and Node.js 24, Release builds and tests on
-Linux and Windows, preview-version tests, and package artifacts from Windows. HtmlBridge
-also keeps its Linux `Release-VM` run, engine-neutrality guard and test-report artifacts.
+CI follows Broiler.JS and Broiler.VM: .NET 10 and Node.js 24, `Release` and `Release-VM` builds and
+tests on Linux and Windows, preview-version tests, and package artifacts from Windows. HtmlBridge
+also keeps its Native AOT page, engine-neutrality guard and test-report artifacts.
 The coupling guard counts direct engine package references as well as project references.
 
 Packages are published to nuget.org only. `publish.yml` resolves one preview version, calls
