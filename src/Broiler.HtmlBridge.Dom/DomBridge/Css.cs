@@ -59,7 +59,7 @@ public sealed partial class DomBridge
     /// a DOM edit clears it only where its binding calls <see cref="InvalidateStyleScope"/>, or, for an edit to
     /// a sheet's own text, through <see cref="OnStyleSheetSourceMutation"/> — and an edit to the rule list
     /// touches no DOM node, so it reaches neither. <c>getComputedStyle</c> takes <c>display</c> from that memo
-    /// (<see cref="ApplyUserAgentDisplayToComputedStyle"/>), so <c>display</c> kept the value of the first
+    /// (<see cref="ValuesBesideTheCascade"/>), so <c>display</c> kept the value of the first
     /// read; so did every other reader of the memo — <c>clientTop</c>/<c>clientLeft</c>, hit testing,
     /// scrolling, the anchor resolver. It looked fixed whenever a layout pass ran in between, because
     /// rebuilding the geometry snapshot clears the memo on its own.
@@ -381,30 +381,6 @@ public sealed partial class DomBridge
         return candidates;
     }
 
-    // What a computed style is built with, taken from the realm before a script of the page can replace it.
-    private Dom.Features.ProxyBuiltIns? _proxyBuiltIns;
-
-    // The getComputedStyle result object is built by the StyleDeclarationBinding
-    // feature module; the bridge still produces the engine-cascaded computed map here. The name keeps
-    // saying "object" because that is what it builds — the JSEAL handle is over the realm's own object,
-    // and both host contracts that reach this (IComputedStyleHost, ISubWindowHost) name it that way.
-    private JsValue BuildComputedStyleObject(DomElement? element, string? pseudoElement = null)
-    {
-        // getComputedStyle(e, null) asks for the style of the element itself, and comes here with the text "null".
-        pseudoElement = CssStyleEngine.NormalizePseudoElement(pseudoElement);
-        var map = BuildComputedStyleMap(element, pseudoElement);
-        // `overlay` (CSS Position 4) is UA-controlled — it is not in the author cascade, so the
-        // engine map never carries it. Surface its computed value for getComputedStyle here (in the map itself,
-        // which is made for this call). Pseudo-elements never enter the top layer.
-        if (element != null && pseudoElement == null)
-        {
-            map["overlay"] = ComputeOverlayValue(element);
-            ApplyUserAgentDefaultsToComputedStyle(element, map);
-        }
-
-        return Dom.Features.StyleDeclarationBinding.BuildComputedDeclaration(Realm, _proxyBuiltIns!, map);
-    }
-
     private Dictionary<string, string> BuildComputedStyleMap(DomElement? element, string? pseudoElement = null)
     {
         // getComputedStyle() resolves through the shared Broiler.CSS.Dom.CssStyleEngine
@@ -552,14 +528,15 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Puts the user-agent stylesheet's <c>display</c> into a <c>getComputedStyle</c> map, the
+    /// What <c>getComputedStyle</c> has for some properties of <paramref name="element"/> instead of what is in its
+    /// <paramref name="style"/>, which is the engine's: <c>overlay</c>, the <c>display</c> of the user-agent stylesheet, the
     /// <c>direction</c> the element has from its <c>dir</c> attribute or from what it is in
     /// (<see cref="IsRightToLeft"/>), its <c>overflow</c> (<see cref="UsedOverflowOf"/>) and the limits of the size
     /// of a modal dialog.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <see cref="DomBridgeUtils.ApplyUserAgentDisplayDefaults"/> cannot be called on this map directly: it seeds
+    /// <see cref="DomBridgeUtils.ApplyUserAgentDisplayDefaults"/> cannot be called on the style directly: it seeds
     /// only an <em>absent</em> <c>display</c>, and the engine's <c>GetComputedStyle</c> backfills
     /// initial values, so the key is always present — holding <c>inline</c>, the CSS initial value,
     /// for every element the UA sheet styles and no author rule touches. Nothing the UA sheet said
@@ -578,20 +555,26 @@ public sealed partial class DomBridge
     /// </para>
     /// <para>
     /// <b>Scripts look for the box that scrolls an element by <c>overflow-x</c> and <c>overflow-y</c></b>, and went past
-    /// it. The engine's map knows of no modal dialog, popover, text area, list box or table, and that of Broiler.CSS
+    /// it. The engine's style knows of no modal dialog, popover, text area, list box or table, and that of Broiler.CSS
     /// 0.1.0-preview.20 has <c>visible</c> on both axes of a box with <c>overflow: auto</c>. They are answered with
     /// what the box does, by all five names.
     /// </para>
     /// </remarks>
-    private void ApplyUserAgentDefaultsToComputedStyle(DomElement element, Dictionary<string, string> map)
+    private Dictionary<string, string> ValuesBesideTheCascade(DomElement element, CssComputedStyle style)
     {
-        map["direction"] = IsRightToLeft(element) ? "rtl" : "ltr";
+        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            // `overlay` (CSS Position 4) is UA-controlled: it is not in the author cascade. Pseudo-elements, which do not
+            // come here, never enter the top layer.
+            ["overlay"] = ComputeOverlayValue(element),
+            ["direction"] = IsRightToLeft(element) ? "rtl" : "ltr",
+        };
 
         var computedProps = GetComputedProps(element);
         if (computedProps.TryGetValue("display", out var display)
             && !string.IsNullOrWhiteSpace(display))
         {
-            map["display"] = display;
+            values["display"] = display;
         }
 
         if (UserAgentPropertyDefaultsOf(element) is { } defaults)
@@ -601,13 +584,14 @@ public sealed partial class DomBridge
                 if (computedProps.TryGetValue(prop, out var defaultVal) &&
                     !string.IsNullOrWhiteSpace(defaultVal))
                 {
-                    map[prop] = defaultVal;
+                    values[prop] = defaultVal;
                 }
             }
         }
 
+        var isVertical = CssWritingMode.IsVertical(ValueOf("writing-mode"));
         var (overflowX, overflowY) = UsedOverflowOf(element, computedProps);
-        map["overflow"] = OverflowOfBoth(overflowX, overflowY);
+        values["overflow"] = OverflowOfBoth(overflowX, overflowY);
         SetOnAxes("overflow-x", overflowX, "overflow-y", overflowY, "overflow-inline", "overflow-block");
 
         // dialog:modal { max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em) }
@@ -615,18 +599,21 @@ public sealed partial class DomBridge
         {
             var limit = FormattableString.Invariant($"calc(100% - {6 + 2 * ResolveFontSizeForElement(element):G6}px)");
             SetOnAxes(
-                "max-width", computedProps.ContainsKey("max-width") ? map["max-width"] : limit,
-                "max-height", computedProps.ContainsKey("max-height") ? map["max-height"] : limit,
+                "max-width", computedProps.ContainsKey("max-width") ? ValueOf("max-width") : limit,
+                "max-height", computedProps.ContainsKey("max-height") ? ValueOf("max-height") : limit,
                 "max-inline-size", "max-block-size");
         }
 
+        return values;
+
+        string ValueOf(string property) => values.GetValueOrDefault(property) ?? style.GetPropertyValue(property);
+
         void SetOnAxes(string x, string valueX, string y, string valueY, string inline, string block)
         {
-            var isVertical = CssWritingMode.IsVertical(map.GetValueOrDefault("writing-mode"));
-            map[x] = valueX;
-            map[y] = valueY;
-            map[inline] = isVertical ? valueY : valueX;
-            map[block] = isVertical ? valueX : valueY;
+            values[x] = valueX;
+            values[y] = valueY;
+            values[inline] = isVertical ? valueY : valueX;
+            values[block] = isVertical ? valueX : valueY;
         }
     }
 

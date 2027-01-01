@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using Broiler.CSS;
 using Broiler.Dom;
 using Broiler.HtmlBridge.Dom;
 using Broiler.HtmlBridge.Dom.Features;
@@ -536,6 +537,9 @@ public sealed partial class DomBridge : Dom.Features.IComputedStyleHost
 
     JsValue Dom.Features.IComputedStyleHost.BuildComputedStyle(DomElement? element, string? pseudoElement)
         => BuildComputedStyleObject(element, pseudoElement);
+
+    string Dom.Features.IComputedStyleHost.GetComputedValue(DomElement element, string property)
+        => CssPriority.Strip(GetSyncedScopedEngine(element).GetComputedStyle(element).GetPropertyValue(property));
 }
 
 // Explicit IInlineStyleHost implementation for StyleDeclarationBinding's inline (element.style)

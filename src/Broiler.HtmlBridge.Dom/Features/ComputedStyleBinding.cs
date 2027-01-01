@@ -7,7 +7,7 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// The computed-style reads, co-located as an HtmlBridge feature module: the CSSOM entry point
 /// <c>window.getComputedStyle(element, pseudoElement?)</c> (which resolves an element's used-value style
 /// declaration), and the <c>&lt;img&gt;.width</c>/<c>&lt;img&gt;.height</c> IDL getters, which report the
-/// element's used (rendered) dimension by reading it out of the same computed-style object, falling back to
+/// element's used (rendered) dimension by reading it out of its computed style, falling back to
 /// the content attribute and then the intrinsic image size (or <c>0</c> before decoding). Both reach the used-value engine through the narrow
 /// <see cref="IComputedStyleHost"/> contract; the content-attribute fallback and CSS-length parse use the
 /// bridge's neutral <c>internal static</c> <c>TryGetAttribute</c>/<c>ParseCssLengthToPixels</c> helpers
@@ -67,20 +67,14 @@ internal static class ComputedStyleBinding
     /// </remarks>
     internal static JsValue GetUsedDimension(IComputedStyleHost host, string? dimName, DomElement element, double intrinsic = 0)
     {
-        // First check computed style for this element.
-        var computed = host.BuildComputedStyle(element, null);
-        var csVal = host.Realm.GetProperty(computed, dimName!);
-        if (!csVal.IsMissing && !csVal.IsNull && !csVal.IsUndefined)
+        // First check computed style for this element. Not by the object that a script gets: that has no style for an
+        // image outside the page, where most are loaded.
+        var cssStr = host.GetComputedValue(element, dimName!);
+        if (!string.IsNullOrEmpty(cssStr))
         {
-            // The realm's ToString, not the handle's: this is the observable ECMAScript coercion, and a
-            // computed value is a string the declaration produced rather than one this module minted.
-            var cssStr = host.Realm.ToJsString(csVal);
-            if (!string.IsNullOrEmpty(cssStr))
-            {
-                var px = DomBridgeUtils.ParseCssLengthToPixels(cssStr);
-                if (double.IsFinite(px))
-                    return JsValue.Number(px);
-            }
+            var px = DomBridgeUtils.ParseCssLengthToPixels(cssStr);
+            if (double.IsFinite(px))
+                return JsValue.Number(px);
         }
 
         // Fallback: HTML attribute. Read through the shared scalar helper, which fixes the culture

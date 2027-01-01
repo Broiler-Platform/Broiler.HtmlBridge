@@ -133,7 +133,7 @@ internal interface ISubWindowHost : IRealmHost, ISubDocumentFactoryHost
     /// <summary>The DOM element a JS object wraps, or <c>null</c> (for <c>getComputedStyle</c>).</summary>
     DomElement? FindElement(JsValue wrapper);
 
-    /// <summary>Builds the read-only computed-style JS object for an element (sub-window
+    /// <summary>Builds the read-only and live computed-style JS object for an element (sub-window
     /// <c>getComputedStyle</c>), resolving the sub-document's own stylesheets.</summary>
     JsValue BuildComputedStyleObject(DomElement? element, string? pseudoElement);
 
