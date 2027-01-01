@@ -98,9 +98,10 @@ public sealed partial class ScriptEngine : PageScriptEngine
     /// engine resumes continuations on the thread pool, concurrently with this thread.
     /// </summary>
     /// <remarks>
-    /// An interactive session's later steps run on the caller's thread, which installs nothing — that
-    /// path drains explicitly between steps, so a reaction that lands on the pool there is the
-    /// caller's own pacing rather than a race against a render.
+    /// An interactive session's later steps run on the caller's thread, which installs nothing. A
+    /// reaction queued there while no script runs goes to the context the realm was built with, so that
+    /// has to be this one too, which the session drains, and not the thread pool: a plain context takes
+    /// it from here, and a module context is given it (<see cref="ContextPage"/>).
     /// </remarks>
     internal override IDisposable EnterPage() => MicroTaskSynchronizationContext.Install(MicroTasks);
 
