@@ -68,7 +68,7 @@ internal static partial class StyleDeclarationBinding
         if (!DomBridgeUtils.IsAcceptableInlineValue(property, value))
             return false;
 
-        host.InlineStyle(element)[property] = value;
+        host.InlineStyle(element)[property] = DomBridgeUtils.WithKeywordsInLowerCase(property, value);
         host.MarkInlineStylePropSetByJs(element, property);
         return true;
     }

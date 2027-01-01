@@ -41,7 +41,7 @@ public static partial class DomBridgeUtils
         var declarations = new CssParser().ParseDeclarations(text);
         foreach (var declaration in declarations.Declarations)
         {
-            var value = declaration.Value.Text;
+            var value = WithKeywordsInLowerCase(declaration.Name, declaration.Value.Text);
             if (declaration.Important)
                 value += " !important";
             result[declaration.Name] = value;

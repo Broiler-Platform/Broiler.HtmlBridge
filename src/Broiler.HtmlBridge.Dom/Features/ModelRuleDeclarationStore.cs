@@ -26,7 +26,8 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// property the rule does not declare, leaves the rule, the sheet's mutated flag and computed style alone.
 /// That matters beyond saving work: the first commit switches the sheet the renderer is handed from the
 /// author's text to the model serialized (<c>DomBridge.GetStyleElementCssText</c>), and a page that only
-/// ever wrote what was already there should keep rendering its own text.
+/// ever wrote what was already there should keep rendering its own text. A page reads <c>block</c> where the
+/// sheet has <c>BLOCK</c>, so the case of a keyword makes no edit.
 /// </para>
 /// <para>
 /// <b>A value must be one declaration.</b> Before writes reached the sheet a value was never parsed again;
@@ -145,11 +146,18 @@ internal sealed class ModelRuleDeclarationStore(StyleSheetRuleModel model, CssSt
         for (var i = 0; i < current.Count; i++)
         {
             if (!string.Equals(current[i].Name, edited[i].Name, StringComparison.Ordinal) ||
-                !string.Equals(current[i].Value.Text, edited[i].Value.Text, StringComparison.Ordinal) ||
+                !SameText(current[i], edited[i]) ||
                 current[i].Important != edited[i].Important)
                 return false;
         }
 
         return true;
+
+        static bool SameText(CssDeclaration a, CssDeclaration b) =>
+            string.Equals(a.Value.Text, b.Value.Text, StringComparison.Ordinal) ||
+            string.Equals(
+                DomBridgeUtils.WithKeywordsInLowerCase(a.Name, a.Value.Text),
+                DomBridgeUtils.WithKeywordsInLowerCase(b.Name, b.Value.Text),
+                StringComparison.Ordinal);
     }
 }

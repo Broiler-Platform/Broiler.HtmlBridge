@@ -40,7 +40,8 @@ public static partial class DomBridgeUtils
 
             if (CssDeclarationValidator.IsAcceptableDeclarationValue(prop, rawValue))
             {
-                var val = declaration.Important ? rawValue + " !important" : rawValue;
+                var lowered = WithKeywordsInLowerCase(prop, rawValue);
+                var val = declaration.Important ? lowered + " !important" : lowered;
                 result[prop] = val;
                 // Map vendor-prefixed property to unprefixed equivalent.
                 var unprefixed = CssPropertyNames.StripVendorPrefix(prop);
@@ -70,6 +71,28 @@ public static partial class DomBridgeUtils
     /// </summary>
     internal static bool IsAcceptableInlineValue(string property, string value) =>
         CssDeclarationValidator.IsAcceptableDeclarationValue(property, CssPriority.Strip(value));
+
+    /// <summary>What every property takes, a custom one too. The grammar of a property does not have them.</summary>
+    private static readonly string[] CssWideKeywords = ["inherit", "initial", "unset", "revert", "revert-layer"];
+
+    /// <summary>
+    /// <paramref name="value"/>, which is one that <paramref name="property"/> takes, as a script reads it: with its
+    /// keywords in lower case (CSSOM §6.7.2). Names that a page has chosen, strings and addresses stay as they are written.
+    /// The value may carry a trailing <c>!important</c>.
+    /// </summary>
+    internal static string WithKeywordsInLowerCase(string property, string value)
+    {
+        if (CssPriority.Parse(value) is { Length: > 0 } priority)
+            return CssPriority.Apply(WithKeywordsInLowerCase(property, CssPriority.Strip(value)), priority);
+
+        foreach (var keyword in CssWideKeywords)
+        {
+            if (System.Text.Ascii.EqualsIgnoreCase(value.AsSpan().Trim(), keyword))
+                return keyword;
+        }
+
+        return CssPropertyGrammar.LowerKeywords(property, value);
+    }
 }
 
 public static partial class DomBridgeUtils
