@@ -17,7 +17,10 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// </remarks>
 internal abstract class RuleDeclarationStore
 {
-    /// <summary>The declared properties, keyed case-insensitively, each value carrying its priority suffix.</summary>
+    /// <summary>
+    /// The declared properties, keyed case-insensitively, each value with its keywords in lower case
+    /// (<see cref="DomBridgeUtils.WithKeywordsInLowerCase"/>) and carrying its priority suffix.
+    /// </summary>
     public abstract IReadOnlyDictionary<string, string> Declared { get; }
 
     /// <summary>Sets <paramref name="property"/> to <paramref name="value"/>; <see langword="false"/> when refused.</summary>
@@ -53,7 +56,7 @@ internal sealed class MapRuleDeclarationStore(Dictionary<string, string> map) : 
     /// <inheritdoc />
     public override bool Set(string property, string value)
     {
-        map[property] = value;
+        map[property] = DomBridgeUtils.WithKeywordsInLowerCase(property, value);
         return true;
     }
 

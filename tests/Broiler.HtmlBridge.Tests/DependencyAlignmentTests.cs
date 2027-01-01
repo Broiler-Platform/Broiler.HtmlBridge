@@ -884,25 +884,37 @@ public class DependencyAlignmentAnimationSelectorTests
         Assert.Equal(expected, BakedBy(selector));
 
     /// <summary>
+    /// A keyword of the <c>animation</c> is the same in any case. In capitals it was not known: <c>LINEAR</c> behind the name
+    /// left the timing at <c>ease</c>, and in front of it was taken for the name. A name is another one in another case.
+    /// </summary>
+    [Theory]
+    [InlineData("grow 10s LINEAR -5s", "first (1)")]
+    [InlineData("LINEAR grow 10s -5s", "first (1)")]
+    [InlineData("BOTH grow 10s linear -5s", "first (1)")]
+    [InlineData("GROW 10s linear -5s", " (0)")]
+    public void AKeywordOfTheAnimationIsTheSameInAnyCase(string animation, string expected) =>
+        Assert.Equal(expected, BakedBy("#first", animation));
+
+    /// <summary>
     /// The elements <paramref name="selector"/> ends up animating: the ones whose serialized tag
     /// carries the bake, and — in parentheses, so an animation applied document-wide is visible
     /// even on the elements with no <c>id</c> to name — how many elements carry it in all.
     /// </summary>
-    private static string BakedBy(string selector)
+    private static string BakedBy(string selector, string animation = "grow 10s linear -5s")
     {
-        var html = SerializeAfterAnimationSnapshot(PageHtml(selector));
+        var html = SerializeAfterAnimationSnapshot(PageHtml(selector, animation));
         var matched = Ids.Where(id => TagOf(html, id).Contains(Baked, StringComparison.Ordinal));
         return $"{string.Join(",", matched)} ({Occurrences(html, Baked)})";
     }
 
     /// <summary>
-    /// A document whose one style rule declares an animation on <paramref name="selector"/>, half
+    /// A document whose one style rule declares <paramref name="animation"/> on <paramref name="selector"/>, half
     /// of whose ten seconds have already elapsed when the snapshot is taken (the negative delay).
     /// </summary>
-    private static string PageHtml(string selector) =>
+    private static string PageHtml(string selector, string animation) =>
         "<!DOCTYPE html><html id=\"root\"><head><title>t</title><style>" +
         "@keyframes grow { from { width: 0px } to { width: 100px } } " +
-        selector + " { animation: grow 10s linear -5s }" +
+        selector + " { animation: " + animation + " }" +
         "</style></head><body id=\"page\">" +
         "<div id=\"outer\"><p id=\"first\" class=\"a b\" data-x=\"1\">one</p><p id=\"second\">two</p></div>" +
         "<input id=\"ro\" readonly>" +
