@@ -63,6 +63,11 @@
     <ThreadPoolMinThreads>64</ThreadPoolMinThreads>
   </PropertyGroup>
 
+  <!-- The library as its package has it, for ChartJsTests; see THIRD_PARTY_NOTICES.md. -->
+  <ItemGroup>
+    <EmbeddedResource Include="ThirdParty\chart.js\chart.umd.js" LogicalName="chart.umd.js" />
+  </ItemGroup>
+
   <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>

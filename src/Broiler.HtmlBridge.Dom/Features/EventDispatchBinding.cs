@@ -327,23 +327,29 @@ internal sealed class EventDispatchBinding(IEventDispatchHost host)
 
     /// <summary>
     /// Fires <paramref name="window"/>'s listeners for the given event type -- its capture listeners
-    /// before the path's, and the rest, and its <c>on…</c> handler, after it.
+    /// before the path's, and the rest, and its <c>on…</c> handler, after it. The handler comes after the
+    /// listeners, or where it has a place among them (<see cref="EventListenerRegistration.IsHandlerPlace"/>).
     /// </summary>
     private void FireWindowListeners(JsValue window, string eventType, JsValue evt,
         bool capturePhase, ref bool immediateStopped, ref bool currentListenerPassive, ref bool prevented)
     {
-        if (_host.WindowListeners(window, eventType) is { } listeners)
-        {
-            EventListenerBinding.InvokeListeners(listeners,
-                listener => DomBridgeUtils.InvokeEventListener(_host.Realm, listener, evt, "DomBridge.window.dispatchEvent"),
-                ref immediateStopped, ref currentListenerPassive, capturePhase);
-        }
+        var listeners = _host.WindowListeners(window, eventType) ?? [];
+        var snapshot = listeners.ToArray();
+        var place = capturePhase ? -1 : Array.FindIndex(snapshot, static registration => registration.IsHandlerPlace);
+        var beforeHandler = place < 0 ? snapshot.Length : place;
+        Action<JsValue> invoke = listener => DomBridgeUtils.InvokeEventListener(_host.Realm, listener, evt, "DomBridge.window.dispatchEvent");
+
+        EventListenerBinding.InvokeListeners(
+            listeners, snapshot.AsSpan(0, beforeHandler), invoke, ref immediateStopped, ref currentListenerPassive, capturePhase);
 
         if (!immediateStopped && !capturePhase)
         {
             var handler = _host.WindowEventHandler(window, "on" + eventType);
             FireInlineHandler(handler.IsFunction ? handler : JsValue.Missing, evt, EventListenerBinding.IsPassiveByDefault(eventType, target: null), ref currentListenerPassive, ref prevented);
         }
+
+        EventListenerBinding.InvokeListeners(
+            listeners, snapshot.AsSpan(beforeHandler), invoke, ref immediateStopped, ref currentListenerPassive, capturePhase);
     }
 
     /// <summary>

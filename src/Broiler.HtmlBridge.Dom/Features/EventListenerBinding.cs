@@ -156,13 +156,19 @@ internal static class EventListenerBinding
     /// </param>
     internal static void InvokeListeners(
         List<EventListenerRegistration> listeners, Action<JsValue> invoke,
+        ref bool immediateStopped, ref bool currentListenerPassive, bool? capturePhase = null) =>
+        InvokeListeners(listeners, listeners.ToArray(), invoke, ref immediateStopped, ref currentListenerPassive, capturePhase);
+
+    /// <summary>As the other, for a <paramref name="snapshot"/> of <paramref name="listeners"/>, or a part of one, that the caller took.</summary>
+    internal static void InvokeListeners(
+        List<EventListenerRegistration> listeners, ReadOnlySpan<EventListenerRegistration> snapshot, Action<JsValue> invoke,
         ref bool immediateStopped, ref bool currentListenerPassive, bool? capturePhase = null)
     {
-        foreach (var registration in listeners.ToArray())
+        foreach (var registration in snapshot)
         {
             if (immediateStopped)
                 break;
-            if (registration.Removed ||
+            if (registration.Removed || registration.IsHandlerPlace ||
                 (capturePhase.HasValue && registration.Capture != capturePhase.Value))
                 continue;
 

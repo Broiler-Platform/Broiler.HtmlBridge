@@ -15,6 +15,12 @@ internal sealed class EventListenerRegistration(JsValue listener, bool capture, 
     public bool Once { get; } = once;
     public bool Passive { get; } = passive;
     public bool Removed { get; set; }
+
+    /// <summary>
+    /// Whether this is no listener but the place of the target's <c>on…</c> handler among them. Without one the handler
+    /// comes after them all.
+    /// </summary>
+    public bool IsHandlerPlace { get; init; }
 }
 
 /// <summary>

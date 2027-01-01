@@ -1,7 +1,9 @@
 using System.Runtime.CompilerServices;
 using Broiler.Dom;
+using Broiler.HtmlBridge.Dom.Runtime;
 using Broiler.HtmlBridge.Logging;
 using Broiler.JSeal;
+using static Broiler.HtmlBridge.DomBridgeUtils;
 
 namespace Broiler.HtmlBridge;
 
@@ -23,6 +25,10 @@ namespace Broiler.HtmlBridge;
 /// <c>load</c>, whose target is the document, and its <c>onload</c>. The page's frame element gets
 /// <c>load</c> next (<see cref="FireSubDocumentOnload"/>), and the frame's window gets <c>pageshow</c>
 /// last. Each runs as the frame's script.
+/// </para>
+/// <para>
+/// <b>The <c>onload</c> of its <c>&lt;body&gt;</c> never ran.</b> It was kept as a handler of the body, and nothing fires
+/// <c>load</c> there. It is the window's (<see cref="InstallFrameBodyLoadHandler"/>).
 /// </para>
 /// <para>
 /// <b>A script can end it before that</b>, by sending the frame elsewhere or taking it out of the page while
@@ -119,6 +125,34 @@ public sealed partial class DomBridge
 
         load.ReadyState = "complete";
         TellFrame(container, _ => DispatchFrameDocumentEvent(document, FrameLoadEvent("readystatechange", bubbles: false)));
+    }
+
+    /// <summary>
+    /// Makes the <c>onload</c> of a frame document's <c>&lt;body&gt;</c> the handler of the frame's window, when the document
+    /// gets to that tag: after the scripts before it and before those in it.
+    /// </summary>
+    /// <remarks>
+    /// In Chromium (measured) the handler takes the place of one that a script in the head set, a script in the body finds it
+    /// as <c>window.onload</c> and can set another, and it runs before the listeners added after it: a page that starts from
+    /// its <c>&lt;body onload&gt;</c> has started by the time they run.
+    /// </remarks>
+    private void InstallFrameBodyLoadHandler(DomElement container, DomDocument document)
+    {
+        if (document.Body is not { } body || !IsWindowReflectingBodyHandler(body, "load") ||
+            !TryGetNsAttribute(body, null, "onload", out _, out var code) || string.IsNullOrEmpty(code) ||
+            HasFrameDocumentLoadEnded(container, document))
+        {
+            return;
+        }
+
+        CompileInlineEventAttribute(body, "onload", code);
+        if (!WindowReflectedHandler(body, "load").IsObject || !_browsingContexts.TryGetSubWindow(container, out var window))
+            return;
+
+        var byType = _eventTargets.TargetListenersForAdd(window);
+        if (!byType.TryGetValue("load", out var listeners))
+            byType["load"] = listeners = [];
+        listeners.Add(new EventListenerRegistration(JsValue.Missing, capture: false) { IsHandlerPlace = true });
     }
 
     /// <summary>
