@@ -283,7 +283,14 @@ public sealed partial class DomBridge
 
         BakedInlineStyle(element).Remove("animation");
         BakedInlineStyle(element).Remove("animation-delay");
-        BakedInlineStyle(element).Remove("animation-name");
+
+        // A renderer draws the animation of a style sheet by itself, by the time since the page was shown. Where a script has
+        // looked at the time there is another one that only the bridge knows, and it must not be drawn again.
+        if (AnimationStateFor(element).IsSeenByScript)
+            BakedInlineStyle(element)["animation-name"] = "none";
+        else
+            BakedInlineStyle(element).Remove("animation-name");
+
         BakedInlineStyle(element).Remove("animation-duration");
         BakedInlineStyle(element).Remove("animation-timing-function");
     }
