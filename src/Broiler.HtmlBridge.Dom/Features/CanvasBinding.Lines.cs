@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Broiler.JSeal;
 
 namespace Broiler.HtmlBridge.Dom.Features;
@@ -10,6 +11,9 @@ internal static partial class CanvasBinding
 {
     /// <summary>The most items that a list of lengths or radii can have here.</summary>
     private const int MaxItems = 1_000_000;
+
+    /// <summary>The function of each realm that answers the items of what can be iterated over. Kept, as a realm may keep every script it evaluates.</summary>
+    private static readonly ConditionalWeakTable<IJsRealm, StrongBox<JsValue>> SpreadFunctions = [];
 
     private static void InstallLines(IJsRealm realm, JsValue ctx, CanvasRenderingContext2D state)
     {
@@ -68,13 +72,13 @@ internal static partial class CanvasBinding
 
         if (!value.IsArray)
         {
-            var spread = realm.EvaluateHostScript("""
+            var spread = SpreadFunctions.GetValue(realm, static realm => new StrongBox<JsValue>(realm.EvaluateHostScript("""
                 (function (value) {
                     var iterator = value[Symbol.iterator];
                     return iterator === undefined || iterator === null ? null : [...value];
                 })
-                """, "broiler:canvas-items");
-            value = realm.Invoke(spread, JsValue.Undefined, [value]);
+                """, "broiler:canvas-items")));
+            value = realm.Invoke(spread.Value, JsValue.Undefined, [value]);
             if (!value.IsArray)
                 return null;
         }

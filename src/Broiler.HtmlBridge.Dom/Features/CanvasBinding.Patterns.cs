@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Broiler.Graphics.Geometry;
 using Broiler.JSeal;
 
@@ -5,6 +6,9 @@ namespace Broiler.HtmlBridge.Dom.Features;
 
 internal static partial class CanvasBinding
 {
+    /// <summary>The function of each realm that says of a pattern what it is (<see cref="SpreadFunctions"/> says why it is kept).</summary>
+    private static readonly ConditionalWeakTable<IJsRealm, StrongBox<JsValue>> PatternTagFunctions = [];
+
     /// <summary>
     /// <c>createPattern(image, repetition)</c>: null for an image that has not loaded. The pixels are those of now, whatever
     /// is drawn on a canvas later.
@@ -41,12 +45,12 @@ internal static partial class CanvasBinding
         });
 
         // Chart.js tells a pattern from a color by what its toString says.
-        var name = realm.EvaluateHostScript("""
+        var tag = PatternTagFunctions.GetValue(realm, static realm => new StrongBox<JsValue>(realm.EvaluateHostScript("""
             (function (pattern) {
                 Object.defineProperty(pattern, Symbol.toStringTag, { value: 'CanvasPattern', configurable: true });
             })
-            """, "broiler:canvas-pattern");
-        realm.Invoke(name, JsValue.Undefined, [pattern]);
+            """, "broiler:canvas-pattern")));
+        realm.Invoke(tag.Value, JsValue.Undefined, [pattern]);
         return pattern;
     }
 }
