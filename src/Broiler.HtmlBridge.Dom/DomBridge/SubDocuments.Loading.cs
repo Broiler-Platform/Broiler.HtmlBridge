@@ -204,13 +204,11 @@ public sealed partial class DomBridge
     /// </summary>
     /// <param name="containerElement">The frame.</param>
     /// <param name="scripts">The text of its document's script elements, in document order.</param>
-    /// <param name="policies">
-    /// The Content-Security-Policies enforced for this sub-document: the first one its own markup
-    /// declares, plus the one delivered to it — its embedder's when the frame has a local scheme and inherits
-    /// it, or its response header's when it came off the network. Each script runs only if all of
-    /// them admit it.
-    /// </param>
     /// <remarks>
+    /// <para>
+    /// Each script runs only if all of the Content-Security-Policies that bind the document admit it
+    /// (<see cref="PoliciesOf"/>).
+    /// </para>
     /// <para>
     /// <b>They ran as the page's.</b> The document's builder ran them, before the frame had a window or a
     /// request context, and so with the page's <c>document</c>, <c>location</c>, storage and cookies: an XHTML
@@ -226,12 +224,12 @@ public sealed partial class DomBridge
     /// control the test would pass on a path where scripts never run.
     /// </para>
     /// </remarks>
-    private void ExecuteXmlSubDocumentScripts(DomElement containerElement, IReadOnlyList<string> scripts, ContentSecurityPolicySet policies)
+    private void ExecuteXmlSubDocumentScripts(DomElement containerElement, IReadOnlyList<string> scripts)
     {
         if (_realm is null || GetContentDocument(containerElement) is not { } frameDocument)
             return;
 
-        SetFrameScriptPolicies(frameDocument, policies);
+        var policies = PoliciesOf(frameDocument);
 
         // An XML sub-document's scripts are inline by construction -- the caller takes an
         // element's text and never a src -- so the inline directive is the one that decides.

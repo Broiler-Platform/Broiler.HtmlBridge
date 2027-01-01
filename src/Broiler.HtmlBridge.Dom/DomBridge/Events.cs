@@ -233,12 +233,9 @@ public sealed partial class DomBridge
         var eventName = AsciiToLower(attrName[2..]);
         var windowsHandler = IsWindowReflectingBodyHandler(element, eventName);
         if (!IsEventHandlerName(eventName)) return;
-        if (Csp != null && !Csp.AllowsInlineEventHandler(code) || RunsNoScript(element))
-        {
-            if (!windowsHandler)
-                GetInlineEventHandlers(element).Remove(eventName);
-            return;
-        }
+
+        // The handler that was there stays, a script's or an earlier value's (Chromium, measured).
+        if (!AllowsInlineEventHandler(element, code, used: windowsHandler)) return;
 
         try
         {
@@ -269,7 +266,10 @@ public sealed partial class DomBridge
             if (fn.IsFunction && windowsHandler)
                 SetPageWindowHandler("on" + eventName, fn);
             else if (fn.IsFunction)
+            {
                 SetInlineEventHandler(element, eventName, fn, passive: false);
+                (InlineStyleStateFor(element).UnusedEventHandlers ??= new(StringComparer.OrdinalIgnoreCase))[eventName] = code;
+            }
         }
         catch (Exception ex)
         {
@@ -361,10 +361,59 @@ public sealed partial class DomBridge
     {
         var state = InlineStyleStateFor(node);
         state.InlineEventHandlers[eventName] = handler;
+        state.UnusedEventHandlers?.Remove(eventName);
         if (passive)
             (state.PassiveEventHandlers ??= new(StringComparer.OrdinalIgnoreCase)).Add(eventName);
         else
             state.PassiveEventHandlers?.Remove(eventName);
+    }
+
+    /// <summary>
+    /// The <c>on<paramref name="eventName"/></c> handler of <paramref name="node"/>, which something is about to run or read, or
+    /// missing. One that its attribute gave goes for good if it may not run where the node is by now.
+    /// </summary>
+    private JsValue InlineEventHandlerOf(DomNode node, string eventName)
+    {
+        var state = InlineStyleStateFor(node);
+        if (!state.InlineEventHandlers.TryGetValue(eventName, out var handler))
+            return JsValue.Missing;
+
+        if (state.UnusedEventHandlers is { } unused && unused.Remove(eventName, out var code) &&
+            node is DomElement element && !AllowsInlineEventHandler(element, code, used: true))
+        {
+            state.InlineEventHandlers.Remove(eventName);
+            return JsValue.Missing;
+        }
+
+        return handler;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="code"/> in an <c>on…</c> attribute may be the handler of <paramref name="element"/>, by the document
+    /// that it is in.
+    /// </summary>
+    /// <param name="element">The element with the attribute.</param>
+    /// <param name="code">The attribute's value.</param>
+    /// <param name="used">Whether something runs or reads the handler, rather than gives the element its attribute.</param>
+    /// <remarks>
+    /// <para>
+    /// <b>The page's policy judged them all.</b> So the handlers of a frame ran that its own policy forbids, and those of a
+    /// document from the network did not when the page's forbade them, which does not bind such a document.
+    /// </para>
+    /// <para>
+    /// Chromium asks when the attribute is set and again when the handler is first used, and never after that (measured with
+    /// elements that go from one document to another). A document without a window, which a script made,
+    /// runs none, but an element keeps the attribute's handler until it is in one that does. One that its frame has replaced
+    /// gives none at all.
+    /// </para>
+    /// </remarks>
+    private bool AllowsInlineEventHandler(DomElement element, string code, bool used)
+    {
+        var document = GetOwningDocument(element);
+        if (!ReferenceEquals(document, _document) && GetFrameForContentDocument(document) is null)
+            return !used && !_replacedDocumentContexts.TryGetValue(document, out _);
+
+        return !RunsNoScript(element) && PoliciesOf(document).Policies.All(policy => policy.AllowsInlineEventHandler(code));
     }
 
     /// <summary>

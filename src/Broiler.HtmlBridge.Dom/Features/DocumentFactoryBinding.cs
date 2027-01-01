@@ -93,8 +93,8 @@ internal static class DocumentFactoryBinding
     /// <c>document.importNode(node, deep)</c> — a copy of argument zero owned by this document.
     /// <c>deep</c> defaults to <see langword="false"/>, so a bare <c>importNode(node)</c> copies the
     /// node alone; the idiom that matters, <c>importNode(template.content, true)</c>, copies the whole
-    /// stamped subtree. Every node this bridge mints already belongs to the one document, so importing
-    /// is exactly a clone — there is no adoption step to perform.
+    /// stamped subtree. A clone belongs to the document of its original, which can be a frame's, so the copy is
+    /// adopted: its event handlers go by the policy of its document.
     /// </summary>
     public static JsValue ImportNode(IDocumentFactoryHost host, in JsCall call)
     {
@@ -106,7 +106,7 @@ internal static class DocumentFactoryBinding
             throw call.Realm.DomError("TypeError", "importNode was passed something that is not a node.");
 
         bool deep = call[1].AsBoolean;
-        return host.WrapNode(host.CloneDomNode(node, deep));
+        return host.WrapNode(host.AdoptNode(host.CloneDomNode(node, deep)));
     }
 
     public static JsValue CreateElementNS(IDocumentFactoryHost host, in JsCall call)
