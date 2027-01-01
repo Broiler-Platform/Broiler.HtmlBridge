@@ -5,7 +5,7 @@
     <RootNamespace>Broiler.HtmlBridge</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Description>JavaScript execution engine integration for HtmlBridge.</Description>
+    <Description>HtmlBridge's script engine on Broiler.JS: ScriptEngine, which runs a page's scripts and its ES modules.</Description>
   </PropertyGroup>
 
   <ItemGroup>
@@ -18,22 +18,21 @@
     <InternalsVisibleTo Include="Broiler.Wpt.Tests" />
   </ItemGroup>
 
+  <!--
+    BROILER.JS LIVES HERE AND NOWHERE ELSE: the JSEAL provider over it, and the module loader whose hooks
+    BridgeModuleContext overrides. This is the assembly that builds the JSContext, so it is the one place that knows
+    which engine is running. What it shares with the engine on Broiler.VM is in Broiler.HtmlBridge.Scripting.Core, which
+    references no engine, and neither does anything below it.
+  -->
   <ItemGroup>
+    <PackageReference Include="Broiler.JavaScript.Modules" />
     <PackageReference Include="Broiler.JSeal.BroilerJs" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Broiler.HtmlBridge.Core\Broiler.HtmlBridge.Core.csproj" />
     <ProjectReference Include="..\Broiler.HtmlBridge.Dom\Broiler.HtmlBridge.Dom.csproj" />
-    <!--
-      The Broiler.JS JSEAL provider. This project is where it belongs: it is the assembly that builds
-      the JSContext, so it is the one place that already knows which engine is running, and a provider
-      registered anywhere else would be registered after something had already asked for it.
-
-      It does not raise this project's engine coupling — this
-      project already references Broiler.JavaScript directly. What it does is give Broiler.HtmlBridge.Dom
-      a provider to adopt a realm from without referencing one itself.
-    -->
+    <ProjectReference Include="..\Broiler.HtmlBridge.Scripting.Core\Broiler.HtmlBridge.Scripting.Core.csproj" />
   </ItemGroup>
 
 </Project>

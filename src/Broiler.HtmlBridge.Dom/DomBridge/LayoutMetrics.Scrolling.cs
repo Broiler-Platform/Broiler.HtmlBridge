@@ -526,6 +526,10 @@ public sealed partial class DomBridge
             {
                 RenderLogger.LogWarning(LogCategory.JavaScript, "DomBridge.visualViewport", $"Visual viewport listener error: {ex.Message}", ex);
             }
+            finally
+            {
+                RunJobsAfterCallback(Realm);
+            }
         }
     }
 

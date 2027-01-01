@@ -24,6 +24,7 @@
          (JsEntryTrace, UrlResolver, Origin) that Dom does. -->
     <InternalsVisibleTo Include="Broiler.HtmlBridge.DomBridgeUtils" />
     <InternalsVisibleTo Include="Broiler.HtmlBridge.Scripting" />
+    <InternalsVisibleTo Include="Broiler.HtmlBridge.Scripting.Core" />
     <!-- For UrlResolver alone. The VM engine resolves a dynamic import()'s specifier, and it has
          to resolve it the same way ScriptExtractionService resolved the keys it is matching
          against — two resolvers would make `./a.mjs` a module the map does not contain. -->
@@ -34,7 +35,7 @@
 
   <ItemGroup>
     <PackageReference Include="Broiler.Dom.Html" />
-    <PackageReference Include="Broiler.JavaScript.Engine" />
+    <PackageReference Include="Broiler.JSeal" />
     <PackageReference Include="Broiler.Layout" />
     <PackageReference Include="Broiler.CSS.Dom" />
     <!-- The profile's network session: the transport every bridge loader sends through (cookies,

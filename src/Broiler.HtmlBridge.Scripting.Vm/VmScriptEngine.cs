@@ -1,6 +1,7 @@
 ﻿using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
+using Broiler.HtmlBridge.Dom;
 using Broiler.HtmlBridge.Logging;
 using Broiler.HtmlBridge.Scripting;
 using Broiler.VM;
@@ -17,30 +18,19 @@ namespace Broiler.HtmlBridge;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>IT RUNS THE SCRIPT-ONLY PATHS AND DELEGATES THE DOM-BEARING ONES, AND THAT SPLIT IS THE
-/// FIRST THING A READER SHOULD KNOW.</b> <see cref="Execute(IReadOnlyList{string})"/>,
+/// <b>A page runs in a realm of <c>Broiler.JSeal.Vm</c></b>, as machine code where the process can run it, and
+/// through the pipeline that the engine on Broiler.JS uses too (<see cref="PageScriptEngine"/>). Nothing of
+/// Broiler.JS is in this assembly's closure, so a host that takes this engine can leave the other out, and can be
+/// compiled by Native AOT then.
+/// </para>
+/// <para>
+/// <b>Scripts that come without a document are this class's own.</b> <see cref="Execute(IReadOnlyList{string})"/>,
 /// <see cref="ExecuteDetailed(IReadOnlyList{string})"/> and its module-roots overload compile,
-/// verify, instantiate and invoke on the VM and touch Broiler.JS nowhere. Every overload that takes
-/// <c>html</c>, and <see cref="ExecuteInteractive(IReadOnlyList{string}, IReadOnlyList{string}, string, string?)"/>,
-/// is forwarded verbatim to the Broiler.JS engine passed to the constructor.
+/// verify, instantiate and invoke on the VM directly, interpreted, and keep what they compile
+/// (<see cref="VmCompilationCache"/>). Theirs is a realm with no host in it, and the two have nothing to share but the engine.
 /// </para>
 /// <para>
-/// <b>What keeps the document-bearing overloads here is the bridge's own signature.</b>
-/// <c>IDomBridgeRuntime.Attach</c> takes a <c>JSContext</c>, and <c>Broiler.HtmlBridge.Dom</c> uses
-/// that context itself: it adopts its realm from it, swaps its code cache while registering a
-/// document and runs sub-document module roots on it — so a page can only be attached to a realm of
-/// that engine, whatever a second engine is now able to express. When <c>Attach</c> takes an
-/// <c>IJsRealm</c>, these overloads stop being delegations; until then the delegation is the honest
-/// behaviour and not a shortcut.
-/// </para>
-/// <para>
-/// <b>So Broiler.JS is in the graph under the VM configurations too, and this class does not
-/// pretend otherwise.</b> What <c>Debug-VM</c> changes is which engine the browser instantiates
-/// and therefore which engine runs a page's script when no document is required. See
-/// Broiler.Browser's <c>docs/vm-javascript-profile.md</c>.
-/// </para>
-/// <para>
-/// <b>One artifact, one instance, one realm per call.</b> A document's scripts are compiled into a
+/// <b>One artifact, one instance, one realm per such call.</b> The scripts are compiled into a
 /// single artifact with one entry point each and invoked in order against one instance, which is
 /// what makes script 1 see script 0's declarations. That is the shape Broiler.VM's own wide host
 /// uses and the reason its compiler takes a LIST of scripts rather than a concatenation:
@@ -48,7 +38,7 @@ namespace Broiler.HtmlBridge;
 /// prologue means.
 /// </para>
 /// </remarks>
-public sealed class VmScriptEngine : IScriptEngine
+public sealed class VmScriptEngine : PageScriptEngine
 {
     /// <summary>The identity this engine presents to the verifier.</summary>
     /// <remarks>
@@ -58,8 +48,6 @@ public sealed class VmScriptEngine : IScriptEngine
     private const string Caller = "broiler-browser://htmlbridge";
 
     private const string LogContext = "VmScriptEngine";
-
-    private readonly IScriptEngine _documentEngine;
 
     /// <summary>
     /// The compiled artifacts this engine reuses. Process-wide by default, so two pages running one
@@ -113,108 +101,51 @@ public sealed class VmScriptEngine : IScriptEngine
     /// </remarks>
     internal VmCompilationCache GuestLoadCache { get; set; } = new(maximumEntries: 32, maximumBytes: 8 * 1024 * 1024);
 
-    /// <summary>
-    /// Creates a VM-backed engine that forwards the document-bearing paths to
-    /// <paramref name="documentEngine"/>.
-    /// </summary>
-    /// <param name="documentEngine">
-    /// The engine that owns the DOM — in practice <c>ScriptEngine</c>. It is a constructor
-    /// argument rather than a <c>new ScriptEngine()</c> inside this class so that the delegation is
-    /// visible at the composition site instead of hidden here, and so a test can substitute one.
-    /// </param>
-    public VmScriptEngine(IScriptEngine documentEngine)
+    public VmScriptEngine()
+        : this(new DomBridgeFactory())
     {
-        _documentEngine = documentEngine ?? throw new ArgumentNullException(nameof(documentEngine));
+    }
+
+    public VmScriptEngine(IDomBridgeRuntimeFactory domBridgeFactory)
+        : base(domBridgeFactory)
+    {
+        VmJsealHosting.EnsureRegistered();
     }
 
     /// <inheritdoc />
     /// <remarks>
-    /// Set on both engines. On the VM path it becomes the compiler's <c>forceStrict</c>, which
-    /// applies the strictness as a property of the compilation rather than by prepending a
-    /// directive to the source — so a script whose own first statement is not a prologue is still
-    /// made strict, and the reported column numbers still point at what the author wrote.
+    /// The provider is asked for by its name. Which engine is the process's default has no say in what this class is.
     /// </remarks>
-    public bool StrictModeEnabled
-    {
-        get;
-        set
-        {
-            field = value;
-            _documentEngine.StrictModeEnabled = value;
-        }
-    }
-
-    /// <inheritdoc />
-    /// <remarks>
-    /// <b>On this engine the policy decides the SHAPE OF THE RUNTIME rather than the outcome of a
-    /// check.</b> A profile cannot compile a string on its own, so <c>eval</c>, <c>new Function</c>
-    /// and dynamic <c>import()</c> are answerable only by a registered artifact provider. When
-    /// <see cref="ContentSecurityPolicy.AllowsEval"/> is false this engine registers none, and the
-    /// core refuses every guest-initiated load deterministically — a contract outcome the page may
-    /// catch, rather than an engine consulting a policy object mid-execution. See
-    /// <see cref="RuntimeOptions"/> and <see cref="VmSourceProvider"/>.
-    /// </remarks>
-    public ContentSecurityPolicy? Csp
-    {
-        get;
-        set
-        {
-            field = value;
-            _documentEngine.Csp = value;
-        }
-    }
-
-    /// <inheritdoc />
-    /// <remarks>The document engine runs the document, and takes it.</remarks>
-    public Net.DocumentFetchTiming? DocumentFetchTiming
-    {
-        get => _documentEngine.DocumentFetchTiming;
-        set => _documentEngine.DocumentFetchTiming = value;
-    }
-
-    /// <inheritdoc />
-    /// <remarks>The document engine runs the document, and takes them.</remarks>
-    public IReadOnlyList<ResourceTimingRecord> DocumentResourceTimings
-    {
-        get => _documentEngine.DocumentResourceTimings;
-        set => _documentEngine.DocumentResourceTimings = value;
-    }
+    internal override PageRealm OpenPage(string? url, IReadOnlyList<ModuleRoot> roots) =>
+        new ContractPage(VmJsealHosting.Provider, Csp, url, MicroTasks);
 
     /// <summary>
     /// Whether this engine will answer a guest-initiated load — <c>eval</c>, <c>new Function</c>,
     /// dynamic <c>import()</c> — for the policy currently set.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// <b>On this path the policy decides the SHAPE OF THE RUNTIME rather than the outcome of a
+    /// check.</b> A profile cannot compile a string on its own, so <c>eval</c>, <c>new Function</c>
+    /// and dynamic <c>import()</c> are answerable only by a registered artifact provider. When
+    /// <see cref="ContentSecurityPolicy.AllowsEval"/> is false this engine registers none, and the
+    /// core refuses every guest-initiated load deterministically — a contract outcome the script may
+    /// catch, rather than an engine consulting a policy object mid-execution. See
+    /// <see cref="RuntimeOptions"/> and <see cref="VmSourceProvider"/>.
+    /// </para>
+    /// <para>
     /// No policy means yes: a document that states none is not a document that forbids evaluation,
     /// and defaulting to refusal would make the VM engine quietly stricter than the Broiler.JS one
     /// on the same page.
+    /// </para>
     /// </remarks>
     internal bool AnswersGuestLoads => Csp is not { AllowsEval: false };
 
     /// <inheritdoc />
-    public ScriptProfilingHook? Profiler
-    {
-        get;
-        set
-        {
-            field = value;
-            _documentEngine.Profiler = value;
-        }
-    }
+    public override bool Execute(IReadOnlyList<string> scripts) => ExecuteDetailed(scripts).Success;
 
     /// <inheritdoc />
-    /// <remarks>
-    /// The document engine's queue, deliberately, and not a second one. Two queues would mean a
-    /// <c>queueMicrotask</c> callback landing in whichever queue the host happened to drain, and
-    /// the VM profile settles its own jobs through its drain entry point rather than through this.
-    /// </remarks>
-    public MicroTaskQueue MicroTasks => _documentEngine.MicroTasks;
-
-    /// <inheritdoc />
-    public bool Execute(IReadOnlyList<string> scripts) => ExecuteDetailed(scripts).Success;
-
-    /// <inheritdoc />
-    public ScriptExecutionResult ExecuteDetailed(IReadOnlyList<string> scripts) =>
+    public override ScriptExecutionResult ExecuteDetailed(IReadOnlyList<string> scripts) =>
         ExecuteDetailed(scripts, null);
 
     /// <summary>
@@ -223,9 +154,8 @@ public sealed class VmScriptEngine : IScriptEngine
     /// </summary>
     /// <remarks>
     /// <b>This overload is this engine's own and is not on <see cref="IScriptEngine"/>.</b> The
-    /// interface carries module roots only on the overloads that also take a document, and those
-    /// are the ones this engine forwards — so there was no document-free way to hand it a module
-    /// map, and widening the interface would change a surface that out-of-repo consumers implement.
+    /// interface carries module roots only on the overloads that also take a document,
+    /// and widening it would change a surface that out-of-repo consumers implement.
     /// The roots are the same <see cref="ModuleRoot"/> values <c>ScriptExtractionService</c>
     /// produces, so a caller that has extracted a document already has them.
     /// </remarks>
@@ -262,63 +192,6 @@ public sealed class VmScriptEngine : IScriptEngine
         {
             return Run(runtime, compiled.Artifact, scripts.Count);
         }
-    }
-
-    /// <inheritdoc />
-    public string? Execute(IReadOnlyList<string> scripts, string html) =>
-        Delegated(nameof(Execute)).Execute(scripts, html);
-
-    /// <inheritdoc />
-    public string? Execute(IReadOnlyList<string> scripts, string html, string? url) =>
-        Delegated(nameof(Execute)).Execute(scripts, html, url);
-
-    /// <inheritdoc />
-    public string? Execute(
-        IReadOnlyList<string> scripts, IReadOnlyList<string> deferredScripts, string html, string? url) =>
-        Delegated(nameof(Execute)).Execute(scripts, deferredScripts, html, url);
-
-    /// <inheritdoc />
-    public string? Execute(
-        IReadOnlyList<string> scripts,
-        IReadOnlyList<string> deferredScripts,
-        string html,
-        string? url,
-        IReadOnlyList<ModuleRoot>? moduleRoots) =>
-        Delegated(nameof(Execute)).Execute(scripts, deferredScripts, html, url, moduleRoots);
-
-    /// <inheritdoc />
-    public InteractiveSession? ExecuteInteractive(
-        IReadOnlyList<string> scripts, IReadOnlyList<string> deferredScripts, string html, string? url) =>
-        Delegated(nameof(ExecuteInteractive)).ExecuteInteractive(scripts, deferredScripts, html, url);
-
-    /// <inheritdoc />
-    public InteractiveSession? ExecuteInteractive(
-        IReadOnlyList<string> scripts,
-        IReadOnlyList<string> deferredScripts,
-        string html,
-        string? url,
-        IReadOnlyList<ModuleRoot>? moduleRoots) =>
-        Delegated(nameof(ExecuteInteractive)).ExecuteInteractive(scripts, deferredScripts, html, url, moduleRoots);
-
-    /// <summary>
-    /// Names the delegation in the log once per call and hands back the engine that will serve it.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// It logs at debug rather than warning: this is the designed behaviour of the configuration
-    /// and not a fault, but a reader looking at a <c>Debug-VM</c> session and wondering which
-    /// engine rendered the page is entitled to find the answer in the log rather than in this file.
-    /// </para>
-    /// </remarks>
-    private IScriptEngine Delegated(string member)
-    {
-        RenderLogger.LogDebug(
-            LogCategory.JavaScript,
-            LogContext,
-            $"{member} needs a document, and DomBridge.Attach takes a Broiler.JS context; " +
-            "serving it from the Broiler.JS engine.");
-
-        return _documentEngine;
     }
 
     /// <summary>Compiles a document's scripts into one artifact, one entry point each.</summary>
@@ -452,8 +325,7 @@ public sealed class VmScriptEngine : IScriptEngine
         // THE LAST TIME ROUND IS THE JOB QUEUE. A queue drained at a point nobody stated is a
         // behaviour no embedder can reason about, so the profile never chooses and this engine
         // does: after the last script, which is what makes `Promise.resolve(1).then(f)` run f
-        // before Execute returns. The document paths drain through MicroTasks instead — see the
-        // remark on that property for why there is only one queue and it is not this one.
+        // before Execute returns. A page drains its own through MicroTasks instead (ContractPage).
         for (var index = 0; index <= scripts; index++)
         {
             var drain = index == scripts;

@@ -196,7 +196,7 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
 
     /// <summary>Whether any timer (timeout/interval), animation-frame callback or frame action is queued.</summary>
     public bool HasPendingWork =>
-        !_timers.IsEmpty || !_rafCallbacks.IsEmpty || !_frameActions.IsEmpty;
+        !_stopped && (!_timers.IsEmpty || !_rafCallbacks.IsEmpty || !_frameActions.IsEmpty);
 
     /// <summary>
     /// Whether any queued work is due at or before <paramref name="horizonMs"/> on the virtual clock.
@@ -223,6 +223,9 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
     /// </remarks>
     public bool HasWorkDueBy(double horizonMs)
     {
+        if (_stopped)
+            return false;
+
         if (!_rafCallbacks.IsEmpty || !_frameActions.IsEmpty)
             return true;
 
@@ -244,6 +247,9 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
     {
         get
         {
+            if (_stopped)
+                return false;
+
             var now = CurrentTime;
             if (!_rafCallbacks.IsEmpty || !_frameActions.IsEmpty)
                 return true;
@@ -282,6 +288,9 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
     /// </summary>
     public bool DrainStep(Action? taskCheckpoint)
     {
+        if (_stopped)
+            return false;
+
         _ = CurrentTime;
         void RunTaskCheckpoint()
         {
@@ -367,6 +376,7 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
             // running, so a self-rescheduling timer/interval ticks once per step (bounded by the DrainAll cap).
             foreach (var (id, entry) in pending)
             {
+                if (_stopped) break;
                 if (_clearedTimerIds.ContainsKey(id)) continue;
                 var monitor = TaskMonitor;
                 monitor?.TaskStarted();
@@ -400,7 +410,7 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
             // Execute rAF callbacks in registration order, removing immediately before invocation
             foreach (var id in rafIds)
             {
-                if (!_rafCallbacks.TryRemove(id, out var fn))
+                if (_stopped || !_rafCallbacks.TryRemove(id, out var fn))
                     continue;
 
                 var monitor = TaskMonitor;
@@ -420,6 +430,7 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
 
             foreach (var action in frameActionSnapshot)
             {
+                if (_stopped) break;
                 var monitor = TaskMonitor;
                 monitor?.TaskStarted();
                 try
@@ -444,6 +455,23 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
             _inFlightTimerIds = null;
             _clearedTimerIds.Clear();
         }
+    }
+
+    private bool _stopped;
+
+    /// <summary>Whether <see cref="Stop"/> has been called.</summary>
+    public bool IsStopped => _stopped;
+
+    /// <summary>
+    /// Ends the loop for good: what is queued, and what still comes, never runs. The page's scripts are over then, and every task
+    /// here runs one or has something to tell them.
+    /// </summary>
+    public void Stop()
+    {
+        _stopped = true;
+        ClearAsyncWork();
+        _rafCallbacks.Clear();
+        _frameActions.Clear();
     }
 
     /// <summary>Drops every queued task and resets the id counters. Runs on re-parse and disposal;

@@ -31,8 +31,7 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// </summary>
 /// <remarks>
 /// The JavaScript vocabulary is JSEAL's (<see cref="IJsRealm"/>), so the realm is threaded through every
-/// builder rather than an engine type being named — with the single exception of
-/// <see cref="RetireIndex"/>, which the contract cannot express; see its remarks.
+/// builder rather than an engine type being named.
 /// </remarks>
 internal static partial class StyleSheetBinding
 {
@@ -236,30 +235,6 @@ internal static partial class StyleSheetBinding
     };
 
     /// <summary>
-    /// Removes the integer-indexed property <paramref name="index"/> from <paramref name="list"/>, which
-    /// is how a shrinking live rule list stops offering an index whose rule was deleted.
-    /// </summary>
-    /// <remarks>
-    /// <b>THE ONE ENGINE OPERATION LEFT IN THE CSS OBJECT MODEL, and it is a gap in the contract rather
-    /// than a choice.</b> <see cref="IJsMembers"/> has <see cref="IJsMembers.DefineIndex"/> and
-    /// <see cref="IJsMembers.GetIndex"/> but no <c>DeleteIndex</c>, and
-    /// <see cref="IJsMembers.DeleteProperty"/> is the <em>named</em> delete: under the Broiler.JS
-    /// provider it reaches the object's named property storage, while an index installed by
-    /// <c>DefineIndex</c> lives in the separate element array — the same split
-    /// <c>DefineIndex</c>'s own documentation calls out. So deleting "3" would answer true and leave
-    /// index 3 in place.
-    /// <para>
-    /// The alternatives are both observable: overwriting the retired index with <c>undefined</c> leaves
-    /// it present for <c>in</c> and <c>Object.keys</c>, and rebuilding the list object changes the
-    /// identity of a collection the spec says is live. So the operation stays as it was, concentrated
-    /// here — its callers share this one line rather than each keeping a cast of its own — and it goes
-    /// away the moment JSEAL grows the member.
-    /// </para>
-    /// </remarks>
-    internal static void RetireIndex(JsValue list, uint index) =>
-        Runtime.JsInterop.ToEngineObject(list).GetElements().RemoveAt(index);
-
-    /// <summary>
     /// Has the indices of <paramref name="list"/>, the <c>cssRules</c> of <paramref name="sheet"/>, show what a page sees
     /// of <paramref name="rules"/> (<see cref="CssomRules"/>). <paramref name="listed"/> are the rules they have shown so far.
     /// </summary>
@@ -278,7 +253,7 @@ internal static partial class StyleSheetBinding
         }
 
         for (var i = shown.Count; i < listed.Count; i++)
-            RetireIndex(list, (uint)i);
+            ProxyBuiltIns.DeleteIndex(realm, list, (uint)i);
 
         listed.Clear();
         listed.AddRange(shown.Select(static rule => rule.Rule));
@@ -320,7 +295,7 @@ internal static partial class StyleSheetBinding
                 realm.DefineIndex(cssRuleList, (uint)i, rules[i]);
 
             for (var i = rules.Count; i < lastSyncedCount; i++)
-                RetireIndex(cssRuleList, (uint)i);
+                ProxyBuiltIns.DeleteIndex(realm, cssRuleList, (uint)i);
 
             lastSyncedCount = rules.Count;
         }

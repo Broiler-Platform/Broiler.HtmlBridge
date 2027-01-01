@@ -16,7 +16,7 @@ namespace Broiler.HtmlBridge.Dom.Runtime;
 /// two of the page's promise jobs ran after both -- where HTML, with one microtask queue per event
 /// loop, runs it between them. Offered to the engine's queue it keeps its place. But the engine takes
 /// the offer only while an execution is in progress, and with none it hands the entry to another
-/// thread, where it does nothing (<see cref="IEngineJobs.TryOfferToRunningScript"/>); which of the two
+/// thread, where it does nothing (<see cref="IPageEngine.TryOfferToRunningScript"/>); which of the two
 /// happened is not observable when the offer is made. The host's copy is what runs the job then, and
 /// the first copy to run is the only one that does anything.
 /// </para>
@@ -36,7 +36,7 @@ internal sealed class OnceJob
     /// Queues <paramref name="job"/> behind the running script's jobs when <paramref name="engine"/>
     /// takes it, and on <paramref name="queue"/> in any case, to run once.
     /// </summary>
-    public static void Queue(MicroTaskQueue queue, IEngineJobs? engine, Action job)
+    public static void Queue(MicroTaskQueue queue, IPageEngine? engine, Action job)
     {
         ArgumentNullException.ThrowIfNull(queue);
         ArgumentNullException.ThrowIfNull(job);

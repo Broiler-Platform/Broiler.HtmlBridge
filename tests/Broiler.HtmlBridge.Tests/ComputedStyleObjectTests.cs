@@ -15,17 +15,17 @@ namespace Broiler.HtmlBridge.Tests;
 /// </remarks>
 public class ComputedStyleObjectTests
 {
-    private const string PageUrl = "https://example.test/computed";
+    internal const string PageUrl = "https://example.test/computed";
 
     // length and item are no CSS properties, but the style engine keeps them, and the object has members of these names.
-    private const string PageHtml = """
+    internal const string PageHtml = """
         <!DOCTYPE html><html><head><style>
         #e { color: rgb(1, 2, 3); margin-top: 3px !important; --main-color: teal; length: 3; item: 4 }
         #f { margin-top: 5px }
         </style></head><body><div id="e">x</div><div id="f">x</div><div id="out"></div></body></html>
         """;
 
-    private const string Helpers = """
+    internal const string Helpers = """
         var e = document.getElementById('e'), f = document.getElementById('f');
         function ask(question) {
           var read = getComputedStyle(e), listed = getComputedStyle(e);
@@ -174,7 +174,15 @@ public class ComputedStyleObjectTests
     [InlineData("Object.prototype.has = function () { return false; }; Object.prototype.ownKeys = function () { return []; };")]
     public void InAPageWithItsOwn(string before) =>
         Assert.Equal("3px true 3px function", Ask("[s.marginTop, 'marginTop' in s, {...s}.marginTop, typeof s.toString].join(' ')", before));
+}
 
+/// <summary>
+/// What a call of <c>getComputedStyle()</c> allocates. An engine may run a page on a thread of its own, so it is the process's
+/// memory that is counted, and no other test may run beside this one.
+/// </summary>
+[Collection(nameof(RetainedLayoutCollection))]
+public class ComputedStyleAllocationTests
+{
     /// <summary>
     /// Reading one property does not install the others. The page declares two thousand custom ones. A call may copy their
     /// names and values, but there is no room to define each on the object, which took more than 3 MB.
@@ -185,11 +193,11 @@ public class ComputedStyleObjectTests
         var css = string.Concat(Enumerable.Range(0, 2000).Select(static i => $"--property-{i}: {i};"));
         long Allocated(int calls)
         {
-            var before = GC.GetAllocatedBytesForCurrentThread();
+            var before = GC.GetTotalAllocatedBytes(precise: true);
             Assert.Equal("block", PageProbe.RunGuarded(
-                PageHtml.Replace("</style>", $"#e {{ {css} }}</style>"), PageUrl, Helpers,
+                ComputedStyleObjectTests.PageHtml.Replace("</style>", $"#e {{ {css} }}</style>"), ComputedStyleObjectTests.PageUrl, ComputedStyleObjectTests.Helpers,
                 $"(function () {{ for (var i = 0; i < {calls}; i++) var said = getComputedStyle(e).display; return said; }})()"));
-            return GC.GetAllocatedBytesForCurrentThread() - before;
+            return GC.GetTotalAllocatedBytes(precise: true) - before;
         }
 
         Allocated(1);

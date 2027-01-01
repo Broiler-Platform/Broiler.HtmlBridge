@@ -18,7 +18,9 @@ namespace Broiler.HtmlBridge.Tests;
 /// This lived in the Broiler aggregate repository until the component was extracted, where it froze
 /// a contract nothing here could see and went stale with every change made here. The packages are
 /// consumed from nuget.org now, so the surface is this repository's to guard.
-/// <c>Broiler.HtmlBridge.Scripting.Vm</c> is not listed: it builds only in the VM configuration.
+/// </para>
+/// <para>
+/// A configuration sees one of the two engines' assemblies, so the baselines are complete once the suite has run in both.
 /// </para>
 /// </remarks>
 public class PublicApiSnapshotTests
@@ -28,7 +30,8 @@ public class PublicApiSnapshotTests
         ["Broiler.HtmlBridge.Core"],
         ["Broiler.HtmlBridge.Dom"],
         ["Broiler.HtmlBridge.DomBridgeUtils"],
-        ["Broiler.HtmlBridge.Scripting"],
+        ["Broiler.HtmlBridge.Scripting.Core"],
+        [typeof(ScriptEngine).Assembly.GetName().Name!],
     ];
 
     [Theory]

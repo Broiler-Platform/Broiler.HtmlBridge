@@ -1,3 +1,5 @@
+#if !BROILER_VM_JS
+
 using Broiler.HtmlBridge;
 using Broiler.HtmlBridge.Scripting;
 
@@ -13,6 +15,11 @@ namespace Broiler.HtmlBridge.Tests;
 /// running inside the call could not compile a string. A callback it scheduled on the engine's own timers,
 /// or a promise reaction the engine posted outside its queue, ran after the call had returned and compiled
 /// whatever it asked for; only <c>eval</c> was still answered, by the stub.
+/// </para>
+/// <para>
+/// <b>It is about the engine on Broiler.JS alone</b>, hence <c>#if</c>: the timers are that engine's own, and so is
+/// where it posts a reaction. <c>VmScriptEngine</c>'s document-free scripts have no timers, and nothing of theirs is
+/// left to run after the call.
 /// </para>
 /// <para>
 /// <b>Late work is held and run by the test, after the call.</b> While the entry point runs, the calling
@@ -460,3 +467,5 @@ public class LateWorkEvaluationPolicyTests
         Assert.Equal("compiled", await LateOutcome(Forbidding, schedule.Replace("CALLBACK", Callback("6 * 7"))));
     }
 }
+
+#endif

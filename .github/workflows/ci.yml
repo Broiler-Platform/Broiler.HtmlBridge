@@ -58,12 +58,9 @@ jobs:
         # engine and a DOM through it, and the two hosts have disagreed before about
         # culture, text and file-system case.
         os: [ubuntu-24.04, windows-latest]
-        configuration: [Release]
-        include:
-          # Link Scripting.Vm and the Broiler.JSeal.Vm package into the tests and define
-          # BROILER_VM_JS, so this leg exercises the VM profile's additional cases.
-          - os: ubuntu-24.04
-            configuration: Release-VM
+        # Release has the suite's pages on Broiler.JS, Release-VM on Broiler.VM. That one runs them as
+        # machine code, which is not the same on the two hosts: they call functions differently.
+        configuration: [Release, Release-VM]
 
     steps:
       - name: Check out
@@ -113,6 +110,14 @@ jobs:
       - name: Test
         shell: pwsh
         run: ./eng/run-tests.ps1 -Configuration ${{ matrix.configuration }}
+
+      # What the VM configurations are for: an application without Broiler.JS in it can be compiled by
+      # Native AOT. One that has it builds as well, and does not start, so this runs what it has built.
+      - name: Run a page in a Native AOT application
+        if: matrix.configuration == 'Release-VM'
+        run: |
+          dotnet publish tests/Broiler.HtmlBridge.NativeAot -c Release-VM -r ${{ runner.os == 'Windows' && 'win-x64' || 'linux-x64' }} -o native-aot --nologo
+          ./native-aot/Broiler.HtmlBridge.NativeAot${{ runner.os == 'Windows' && '.exe' || '' }}
 
       - name: Upload test reports
         if: always()

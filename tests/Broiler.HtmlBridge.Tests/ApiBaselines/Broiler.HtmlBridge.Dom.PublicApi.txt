@@ -41,8 +41,8 @@ TYPE Broiler.HtmlBridge.DomBridge : Broiler.HtmlBridge.Dom.IDomBridgeRuntime, Sy
   method System.Collections.Generic.IReadOnlyList<Broiler.HtmlBridge.DomBridge+CheckLayoutAssertion> EvaluateCheckLayoutAssertions()
   method System.String SerializeToHtml()
   method System.Void ApplyStyleContentSecurityPolicy(Broiler.HtmlBridge.Scripting.ContentSecurityPolicy)
-  method System.Void Attach(Broiler.JavaScript.Engine.JSContext, System.String)
-  method System.Void Attach(Broiler.JavaScript.Engine.JSContext, System.String, System.String)
+  method System.Void Attach(Broiler.JSeal.IJsRealm, System.String)
+  method System.Void Attach(Broiler.JSeal.IJsRealm, System.String, System.String)
   method System.Void Dispose()
   method System.Void FireWindowLoadEvent()
   method System.Void FlushTimers()
@@ -206,8 +206,6 @@ TYPE Broiler.HtmlBridge.PointerInputResult : System.IEquatable<Broiler.HtmlBridg
   property System.Boolean DefaultPrevented { get; set; }
   property System.Boolean Delivered { get; set; }
   property System.Boolean Handled { get; set; }
-TYPE Broiler.HtmlBridge.Scripting.EngineModuleSupport
-  property System.Boolean Available { get; }
 TYPE Broiler.HtmlBridge.ScrolledPart : System.IEquatable<Broiler.HtmlBridge.ScrolledPart>
   ctor (System.Double, System.Double, System.Double, System.Double, System.Double, System.Double, System.Boolean)
   method System.Boolean Equals(Broiler.HtmlBridge.ScrolledPart)

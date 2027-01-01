@@ -16,7 +16,7 @@ public sealed partial class DomBridge
     /// <remarks>
     /// The wrapper arrives as a handle and stays one: nothing here derives an engine object from it
     /// any more. Property order is unaffected by that. A handle and the engine object it carries name
-    /// the same object (<c>Runtime/JsInterop.cs</c> is a cast, not a conversion), so every member still
+    /// the same object, so every member still
     /// lands in the position it is installed in and <c>Object.getOwnPropertyNames(el)</c> reports the
     /// order it always has.
     /// </remarks>
