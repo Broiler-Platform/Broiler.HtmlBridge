@@ -1,3 +1,5 @@
+#if !BROILER_VM_JS
+
 using Broiler.HtmlBridge;
 using Broiler.HtmlBridge.Scripting;
 
@@ -16,6 +18,11 @@ namespace Broiler.HtmlBridge.Tests;
 /// and <c>eval</c> meets the stub, whose error is not a <c>SyntaxError</c> and has the name a document's
 /// script catches (<see cref="EvalIsAnsweredByTheStubAsADocumentsIs"/>). Under a policy that permits it,
 /// or with no policy, nothing is refused.
+/// </para>
+/// <para>
+/// <b>It is about the engine on Broiler.JS alone</b>, hence <c>#if</c>, whose two entry points adopt the realm a document's
+/// scripts have. <c>VmScriptEngine</c>'s run on the profile directly, which refuses in its own words
+/// (<c>VmScriptEngineTests</c>).
 /// </para>
 /// <para>
 /// <b>Results come back as a thrown value or through the page, never through a route under test.</b> A
@@ -345,3 +352,5 @@ public class DocumentFreeEvaluationPolicyTests
         Assert.Equal("ok:7", Outcome(engine, Report(Attempt("new Function('return 7')()"))));
     }
 }
+
+#endif

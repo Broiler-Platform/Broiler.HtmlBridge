@@ -13,6 +13,8 @@
   <Project Path="src/Broiler.HtmlBridge.Dom/Broiler.HtmlBridge.Dom.csproj" />
   <Project Path="src/Broiler.HtmlBridge.DomBridgeUtils/Broiler.HtmlBridge.DomBridgeUtils.csproj" />
   <Project Path="src/Broiler.HtmlBridge.Scripting/Broiler.HtmlBridge.Scripting.csproj" />
+  <Project Path="src/Broiler.HtmlBridge.Scripting.Core/Broiler.HtmlBridge.Scripting.Core.csproj" />
   <Project Path="src/Broiler.HtmlBridge.Scripting.Vm/Broiler.HtmlBridge.Scripting.Vm.csproj" />
+  <Project Path="tests/Broiler.HtmlBridge.NativeAot/Broiler.HtmlBridge.NativeAot.csproj" />
   <Project Path="tests/Broiler.HtmlBridge.Tests/Broiler.HtmlBridge.Tests.csproj" />
 </Solution>

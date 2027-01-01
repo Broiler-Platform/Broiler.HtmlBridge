@@ -32,6 +32,8 @@
          list). -->
     <InternalsVisibleTo Include="Broiler.HtmlBridge.Tests" />
     <InternalsVisibleTo Include="Broiler.HtmlBridge.Scripting" />
+    <InternalsVisibleTo Include="Broiler.HtmlBridge.Scripting.Core" />
+    <InternalsVisibleTo Include="Broiler.HtmlBridge.Scripting.Vm" />
     <InternalsVisibleTo Include="Broiler.Cli" />
     <InternalsVisibleTo Include="Broiler.Cli.Tests" />
     <InternalsVisibleTo Include="Broiler.Engines.Baseline" />
@@ -42,7 +44,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Broiler.JavaScript.Modules" />
     <PackageReference Include="Broiler.JSeal" />
   </ItemGroup>
 

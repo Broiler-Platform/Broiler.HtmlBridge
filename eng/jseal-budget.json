@@ -21,6 +21,11 @@
     "the instrument improves, and it may never rise because the tree got worse. A commit doing the",
     "first says so here.",
     "",
+    "CODE THAT MOVES TO WHERE IT BELONGS IS THE OTHER, AND IT HAS HAPPENED ONCE. Broiler.HtmlBridge.Scripting",
+    "went from 9 references to 13 and gained the one engine package the tree still names, when everything",
+    "about Broiler.JS that Core and Dom had was moved there and both of them reached 0. The tree as a whole",
+    "went from 22 references to 13, and a rise is no regression only where the sum says so.",
+    "",
     "The consequence worth stating plainly: a project whose budget is already 0 cannot gain an",
     "engine-coupled file at all. That is the state every entry here is travelling towards, and it",
     "is what lets the remaining migration land as a hundred small changes instead of one merge that",
@@ -46,7 +51,7 @@
     "                     them into IJsSource.EvaluateHostScript (source this repository authored,",
     "                     exempt from the page's content policy) and EvaluateClassicScript (a script",
     "                     the page carries, which script-src governs) is the porting work this number",
-    "                     measures for a binding's sites; a provider's own evaluation and Dom's module",
+    "                     measures for a binding's sites; a provider's own evaluation and Scripting's module",
     "                     probe are counted as well and are not that work (see their notes). None goes to",
     "                     EvaluateDynamicSource (what the page asks to evaluate at run time, which",
     "                     'unsafe-eval' governs): no counted site evaluates text the page asks for at run",
@@ -68,34 +73,40 @@
   ],
   "projects": {
     "Broiler.HtmlBridge.Core": {
-      "engineReferences": 1,
-      "engineProjectRefs": 1,
+      "engineReferences": 0,
+      "engineProjectRefs": 0,
       "guestEvalSites": 0,
-      "note": "ONE FILE, ONE LINE, AND IT IS THE SEAM. The single reference is `using Broiler.JavaScript.Engine;` in Dom/IDomBridgeRuntime.cs, and the only thing it serves is the pair of Attach overloads that take a JSContext. This was 3 across two files until ScriptCompileAhead.cs was deleted -- 327 lines with no caller anywhere in the tree, whose two usings were the other 2. What that removal buys is not the count: it means engineProjectRefs 1, the ProjectReference to Broiler.JavaScript.Engine, is now held by exactly one API in one file, so an Attach that takes an IJsRealm drops the reference in the same commit rather than turning up a second dependency behind it. This is the highest-value entry in the file despite being the smallest -- an Attach a second engine can call is what makes a second engine able to serve a page at all. Note for whoever ports it: Broiler.JS's own docs/roadmap/Modernization.md MOD-M5 names the deleted file as an import source, so it is taken from this repository's history rather than from the tree."
+      "note": "At 0 since IDomBridgeRuntime.Attach takes an IJsRealm. The last reference was the JSContext in its signature, which put Broiler.JS into the closure of everything that has a bridge."
     },
     "Broiler.HtmlBridge.Dom": {
-      "engineReferences": 12,
-      "engineProjectRefs": 1,
-      "guestEvalSites": 1,
-      "note": "The remaining direct engine dependency is the Broiler.JavaScript.Modules package. Core brings the engine transitively."
+      "engineReferences": 0,
+      "engineProjectRefs": 0,
+      "guestEvalSites": 0,
+      "note": "At 0. A bridge is attached to a realm, and what an engine does for it beyond that is IPageEngine, which each engine's assembly implements. What was engine-typed here -- the adoption of a JSContext, the module context and its probe -- is in Broiler.HtmlBridge.Scripting."
     },
     "Broiler.HtmlBridge.DomBridgeUtils": {
       "engineReferences": 0,
       "engineProjectRefs": 0,
       "guestEvalSites": 0,
-      "note": "The bridge's static helpers that need no bridge instance, moved out of Broiler.HtmlBridge.Dom. It references Core and Broiler.JSeal and no engine project, and it arrived at zero because the one helper that names the engine, AdoptRealm (JSContext), stayed in Dom as DomBridgeHostUtils together with its using line -- so Dom's 12 did not move either. A helper that needs the engine belongs in DomBridgeHostUtils, not here."
+      "note": "The bridge's static helpers that need no bridge instance, moved out of Broiler.HtmlBridge.Dom. It references Core and Broiler.JSeal and no engine project."
     },
     "Broiler.HtmlBridge.Scripting": {
-      "engineReferences": 9,
-      "engineProjectRefs": 0,
+      "engineReferences": 13,
+      "engineProjectRefs": 1,
       "guestEvalSites": 4,
-      "note": "No direct engine package or project references; engine types still arrive through Core. Source references and evaluation sites remain budgeted."
+      "note": "THE BROILER.JS SIDE, AND THE ONLY ONE: ScriptEngine, the page it runs in a JSContext, and that engine's modules. Broiler.JSeal.BroilerJs brings the engine; Broiler.JavaScript.Modules, which it does not, is the one direct package. The document-free entry points evaluate on a context of their own, which is most of the evaluation sites."
+    },
+    "Broiler.HtmlBridge.Scripting.Core": {
+      "engineReferences": 0,
+      "engineProjectRefs": 0,
+      "guestEvalSites": 0,
+      "note": "What every engine's assembly shares: IScriptEngine, the page pipeline, InteractiveSession, and the page that is driven by nothing but JSEAL's contract. Neutral, and it has to stay so: EngineClosureTests fails when anything here brings an engine into the closure of a host."
     },
     "Broiler.HtmlBridge.Scripting.Vm": {
       "engineReferences": 0,
       "engineProjectRefs": 0,
       "guestEvalSites": 0,
-      "note": "No direct engine package or project references; VM types arrive through Broiler.JSeal.Vm. This does not mean its transitive closure is engine-neutral."
+      "note": "The Broiler.VM side. No direct engine package or project references; VM types arrive through Broiler.JSeal.Vm. Its closure has Broiler.VM in it and nothing of Broiler.JS, which EngineClosureTests holds."
     }
   }
 }

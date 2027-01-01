@@ -93,9 +93,9 @@ internal static class JsEntryTrace
     /// <summary>Whether anything is being recorded. False in every run that did not ask.</summary>
     public static bool IsActive { get; }
 
-    // The JS thread is one thread, but the event loop may drain from another, so the depth is
-    // per-thread and everything shared is written under the lock below.
-    [ThreadStatic] private static int _depth;
+    // The event loop may drain from more than one thread, so the depth goes with the turn -- to the thread an engine runs
+    // its script on, too -- and everything shared is written under the lock below.
+    private static readonly AsyncLocal<int> Depth = new();
 
     private static readonly object Gate = new();
     private static long _lastExitTimestamp;      // 0 until the first turn has finished
@@ -302,8 +302,8 @@ internal static class JsEntryTrace
             _label = label;
             _startTimestamp = Stopwatch.GetTimestamp();
 
-            _outermost = _depth == 0;
-            _depth++;
+            _outermost = Depth.Value == 0;
+            Depth.Value++;
 
             if (_outermost)
             {
@@ -323,7 +323,7 @@ internal static class JsEntryTrace
             if (_label is null)
                 return;
 
-            _depth--;
+            Depth.Value--;
             if (!_outermost)
                 return;
 

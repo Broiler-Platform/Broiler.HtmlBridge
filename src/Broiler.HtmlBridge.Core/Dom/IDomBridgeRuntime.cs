@@ -1,5 +1,5 @@
 using Broiler.HtmlBridge.Scripting;
-using Broiler.JavaScript.Engine;
+using Broiler.JSeal;
 using System;
 using System.Collections.Generic;
 
@@ -47,9 +47,17 @@ public interface IDomBridgeRuntime
     /// </summary>
     NavigationRequest? TakePendingNavigation();
 
-    void Attach(JSContext context, string html);
+    /// <summary>
+    /// Parses <paramref name="html"/> and puts its <c>document</c> and <c>window</c> into <paramref name="realm"/>.
+    /// </summary>
+    /// <remarks>
+    /// The realm is the caller's: it makes it, by the document's policy (<see cref="JsRealmOptions.AllowGuestEval"/>), since
+    /// <see cref="Csp"/> comes too late for a realm that exists, and disposes of it after the bridge, which only lets go.
+    /// </remarks>
+    void Attach(IJsRealm realm, string html);
 
-    void Attach(JSContext context, string html, string url);
+    /// <summary>As <see cref="Attach(IJsRealm, string)"/>, for a document that came from <paramref name="url"/>.</summary>
+    void Attach(IJsRealm realm, string html, string url);
 
     void FireWindowLoadEvent();
 

@@ -200,9 +200,9 @@ and where the fix would go.
   Here the frames of a document load one inside the other before its `load`, so they also stop at 32 documents, and a
   document whose frames go on adding others or navigating without an end gets its `load` after twenty rounds of them
   (`DomBridge/NestedFrames.cs`).
-- **`eval` refused by a policy throws `Error`.** The engine's eval stub (`ScriptEngine.cs`) throws a
+- **`eval` refused by a policy throws `Error`.** On Broiler.JS the eval stub (`ScriptEngine.cs`) throws a
   plain `Error`, on every page, where Chromium throws `EvalError`; `new Function` gets the realm's
-  `SyntaxError`. Its comment says what retiring the stub would take.
+  `SyntaxError`. Its comment says what retiring the stub would take. On Broiler.VM both get the `SyntaxError`.
 - **Web storage lives as long as the page.** `localStorage` and `sessionStorage` are in-memory areas
   built with each page's window, so nothing carries over to the next page, where Chromium keeps
   `localStorage` for the origin and its partition, and `sessionStorage` for the tab. A frame that shares
@@ -397,7 +397,7 @@ and where the fix would go.
   as well, so a page's script can open the picker of an input in one; here it activates that document and
   those around it (`DomBridge/UserActivation.cs`). And the request does not say that an input has
   `webkitdirectory`, for which Chromium's picker chooses a folder.
-- **Pages that stay in memory.** Once a script of a page has made an iterator of an array, a `Map` or a `Set`, as
+- **Pages that stay in memory, on Broiler.JS.** Once a script of a page has made an iterator of an array, a `Map` or a `Set`, as
   `for…of`, `var [a, b] = …` and `Promise.all()` do, all that the page has stays until the process ends, measured: 4 MB
   for an empty page, and its nodes and data on top. The engine files the page under `JSGenerator.IteratorPrototypes`
   and never takes it out, and with `matchAll()` under `JSRegExpStringIterator.Prototypes`, both static tables of
@@ -448,8 +448,8 @@ component already does, plus three genuinely new pieces: **host-object projectio
 ## Why the engine choice is the interesting part
 
 Every other HTML control in existence is a control *for one engine*. JSEAL means a host
-can pick: the `Broiler.JSeal.BroilerJs` package runs the page on Broiler.JS,
-`Broiler.JSeal.Vm` runs it on the Broiler.VM JavaScript profile, and the DOM
+can pick: `Broiler.HtmlBridge.Scripting` runs the page on Broiler.JS,
+`Broiler.HtmlBridge.Scripting.Vm` runs it on the Broiler.VM JavaScript profile, and the DOM
 bindings cannot tell which — that is enforced by
 [`scripts/check-engine-neutrality.sh`](../scripts/check-engine-neutrality.sh) rather than
 hoped for. A control API should surface that as a construction-time choice, not hide it.

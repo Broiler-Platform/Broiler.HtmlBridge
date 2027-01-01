@@ -294,6 +294,8 @@ public sealed partial class DomBridge
 /// </summary>
 public sealed partial class DomBridge
 {
+    private static readonly ConditionalWeakTable<IJsRealm, StrongBox<JsValue>> GlobalNamesFunctions = [];
+
     /// <summary>The own-property names of the global object right now — the "before" half of the
     /// diff that identifies what a sub-document's scripts went on to declare.</summary>
     /// <remarks>
@@ -309,7 +311,11 @@ public sealed partial class DomBridge
         if (_realm is not { } realm)
             return names;
 
-        var list = realm.EvaluateHostScript("Object.getOwnPropertyNames(globalThis)", "broiler:global-names");
+        // Kept, as a realm may keep every script it evaluates, and each frame that loads asks twice.
+        var list = realm.Invoke(
+            GlobalNamesFunctions.GetValue(realm, static realm => new StrongBox<JsValue>(realm.EvaluateHostScript(
+                "(function () { return Object.getOwnPropertyNames(globalThis); })", "broiler:global-names"))).Value,
+            JsValue.Undefined);
         if (!list.IsObject)
             return names;
 

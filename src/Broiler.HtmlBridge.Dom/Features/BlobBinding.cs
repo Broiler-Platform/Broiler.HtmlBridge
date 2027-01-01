@@ -144,11 +144,11 @@ internal sealed class BlobBinding
                 // interfaces. Called without `new` they throw, as every interface object does.
                 // Both parameters are optional, so Web IDL gives Blob a `length` of 0 and File a
                 // length of 2 — which is why neither declares the optional ones and both read
-                // `arguments` instead.
+                // `arguments` instead. What they return is an instance of the class that extends them, if one does.
                 function Blob() {
                     if (!new.target)
                         throw new TypeError("Failed to construct 'Blob': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
-                    return createBlob(arguments[0], arguments[1]);
+                    return Object.setPrototypeOf(createBlob(arguments[0], arguments[1]), new.target.prototype);
                 }
 
                 function File(parts, name) {
@@ -156,7 +156,7 @@ internal sealed class BlobBinding
                         throw new TypeError("Failed to construct 'File': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
                     if (arguments.length < 2)
                         throw new TypeError("Failed to construct 'File': 2 arguments required, but only " + arguments.length + " present.");
-                    return createFile(parts, name, arguments[2]);
+                    return Object.setPrototypeOf(createFile(parts, name, arguments[2]), new.target.prototype);
                 }
 
                 // File IS a Blob (File API §3), so its prototype chain says so and `instanceof Blob`

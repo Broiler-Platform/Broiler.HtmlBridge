@@ -27,9 +27,9 @@ public sealed partial class DomBridge : IDisposable
     /// <see cref="HasPendingTimers"/>) throw <see cref="ObjectDisposedException"/>.
     /// </summary>
     /// <remarks>
-    /// The bridge does not own the script context passed to <c>Attach</c> — the caller (or the
+    /// The bridge does not own the realm passed to <c>Attach</c> — the caller (or the
     /// owning <c>InteractiveSession</c>) disposes it — so this only drops the reference and never
-    /// disposes the context. Pending timer/animation callbacks are dropped, never run: disposal
+    /// disposes the realm. Pending timer/animation callbacks are dropped, never run: disposal
     /// tears down, it does not flush.
     /// </remarks>
     public void Dispose()
@@ -54,14 +54,9 @@ public sealed partial class DomBridge : IDisposable
         // The document/window/visualViewport wrapper roots, dropped by the file that declares them.
         ClearWrapperRoots();
 
-        // The bridge borrows the JS context; only drop the reference. The adopted realm is the same
-        // borrow seen through JSEAL — disposing it releases the adoption, not the context, which is
-        // the host's to dispose (see the realm partial below and IJsRealmAdoption).
-        _realm?.Dispose();
+        // The bridge borrows the realm; only drop the reference.
         _realm = null;
         _proxyBuiltIns = null;
-        _jsContext = null;
-
 
         // Drain anything later PRs registered (currently the layout view is released directly
         // above; the registry is the seam future document services release through).
@@ -69,6 +64,19 @@ public sealed partial class DomBridge : IDisposable
     }
 
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_disposed, this);
+
+    /// <summary>
+    /// Runs no more of the page's tasks, and ends its workers: its realm is over, and the document stays as it is
+    /// (<c>PageRealm.HasEnded</c>).
+    /// </summary>
+    internal void StopScripts()
+    {
+        _eventLoop.Stop();
+        _workers.Dispose();
+    }
+
+    /// <summary>Has <paramref name="resource"/>, which a host made for this bridge alone, disposed of with it, last of all.</summary>
+    internal void DisposeWith(IDisposable resource) => _disposal.Add(resource);
 
     /// <summary>
     /// Clears the per-session browser-runtime collections — timer/interval/animation-frame and
@@ -130,31 +138,10 @@ public sealed partial class DomBridge : IDisposable
     }
 }
 
-/// <summary>
-/// The bridge's JSEAL realm: the engine-neutral half of the seam that <c>_jsContext</c> is the
-/// engine-specific half of.
-/// </summary>
+/// <summary>The JSEAL realm the bridge is attached to, which every binding builds its objects through.</summary>
 /// <remarks>
-/// <para>
-/// <b>Both halves name the same realm.</b> Every binding builds its objects through
-/// <see cref="Realm"/>, except the array <c>SetAdoptedStyleSheets</c> copies in engine terms
-/// (see <c>Runtime/JsInterop.cs</c>). <c>_jsContext</c> has two readers left:
-/// <c>SyncWindowMembersOntoGlobal</c>, which swaps the context's code cache around the window mirror,
-/// and the sub-document module tail in <c>DomBridge/SubDocuments.cs</c>, which runs module roots on
-/// it when it is a module context. While those and <c>RegisterDocument</c>'s own cache swap need the
-/// context,
-/// <c>IDomBridgeRuntime.Attach</c> takes a <c>JSContext</c> rather than an <see cref="IJsRealm"/>;
-/// changing that is the change this whole layer exists to make possible.
-/// </para>
-/// <para>
-/// <b>The realm is adopted, not created.</b> <c>ScriptEngine</c> builds the <c>JSContext</c> and owns
-/// its lifetime; the bridge borrows it, and has always only dropped its reference on teardown rather
-/// than disposing it. Asking the registered provider to wrap what the host handed over preserves
-/// exactly that ownership, and it is why this file references no provider assembly — only
-/// <see cref="JsEngineRegistry"/> and the contracts. <c>ScriptEngine</c>'s document-free entry points
-/// adopt the context they build the same way, through <see cref="DomBridgeHostUtils.AdoptRealm"/>, because they have no
-/// bridge to do it for them.
-/// </para>
+/// It is the host's: the script engine that runs the page makes it and disposes of it. Nothing in this assembly names an
+/// engine, and it references no provider.
 /// </remarks>
 public sealed partial class DomBridge
 {
@@ -163,19 +150,12 @@ public sealed partial class DomBridge
     /// <summary>
     /// The realm this bridge is attached to.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The bridge is not attached to a context yet.</exception>
+    /// <exception cref="InvalidOperationException">The bridge is not attached to a realm yet.</exception>
     internal IJsRealm Realm =>
         _realm ?? throw new InvalidOperationException(
             "The DOM bridge has no JavaScript realm. A binding asked for one before Attach ran, or " +
             "after the bridge was torn down.");
 }
-
-// NO ENGINE NAMESPACE IS LEFT IN THIS FILE. The last one was the engine's array type, for
-// `window.frames`, and the pin recorded for it was never real: the caller this file named as
-// taking the engine's array -- DomBridge/Registration/Window.cs -- converted it straight back to
-// a handle on the line it received it, so the reference bought a round trip and nothing else.
-// The array is minted through the realm now and both halves of that pair are gone, along with
-// the engine value list the builder collected into.
 
 /// <summary>
 /// Sibling partial peeled out of <c>DomBridge.cs</c> to keep the
@@ -353,6 +333,8 @@ public sealed partial class DomBridge
             RenderLogger.LogError(LogCategory.JavaScript, "DomBridge.FireWindowLoadEvent",
                 $"Error firing window.onload: {ex.Message}", ex);
         }
+
+        RunJobsAfterCallback(realm);
 
         try
         {
@@ -543,6 +525,10 @@ public sealed partial class DomBridge
             {
                 RenderLogger.LogWarning(LogCategory.JavaScript, "DomBridge.window.dispatchEvent",
                     $"on{eventType} handler error: {ex.Message}", ex);
+            }
+            finally
+            {
+                RunJobsAfterCallback(realm);
             }
         }
 

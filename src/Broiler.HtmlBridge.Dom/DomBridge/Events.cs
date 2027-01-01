@@ -1,4 +1,5 @@
-﻿using System.Runtime.InteropServices;
+﻿using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Broiler.Dom;
 using Broiler.JSeal;
@@ -14,12 +15,12 @@ namespace Broiler.HtmlBridge;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The realm carries its own <c>EventTarget</c>, a JS-engine class whose <c>addEventListener</c>
-/// keeps its listeners in fields on the C# instance. A DOM wrapper is an ordinary object and never
+/// The realm's <c>EventTarget</c> (<c>Polyfills/event-target.js</c>) keeps the listeners of what it has constructed. A DOM
+/// wrapper is an ordinary object and never
 /// one of those, so borrowing the prototype method threw: <c>node instanceof EventTarget</c>
 /// answered <see langword="true"/> — the interface graph says so — while
 /// <c>EventTarget.prototype.addEventListener.call(node, 'x', fn)</c> was a
-/// <c>TypeError: Failed to convert this to EventTarget</c>. The bridge's own
+/// <c>TypeError</c>. The bridge's own
 /// <c>addEventListener</c> was a separate function installed as an own property of every wrapper, so
 /// <c>node.addEventListener === EventTarget.prototype.addEventListener</c> was
 /// <see langword="false"/> where a browser says <see langword="true"/>.
@@ -31,13 +32,12 @@ namespace Broiler.HtmlBridge;
 /// never added.
 /// </para>
 /// <para>
-/// <b>Routing by receiver, with the engine's own behaviour preserved.</b> The replacement resolves
+/// <b>Routing by receiver.</b> The replacement resolves
 /// the receiver in three steps: the window object, then any registered node wrapper — which covers
 /// elements, text, comments, fragments <em>and</em> the document, since the document's wrapper is
 /// registered as its node's and its listener store is the same per-node one — and otherwise
-/// delegates to the function the engine installed. So <c>new EventTarget()</c>, an
-/// <c>AbortSignal</c> and every other engine-side target keep working exactly as before, and only a
-/// receiver this bridge owns is taken over.
+/// delegates to the function that was there, whose receiver is <c>new EventTarget()</c> or an object of a class that
+/// extends it.
 /// </para>
 /// <para>
 /// With one function serving every receiver, the per-wrapper copies are redundant and are gone: a
@@ -69,35 +69,33 @@ public sealed partial class DomBridge
     private bool _eventTargetRoutingReady;
 
     /// <summary>
-    /// Replaces <c>EventTarget.prototype</c>'s <c>addEventListener</c>, <c>removeEventListener</c>
-    /// and <c>dispatchEvent</c> with versions that route by receiver. A no-op when the realm has no
-    /// <c>EventTarget</c>.
+    /// Installs <c>EventTarget</c>, and replaces its prototype's <c>addEventListener</c>, <c>removeEventListener</c>
+    /// and <c>dispatchEvent</c> with versions that route by receiver.
     /// </summary>
     /// <remarks>
-    /// The three functions the engine installed are read out first and captured, because the very
+    /// The three functions the interface came with are read out first and captured, because the very
     /// next thing this does is overwrite them; each routed method keeps its own so that a receiver
     /// this bridge does not own still reaches the one that was there.
     /// </remarks>
     internal void RegisterEventTargetRouting()
     {
-        var proto = PrototypeHandleOfInterface("EventTarget");
-        if (!proto.IsObject)
-            return;
-
         var realm = Realm;
-        var engineAdd = realm.GetProperty(proto, "addEventListener");
-        var engineRemove = realm.GetProperty(proto, "removeEventListener");
-        var engineDispatch = realm.GetProperty(proto, "dispatchEvent");
+        realm.EvaluateHostScript(PolyfillAssets.EventTarget, "polyfill:event-target");
 
-        RouteEventTargetMethod(proto, "addEventListener", 2, engineAdd,
+        var proto = PrototypeHandleOfInterface("EventTarget");
+        var plainAdd = realm.GetProperty(proto, "addEventListener");
+        var plainRemove = realm.GetProperty(proto, "removeEventListener");
+        var plainDispatch = realm.GetProperty(proto, "dispatchEvent");
+
+        RouteEventTargetMethod(proto, "addEventListener", 2, plainAdd,
             (in JsCall call, DomNode node) => Dom.Features.EventTargetBinding.AddEventListener(this, node, in call),
             (in JsCall call) => Dom.Features.WindowEventTargetBinding.AddEventListener(this, in call));
 
-        RouteEventTargetMethod(proto, "removeEventListener", 2, engineRemove,
+        RouteEventTargetMethod(proto, "removeEventListener", 2, plainRemove,
             (in JsCall call, DomNode node) => Dom.Features.EventTargetBinding.RemoveEventListener(this, node, in call),
             (in JsCall call) => Dom.Features.WindowEventTargetBinding.RemoveEventListener(this, in call));
 
-        RouteEventTargetMethod(proto, "dispatchEvent", 1, engineDispatch,
+        RouteEventTargetMethod(proto, "dispatchEvent", 1, plainDispatch,
             (in JsCall call, DomNode node) => Dom.Features.EventTargetBinding.DispatchEvent(this, node, in call),
             (in JsCall call) => Dom.Features.WindowEventTargetBinding.DispatchEvent(this, in call));
 
@@ -111,16 +109,16 @@ public sealed partial class DomBridge
     private delegate JsValue WindowEventTargetOperation(in JsCall call);
 
     /// <summary>
-    /// Installs one routed method on <c>EventTarget.prototype</c>, keeping the engine's own as the
+    /// Installs one routed method on <c>EventTarget.prototype</c>, keeping the one that was there as the
     /// fallback for a receiver this bridge does not own.
     /// </summary>
     /// <remarks>
-    /// The property is enumerable, configurable and writable — the attributes the engine's own three
-    /// carried and the ones Web IDL asks for on a prototype — so only the <em>body</em> of each
+    /// The property is enumerable, configurable and writable — the attributes the three it replaces
+    /// carry and the ones Web IDL asks for on a prototype — so only the <em>body</em> of each
     /// changes, not its descriptor. The declared <c>length</c> is Web IDL's, measured against
     /// Chromium: 2, 2, 1.
     /// </remarks>
-    private void RouteEventTargetMethod(JsValue proto, string name, int length, JsValue engineMethod,
+    private void RouteEventTargetMethod(JsValue proto, string name, int length, JsValue plainMethod,
         NodeEventTargetOperation onNode, WindowEventTargetOperation onWindow)
     {
         Realm.DefineValue(proto, name, Realm.NewMethod(name, (in call) =>
@@ -150,7 +148,7 @@ public sealed partial class DomBridge
                     return onNode(in call, node);
             }
 
-            return InvokeEngineEventTargetMethod(engineMethod, name, in call);
+            return InvokePlainEventTargetMethod(plainMethod, in call);
         }, length));
     }
 }
@@ -244,8 +242,6 @@ public sealed partial class DomBridge
 
         try
         {
-            RequireFunctionBody(realm, code);
-
             // SVG 1.1 §16.2.2 names the event object `evt` inside an event-handler attribute,
             // where HTML §8.1.5.1 names it `event`. Both are real: an element in SVG content is
             // reached through the SVG rule, and the SVG test suites are written to it —
@@ -268,8 +264,8 @@ public sealed partial class DomBridge
             // they had to go on.
             //
             // The code can end in a comment, which goes on to the end of its line.
-            var fn = realm.EvaluateClassicScript(
-                $"(function(event) {{ {svgEventAlias}{code}\n}})", "inline-event-handler");
+            var fn = NewHandler(
+                realm, code, $"(function(event) {{ {svgEventAlias}{code}\n}})", LabelOf(element.OwnerDocument, "inline-event-handler"));
             if (fn.IsFunction && windowsHandler)
                 SetWindowReflectedHandler(element, eventName, fn);
             else if (fn.IsFunction)
@@ -282,6 +278,32 @@ public sealed partial class DomBridge
             RenderLogger.LogWarning(LogCategory.JavaScript, "DomBridge.CompileInlineEventAttribute",
                 $"Failed to compile on{eventName} handler: {ex.Message}", ex);
         }
+    }
+
+    // By label and source: a function that answers a new handler with that source.
+    private static readonly ConditionalWeakTable<IJsRealm, Dictionary<(string Label, string Source), JsValue>> HandlerFactories = [];
+    private const int MostHandlerFactories = 1_000;
+
+    /// <summary>A new function with <paramref name="source"/>, whose body is <paramref name="code"/>.</summary>
+    /// <remarks>
+    /// Every element has one of its own, and it is compiled once: a table that a page draws anew has the same handlers in
+    /// every row, and a realm takes its time over each script and may keep it for good.
+    /// </remarks>
+    private static JsValue NewHandler(IJsRealm realm, string code, string source, string label)
+    {
+        var factories = HandlerFactories.GetOrCreateValue(realm);
+        if (!factories.TryGetValue((label, source), out var factory))
+        {
+            RequireFunctionBody(realm, code);
+            factory = realm.EvaluateClassicScript($"(function () {{ return {source}; }})", label);
+
+            // A page may well give every row a text of its own.
+            if (factories.Count == MostHandlerFactories)
+                factories.Clear();
+            factories.Add((label, source), factory);
+        }
+
+        return realm.Invoke(factory, JsValue.Undefined);
     }
 
     /// <summary>

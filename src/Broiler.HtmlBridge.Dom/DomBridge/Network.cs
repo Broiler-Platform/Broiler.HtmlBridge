@@ -234,58 +234,47 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
+    /// The document a classic script of <paramref name="document"/> asks for modules as: <see langword="null"/> for the page's
+    /// own, or the frame's. <see langword="false"/> when its frame shows another one by now, whose script runs no more.
+    /// </summary>
+    internal bool TryGetModuleClient(DomDocument document, out Scripting.ModuleClient? client)
+    {
+        var responsible = ResponsibleDocumentOf(document);
+        client = null;
+        if (ReferenceEquals(responsible, _document))
+            return true;
+        if (!_frameDocumentContexts.TryGetValue(responsible, out var context))
+            return false;
+
+        var policies = _frameScriptPolicies.TryGetValue(responsible, out var recorded)
+            ? recorded
+            : new Scripting.ContentSecurityPolicySet(Csp);
+        client = new Scripting.ModuleClient(context, policies, BaseUrlOf(responsible));
+        return true;
+    }
+
+    /// <summary>What a specifier resolves against in an <c>import()</c> of a classic script of the page's own document.</summary>
+    internal string PageBaseUrl => BaseUrlOf(_document);
+
+    /// <summary>
+    /// <paramref name="label"/> for a classic script of <paramref name="document"/>. An engine may tell by it whose script
+    /// calls <c>import()</c>, so it has the document in it then (<see cref="Dom.Runtime.IPageModules.LabelScript"/>).
+    /// </summary>
+    private string LabelOf(DomDocument? document, string label)
+    {
+        if (Engine?.Modules is not { } modules)
+            return label;
+
+        var responsible = document is null ? _document : ResponsibleDocumentOf(document);
+        return modules.LabelScript(label, ReferenceEquals(responsible, _document) ? null : responsible);
+    }
+
+    /// <summary>
     /// Records the Content-Security-Policies a frame document's scripts are checked against: what its
     /// response delivered or it inherited, and what its own markup declares.
     /// </summary>
     private void SetFrameScriptPolicies(DomDocument frameDocument, Scripting.ContentSecurityPolicySet policies) =>
         _frameScriptPolicies[frameDocument] = policies;
-
-    /// <summary>
-    /// Makes a classic script's <c>import()</c> a request of the document whose script calls it.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// Every document shares one realm and one module context, and the engine gives an <c>import()</c>
-    /// in a classic script no referrer: it resolves the specifier against whichever module root ran last
-    /// and the module context fetched it as the top document's — with the page's cookies, as same-origin
-    /// with the page, under the page's policy — when a frame's script, timer or promise reaction called
-    /// it. The engine reaches the global <c>import</c> function for every such call, so it is replaced
-    /// here by one that asks which document's script is running (the window context, as
-    /// <see cref="CurrentScriptDocumentContext"/> does) and hands the call to the module context as that
-    /// document's (<see cref="Scripting.BridgeModuleContext.ImportForClassicScript{T}"/>). A module's
-    /// own <c>import()</c> uses the loader the engine injects into it, and its requester is its root's.
-    /// </para>
-    /// <para>
-    /// Only a page with a module context has one to replace: without module roots the engine runs
-    /// classic script on a plain context, whose <c>import()</c> has no loader at all.
-    /// </para>
-    /// </remarks>
-    private void InstallClassicScriptImportAttribution(IJsRealm realm, Scripting.BridgeModuleContext? modules)
-    {
-        if (modules is null)
-            return;
-
-        var engineImport = realm.GetProperty(realm.Global, "import");
-        if (!engineImport.IsFunction)
-            return;
-
-        // Not enumerable and not writable, as the engine's own is.
-        realm.DefineValue(
-            realm.Global,
-            "import",
-            realm.NewMethod(
-                "import",
-                (in JsCall call) =>
-                {
-                    var callRealm = call.Realm;
-                    var arguments = call.Arguments.ToArray();
-                    return modules.ImportForClassicScript(
-                        CurrentScriptModuleClient(),
-                        () => callRealm.Invoke(engineImport, JsValue.Undefined, arguments));
-                },
-                1),
-            JsPropertyFlags.Configurable);
-    }
 
     /// <summary>
     /// The script fetch context for <paramref name="document"/>, or <see langword="null"/> without a
@@ -303,8 +292,7 @@ public sealed partial class DomBridge
     /// cancelled and its frame contexts are dropped.
     /// </summary>
     /// <param name="documentUrl">The attached URL, or <see langword="null"/> for none (about:blank).</param>
-    /// <param name="modules">The context being attached, when the host built it as a module context.</param>
-    private void BeginDocumentContext(Uri? documentUrl, Scripting.BridgeModuleContext? modules)
+    private void BeginDocumentContext(Uri? documentUrl)
     {
         if (_documentContextAttached)
         {
@@ -320,10 +308,10 @@ public sealed partial class DomBridge
         _documentContextAttached = true;
         _documentContext = CreateTopDocumentContext(documentUrl ?? AboutBlank);
 
-        // A module context the host built for this document gets the document's identity and
-        // lifetime now, before any module can be fetched: roots run, and dynamic imports happen,
-        // only after Attach. The host's engine never needs the network itself.
-        modules?.BindDocument(ScriptFetchFor(_documentContext));
+        // The page's modules get the document's identity and lifetime now, before any can be fetched:
+        // roots run, and dynamic imports happen, only after Attach. The host's engine never needs the
+        // network itself.
+        Engine?.Modules?.BindDocument(ScriptFetchFor(_documentContext));
     }
 
     private DocumentRequestContext CreateTopDocumentContext(Uri documentUrl) =>

@@ -21,37 +21,23 @@
   </ItemGroup>
 
   <!--
-    Scripting is the top of the Broiler.JS side of this component and reaches Dom, Core,
-    DomBridgeUtils, Jseal and Jseal.BroilerJs transitively, so one reference is the whole
-    default closure. The suite tests internals of several of those; each grants
-    InternalsVisibleTo to this assembly by name.
+    ONE ENGINE OR THE OTHER, AND NEVER BOTH. The suite runs the same tests on whichever engine the configuration
+    names: TestEngine.cs makes ScriptEngine the one on Broiler.VM under BROILER_VM_JS, the constant
+    eng/Broiler.Configurations.props defines from $(BroilerJavaScriptEngine).
+
+    Referencing both would hide what the VM configuration is for: that a host can have pages on Broiler.VM with
+    nothing of Broiler.JS in its closure. A reference that brought it back would compile here and fail
+    EngineClosureTests.
+
+    Either project reaches Dom, Core and DomBridgeUtils transitively. The suite tests internals of several of those; each
+    grants InternalsVisibleTo to this assembly by name.
   -->
-  <ItemGroup>
+  <ItemGroup Condition="'$(BroilerJavaScriptEngine)' != 'Vm'">
     <ProjectReference Include="..\..\src\Broiler.HtmlBridge.Scripting\Broiler.HtmlBridge.Scripting.csproj" />
   </ItemGroup>
-
-  <!--
-    THE VM SIDE IS CONDITIONAL, AND THE CONDITION IS THE POINT.
-
-    VmScriptEngineTests names the VM script engine, so an unconditional reference would drag
-    the five Broiler.VM projects into every build of this suite — precisely the coupling the
-    two configurations exist to keep optional. That file guards ITSELF with
-    `#if BROILER_VM_JS`, the constant eng/Broiler.Configurations.props defines from
-    $(BroilerJavaScriptEngine), so it needs no item here.
-
-    Jseal/VmProviderRegistration.cs cannot use that trick: it exists to NAME the provider
-    assembly so the CLR loads it and its module initializer runs, and a file emptied by a
-    preprocessor guard would still leave a reference-less build trying to resolve the item.
-    It is conditioned as an item instead.
-
-    The conformance suite itself names no engine type — that is what makes it a conformance
-    suite — so it cannot be the thing that registers a provider. Registration happens here,
-    in the assembly that already knows which configuration it is.
-  -->
   <ItemGroup Condition="'$(BroilerJavaScriptEngine)' == 'Vm'">
     <ProjectReference Include="..\..\src\Broiler.HtmlBridge.Scripting.Vm\Broiler.HtmlBridge.Scripting.Vm.csproj" />
   </ItemGroup>
-
 
   <!--
     The thread pool starts with a thread per core, and the test classes that run side by side take as many. It adds

@@ -25,14 +25,14 @@ internal static class AsyncDrainOperations
     /// bridge-backed execution environment settles or the iteration limit is reached.
     /// </summary>
     public static AsyncDrainStatus DrainUntilSettled(
-        MicroTaskQueue microTasks,
+        PageRealm page,
         IDomBridgeRuntime bridge,
         Action? onBatchCompleted = null,
         CancellationToken cancellationToken = default,
         string callerName = "AsyncDrainOperations.DrainUntilSettled",
         double virtualTimeBudgetMs = DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs)
     {
-        ArgumentNullException.ThrowIfNull(microTasks);
+        ArgumentNullException.ThrowIfNull(page);
         ArgumentNullException.ThrowIfNull(bridge);
 
         var inFlight = bridge as Dom.Runtime.IWorkInFlight;
@@ -43,9 +43,9 @@ internal static class AsyncDrainOperations
 
             var hadWork = false;
 
-            if (microTasks.Count > 0)
+            if (page.HasMicrotasks)
             {
-                microTasks.Drain();
+                page.Drain();
                 hadWork = true;
             }
 
@@ -75,7 +75,7 @@ internal static class AsyncDrainOperations
 
         RenderLogger.LogWarning(LogCategory.JavaScript, callerName,
             $"Async work still due after {DomBridgeRuntimeLimits.AsyncDrainIterationLimit} drain iterations; " +
-            $"stopping with pending microtasks={microTasks.Count}. " +
+            $"stopping with {(page.HasMicrotasks ? "microtasks" : "no microtasks")} pending. " +
             "A callback is rescheduling itself with no delay, so the virtual clock cannot advance.");
 
         return AsyncDrainStatus.Exhausted;

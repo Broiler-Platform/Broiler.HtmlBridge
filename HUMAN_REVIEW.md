@@ -37,7 +37,7 @@ not do that for it.
 
 | Review | Scope | Status |
 |---|---|---|
-| [ ] | `src/` — the five bridge assemblies | **PENDING** |
+| [ ] | `src/` — the six bridge assemblies | **PENDING** |
 | [ ] | `tests/` — unit and integration test suite | **PENDING** |
 
 Reviewer: _not yet assigned_
@@ -62,8 +62,9 @@ submodule bump — an approval is revision-scoped and does not carry forward.
 
 `Broiler.VM` is a **conditional** dependency and that is a statement about the build graph,
 not about review scope. Under `Debug`/`Release` nothing of it is restored, built or copied.
-Under `Debug-VM`/`Release-VM` — which CI builds and tests, and which gains ~120 test cases —
-its code runs. **A reviewer scoping a `-VM` build is reviewing that code too.**
+Under `Debug-VM`/`Release-VM` — which CI builds and tests — it runs every page's script, as machine
+code where the process can, and nothing of Broiler.JS is there. **A reviewer scoping a `-VM` build is
+reviewing that code instead of Broiler.JS's.**
 
 That component landed its implementation unreviewed under a rule its owner recorded on
 2026-08-28: human review gates a *release*, not a development step. That rule is that

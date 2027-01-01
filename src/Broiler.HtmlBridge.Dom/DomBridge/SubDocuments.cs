@@ -3,7 +3,6 @@ using Broiler.JSeal;
 using Broiler.HtmlBridge.Logging;
 using Broiler.HtmlBridge.Scripting;
 using Broiler.HtmlBridge.Internal.Scripting;
-using Broiler.JavaScript.Modules;
 using Broiler.Net.Http;
 using Broiler.Dom;
 using Broiler.Dom.Html;
@@ -590,8 +589,7 @@ public sealed partial class DomBridge
         //
         // 'unsafe-eval' does not govern a script element, and a realm narrowed by a policy that
         // forbids evaluation must still run these -- which is what the classic member exists to
-        // express. The MODULE ROOTS below stay on the context because they need a JSModuleContext the
-        // source contract does not describe at all.
+        // express. The module roots below are the engine's module loader's (IPageModules).
         if (GetContentDocument(containerElement) is not { } frameDocument)
             return;
 
@@ -640,19 +638,14 @@ public sealed partial class DomBridge
             RunSubDocumentScripts(realm, containerElement, frameDocument,
                 extraction.DeferredScripts, "subdocument:defer:", "Sub-document deferred script error");
 
-            // ES modules run last (they are deferred), through the engine's own module
-            // machinery — exactly like the main page (ScriptEngine.RunPageScripts). This needs a module
-            // realm, so it runs only when the sub-document shares an engine-driven parent context (a
-            // JSModuleContext / BridgeModuleContext) and the engine binds static imports. The string-rewriting
-            // EsModuleLinker fallback was retired, so a sub-document module under a plain-JSContext parent
-            // (no top-level modules on the host page) is not executed — a documented limitation of the
-            // engine-only module path.
-            if (_jsContext is JSModuleContext subModuleContext
-                && EngineModuleSupport.Available
+            // ES modules run last (they are deferred), through the engine's module loader, as the page's do.
+            // Without one the frame's are not run: under Broiler.JS a page has one only when it has a module
+            // root of its own.
+            if (Engine?.Modules is { } modules
                 && extraction.ModuleRoots.Count > 0
                 && !HasFrameDocumentLoadEnded(containerElement, frameDocument))
             {
-                QueueSubDocumentModuleRoots(containerElement, subWindow, subModuleContext, extraction.ModuleRoots);
+                QueueSubDocumentModuleRoots(containerElement, frameDocument, subWindow, modules, extraction.ModuleRoots);
             }
         });
     }
@@ -688,35 +681,30 @@ public sealed partial class DomBridge
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>Every part of a frame's module runs as a job of the frame's window.</b> The roots run on the
-    /// top document's module context, and are started from the job
-    /// (<see cref="BridgeModuleContext.StartDocumentRoot"/>) rather than evaluated on the engine's worker
-    /// (<c>RunScriptAsync</c>): the load, the evaluation and every continuation after it are posted to
-    /// the frame's job queue, which runs each in the frame's window context. Nothing waits for them, so
+    /// <b>Every part of a frame's module runs as a job of the frame's window.</b> The roots are started from
+    /// the job (<see cref="Dom.Runtime.IPageModules.StartDocumentRoot"/>): the load, the evaluation and every
+    /// continuation after it run in the frame's window context. Nothing waits for them, so
     /// a module whose top-level <c>await</c> waits for a timer or an event holds up no drain -- not the
     /// load, and not a host that steps the page from its UI thread -- and no part of it can outlast a
     /// wait and resume as the embedding page. Its static imports are read synchronously, as the frame's
     /// classic scripts are, each within the scripts' fetch budget.
     /// </para>
     /// <para>
-    /// That needs the host's microtask queue and the engine's job seam
-    /// (<see cref="MicroTaskQueue"/>, <see cref="EngineJobs"/>, both set by <c>ScriptEngine</c>) and
-    /// the bridge's own module context. Without them there is nothing that would run the frame's module
-    /// as the frame, so it is not run, and that is logged.
+    /// That needs the host's microtask queue (<see cref="MicroTaskQueue"/>). Without it there is nothing that
+    /// would run the frame's module as the frame, so it is not run, and that is logged.
     /// </para>
     /// </remarks>
     private void QueueSubDocumentModuleRoots(
         DomElement containerElement,
+        DomDocument frameDocument,
         JsValue subWindow,
-        JSModuleContext moduleContext,
+        Dom.Runtime.IPageModules modules,
         IReadOnlyList<Broiler.HtmlBridge.Scripting.ModuleRoot> roots)
     {
-        if (moduleContext is not BridgeModuleContext bridgeModules ||
-            MicroTaskQueue is null ||
-            EngineJobs is null)
+        if (MicroTaskQueue is null)
         {
             RenderLogger.LogWarning(LogCategory.JavaScript, "DomBridge.ExecuteSubDocumentScripts",
-                $"Sub-document module roots not run: {roots.Count} root(s) need the bridge's module context and a host job queue to run as their frame.");
+                $"Sub-document module roots not run: {roots.Count} root(s) need a host job queue to run as their frame.");
             return;
         }
 
@@ -724,7 +712,7 @@ public sealed partial class DomBridge
         // this document's own, which the page's roots cannot share, and under the frame's own policies
         // rather than the page's.
         var client = FrameModuleClient(containerElement);
-        var registered = bridgeModules.RegisterDocumentRoots(roots, client, client.BaseUrl);
+        var registered = modules.RegisterDocumentRoots(frameDocument, roots, client, client.BaseUrl);
 
         _windowContext.TryEnqueueJob(subWindow, () =>
         {
@@ -732,7 +720,7 @@ public sealed partial class DomBridge
             {
                 try
                 {
-                    var run = bridgeModules.StartDocumentRoot(root);
+                    var run = modules.StartDocumentRoot(root);
                     if (run.IsCompleted)
                         run.GetAwaiter().GetResult();
                     else
@@ -785,13 +773,15 @@ public sealed partial class DomBridge
 
             try
             {
-                realm.EvaluateClassicScript(script, $"{labelPrefix}{ordinal++}");
+                realm.EvaluateClassicScript(script, LabelOf(frameDocument, $"{labelPrefix}{ordinal++}"));
             }
             catch (Exception ex)
             {
                 RenderLogger.LogWarning(LogCategory.JavaScript, "DomBridge.ExecuteSubDocumentScripts",
                     $"{errorMessage}: {ex.Message}", ex);
             }
+
+            RunJobsAfterCallback(realm);
         }
     }
 
