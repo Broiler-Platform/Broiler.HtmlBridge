@@ -81,6 +81,9 @@ public sealed partial class DomBridge
             // source (see SerializeInlineStyleForEngine), so the engine reads JS-set inline from the
             // map, not the style attribute it is synced to (anchor bakes stay in the baked overlay).
             engine.SetInlineStyleSource(SerializeInlineStyleForEngine);
+            // A render projection is written to while it is built, from the styles that it had before.
+            if (ReferenceEquals(ResolveRenderSource(docRoot), docRoot))
+                engine.StylesCleared += cleared => _styleContext.OnStylesCleared(engine, cleared);
             return new ComputedStyleEngineScope(new CssStyleScopeBuilder(engine, new BridgeStyleSheetLoader(this, docRoot)), engine);
         });
 

@@ -433,15 +433,17 @@ internal sealed partial class AttributesBinding(IAttributesHost host)
 
     internal void SetAttributeLikeSetAttribute(DomElement element, string attrName, string attrVal)
     {
+        if (string.Equals(attrName, "style", StringComparison.OrdinalIgnoreCase))
+        {
+            _host.WriteStyleAttribute(element, attrVal, () => DomBridgeUtils.SetAttr(element, attrName, attrVal));
+            return;
+        }
+
         DomBridgeUtils.SetAttr(element, attrName, attrVal);
         if (string.Equals(attrName, "id", StringComparison.OrdinalIgnoreCase))
             element.Id = attrVal;
         else if (string.Equals(attrName, "class", StringComparison.OrdinalIgnoreCase))
             element.ClassName = attrVal;
-        else if (string.Equals(attrName, "style", StringComparison.OrdinalIgnoreCase))
-        {
-            _host.ApplyStyleAttribute(element, attrVal);
-        }
         else if (attrName.Length > 2 && attrName.StartsWith("on", StringComparison.OrdinalIgnoreCase))
         {
             _host.CompileInlineEventAttribute(element, attrName, attrVal);
@@ -449,7 +451,7 @@ internal sealed partial class AttributesBinding(IAttributesHost host)
 
         if (string.Equals(attrName, "class", StringComparison.OrdinalIgnoreCase))
             _host.InvalidateStyleAfterWriteTo(element);
-        else if (!string.Equals(attrName, "style", StringComparison.OrdinalIgnoreCase))
+        else
             _host.InvalidateStyleScope(element);
     }
 
@@ -496,15 +498,17 @@ internal sealed partial class AttributesBinding(IAttributesHost host)
                 DomBridgeUtils.RemoveAttr(element, previousQualifiedName);
         }
 
+        if (string.Equals(attrName, "style", StringComparison.OrdinalIgnoreCase))
+        {
+            _host.WriteStyleAttribute(element, attrVal, () => element.SetAttributeNS(namespaceUri, attrName, attrVal));
+            return;
+        }
+
         element.SetAttributeNS(namespaceUri, attrName, attrVal);
         if (string.Equals(attrName, "id", StringComparison.OrdinalIgnoreCase))
             element.Id = attrVal;
         else if (string.Equals(attrName, "class", StringComparison.OrdinalIgnoreCase))
             element.ClassName = attrVal;
-        else if (string.Equals(attrName, "style", StringComparison.OrdinalIgnoreCase))
-        {
-            _host.ApplyStyleAttribute(element, attrVal);
-        }
         else if (string.IsNullOrEmpty(namespaceUri) && attrName.Length > 2 && attrName.StartsWith("on", StringComparison.OrdinalIgnoreCase))
         {
             _host.CompileInlineEventAttribute(element, attrName, attrVal);
@@ -512,7 +516,7 @@ internal sealed partial class AttributesBinding(IAttributesHost host)
 
         if (string.Equals(attrName, "class", StringComparison.OrdinalIgnoreCase))
             _host.InvalidateStyleAfterWriteTo(element);
-        else if (!string.Equals(attrName, "style", StringComparison.OrdinalIgnoreCase))
+        else
             _host.InvalidateStyleScope(element);
     }
 

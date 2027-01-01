@@ -194,7 +194,8 @@ public sealed partial class DomBridge
     /// by the shared style engine; only inline declarations and JavaScript-set values
     /// remain in the bridge-owned declaration map.
     /// </summary>
-    internal void InvalidateElementStyles(DomElement element)
+    /// <returns>Whether there were any.</returns>
+    internal bool InvalidateElementStyles(DomElement element)
     {
         // 1. Collect property names that come from the inline style attribute.
         //    These must never be cleared or overwritten by the cascade.
@@ -212,6 +213,7 @@ public sealed partial class DomBridge
             .ToList();
         foreach (var key in keysToRemove)
             InlineStyle(element).Remove(key);
+        return keysToRemove.Count > 0;
     }
 
     /// <summary>Opens a style-invalidation batch: <see cref="InvalidateStyleScope"/> then defers its
@@ -248,15 +250,36 @@ public sealed partial class DomBridge
     /// <paramref name="element"/>.
     /// </summary>
     /// <remarks>
-    /// Every resolved style is dropped, as the write can restyle any element. But no declarations of another element
-    /// are looked through for some that came from a rule (<see cref="InvalidateElementStyles"/>): only a render
-    /// projection's elements get such, and scripts do not write to these. On a page of 1,500 elements that was most of
-    /// what the write took.
+    /// <para>
+    /// The style engine hears of the write from the document. It has dropped the styles that the write can reach, and the
+    /// bridge has with it (<see cref="DocumentStyleContext.OnStylesCleared"/>), so the other ones stay. But it knows one
+    /// document, and the style of a frame is the viewport of what is in it.
+    /// </para>
+    /// <para>
+    /// No declarations of another element are looked through for some that came from a rule
+    /// (<see cref="InvalidateElementStyles"/>): only a render projection's elements get such, and scripts do not write to
+    /// these. On a page of 1,500 elements that was most of what the write took.
+    /// </para>
     /// </remarks>
     internal void InvalidateStyleAfterWriteTo(DomElement element)
     {
-        ClearComputedPropsCache();
-        InvalidateElementStyles(element);
+        if (InvalidateElementStyles(element) || _styleContext.StylesOtherThan(element.OwnerDocument))
+            ClearComputedPropsCache();
+    }
+
+    /// <summary>
+    /// Has <paramref name="write"/> write the <c>style</c> attribute of <paramref name="element"/>, whose declarations
+    /// (<see cref="InlineStyle"/>) have been changed already, as the engine takes them from there once it hears of it.
+    /// </summary>
+    private void WriteStyleAttribute(DomElement element, Action write)
+    {
+        var version = element.OwnerDocument?.Version;
+        write();
+
+        // The same text can stand for declarations in another order, and then there is nothing to hear of.
+        if (version is null || version == element.OwnerDocument?.Version)
+            ClearComputedPropsCache();
+        InvalidateStyleAfterWriteTo(element);
     }
 
     private void FlushPendingStyleInvalidations()
