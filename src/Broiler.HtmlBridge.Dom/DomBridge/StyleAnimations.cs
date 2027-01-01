@@ -275,7 +275,7 @@ public sealed partial class DomBridge
             return;
 
         (shown.Style, shown.IsRendered) = (style, isRendered);
-        var now = _eventLoop.VirtualNowMs;
+        var now = _eventLoop.AnimationNowMs;
         FollowTransitions(element, pseudoElement, shown, wasRendered ? before : null, now);
         FollowStyleAnimations(element, pseudoElement, shown, rules, now);
     }

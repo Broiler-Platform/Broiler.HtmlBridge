@@ -256,21 +256,22 @@ public sealed partial class DomBridge
         // exactly why an unmeasured network phase can only report 0 rather than a negative number.
         var fetchTiming = DocumentFetchTiming;
         var performanceTimeOrigin = fetchTiming?.UnixTimeOriginMs ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var performanceMonotonicOrigin = fetchTiming?.MonotonicOrigin ?? System.Diagnostics.Stopwatch.GetTimestamp();
+        var clock = _eventLoop.Clock;
+        clock.Start(fetchTiming?.MonotonicOrigin ?? System.Diagnostics.Stopwatch.GetTimestamp());
 
         // Performance is an EventTarget: resourcetimingbufferfull is fired at it, and a page listens with
         // addEventListener as often as with the handler (DomBridge/ResourceTimings.cs).
         var eventTarget = realm.GetProperty(realm.Global, "EventTarget");
         var performanceObj = eventTarget.IsFunction ? realm.Construct(eventTarget) : realm.NewObject();
         realm.DefineValue(performanceObj, "timeOrigin", JsValue.Number(performanceTimeOrigin));
-        realm.DefineMethod(performanceObj, "now", 0, (in c) => Dom.Features.WindowDocumentMiscBinding.PerformanceNow(performanceMonotonicOrigin, in c));
+        realm.DefineMethod(performanceObj, "now", 0, (in c) => Dom.Features.WindowDocumentMiscBinding.PerformanceNow(clock, in c));
 
         // The document's PerformanceNavigationTiming entry. Its document-lifecycle marks are stamped by
         // the load sequence, which runs after this, so the entry reads them through this holder rather
-        // than holding values. It shares the monotonic origin with performance.now() above, so a mark
+        // than holding values. It shares the clock with performance.now() above, so a mark
         // and a now() reading are two points on one timeline. See NavigationTimingBinding for what the
         // entry does and does not carry.
-        _navigationTiming = new Dom.Features.NavigationTimingState(performanceMonotonicOrigin);
+        _navigationTiming = new Dom.Features.NavigationTimingState(clock);
         var navigationEntry = Dom.Features.NavigationTimingBinding.BuildEntry(
             realm, _pageUrl, _pageProtocol, _navigationTiming, fetchTiming);
 
@@ -304,7 +305,7 @@ public sealed partial class DomBridge
         // first-contentful-paint pixel opens with `performance.getEntriesByName('first-contentful-paint')`
         // on exactly that guard; no entry has that name here, so it still finds nothing and installs
         // its observer.
-        InstallPerformanceTimeline(performanceObj, navigationEntry, performanceMonotonicOrigin);
+        InstallPerformanceTimeline(performanceObj, navigationEntry);
     }
 
     /// <summary>

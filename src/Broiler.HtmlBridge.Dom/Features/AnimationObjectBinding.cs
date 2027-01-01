@@ -16,8 +16,8 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// <c>Animation.prototype</c>, as in a browser, and find the animation by their receiver.
 /// </para>
 /// <para>
-/// <b>The clock stands still while a script polls.</b> No time passes between two animation frames here, and a page that asks in each of
-/// them whether an animation has got past its delay would ask for ever. So reading the time of one that waits takes it past that.
+/// <b>A script that polls is not kept waiting.</b> A page can ask in each frame whether an animation has got past its delay, and a capture is
+/// made before a long one is over. So reading the time of one that waits takes it past that.
 /// </para>
 /// </remarks>
 internal sealed class AnimationObjectBinding(IAnimationObjectHost host)
@@ -34,6 +34,9 @@ internal sealed class AnimationObjectBinding(IAnimationObjectHost host)
         public string Id { get; set; } = string.Empty;
 
         public Dictionary<string, JsValue> Handlers { get; } = [];
+
+        /// <summary>A start of the animation, and the time on the timeline that a script has been told of it.</summary>
+        public (double Start, double OnTimeline)? Start { get; set; }
 
         public JsValue Ready { get; set; } = JsValue.Missing;
 
@@ -127,20 +130,31 @@ internal sealed class AnimationObjectBinding(IAnimationObjectHost host)
         Attribute("effect", EffectOf);
         Attribute("timeline", _ => realm.GetProperty(realm.GetProperty(realm.Global, "document"), "timeline") is { IsObject: true } timeline
             ? timeline : JsValue.Null);
-        Attribute("startTime", static side => NumberOrNull(side.Animation.StartTime), (side, value) =>
-            Move(side, animation => animation.StartAt(value.IsNullish ? null : realm.ToNumber(value))));
+        Attribute("startTime", side => NumberOrNull(StartOnTimeline(side)), (side, value) =>
+        {
+            if (value.IsNullish)
+            {
+                Move(side, static animation => animation.StartAt(null));
+                return;
+            }
+
+            var onTimeline = realm.ToNumber(value);
+            var start = onTimeline - host.TimelineTime + host.AnimationTime;
+            side.Start = (start, onTimeline);
+            Move(side, animation => animation.StartAt(start));
+        });
         Attribute("currentTime", CurrentTimeOf, (side, value) =>
         {
             if (!value.IsNullish)
-                Move(side, animation => animation.MoveTo(host.PageTime, realm.ToNumber(value)));
+                Move(side, animation => animation.MoveTo(host.AnimationTime, realm.ToNumber(value)));
         });
         Attribute("playbackRate", static side => JsValue.Number(side.Animation.Rate), (side, value) =>
-            Move(side, animation => animation.TurnTo(host.PageTime, realm.ToNumber(value))));
-        Attribute("playState", side => JsValue.String(side.Animation.PlayStateAt(host.PageTime)));
+            Move(side, animation => animation.TurnTo(host.AnimationTime, realm.ToNumber(value))));
+        Attribute("playState", side => JsValue.String(side.Animation.PlayStateAt(host.AnimationTime)));
         Attribute("pending", static _ => JsValue.False);
         Attribute("replaceState", static _ => JsValue.String("active"));
         Attribute("overallProgress", side => NumberOrNull(
-            side.Animation.TimeAt(host.PageTime) is { } time && side.Animation.End is > 0 and < double.PositiveInfinity
+            side.Animation.TimeAt(host.AnimationTime) is { } time && side.Animation.End is > 0 and < double.PositiveInfinity
                 ? Math.Clamp(time / side.Animation.End, 0, 1)
                 : null));
         Attribute("ready", ReadyOf);
@@ -155,7 +169,7 @@ internal sealed class AnimationObjectBinding(IAnimationObjectHost host)
         {
             Move(side, animation =>
             {
-                if (!animation.Finish(host.PageTime))
+                if (!animation.Finish(host.AnimationTime))
                     throw realm.DomError("InvalidStateError", "Failed to execute 'finish' on 'Animation': Cannot finish Animation with an infinite target effect end.");
             });
 
@@ -171,13 +185,13 @@ internal sealed class AnimationObjectBinding(IAnimationObjectHost host)
         Operation("reverse", 0, (side, _) =>
         {
             var animation = side.Animation;
-            animation.TurnTo(host.PageTime, -animation.Rate);
+            animation.TurnTo(host.AnimationTime, -animation.Rate);
             Play(side, "reverse");
             return JsValue.Undefined;
         });
         Operation("pause", 0, (side, _) =>
         {
-            Move(side, animation => animation.Pause(host.PageTime));
+            Move(side, animation => animation.Pause(host.AnimationTime));
             return JsValue.Undefined;
         });
         Operation("cancel", 0, (side, _) =>
@@ -187,7 +201,7 @@ internal sealed class AnimationObjectBinding(IAnimationObjectHost host)
         });
         Operation("updatePlaybackRate", 1, (side, value) =>
         {
-            Move(side, animation => animation.TurnTo(host.PageTime, realm.ToNumber(value)));
+            Move(side, animation => animation.TurnTo(host.AnimationTime, realm.ToNumber(value)));
             return JsValue.Undefined;
         });
         Operation("persist", 0, static (_, _) => JsValue.Undefined);
@@ -231,10 +245,23 @@ internal sealed class AnimationObjectBinding(IAnimationObjectHost host)
 
     private static JsValue NumberOrNull(double? value) => value is { } number ? JsValue.Number(number) : JsValue.Null;
 
+    /// <summary>
+    /// When the animation started, on the timeline. That also goes on while a script runs and the clock of the animations stands still, so
+    /// it is worked out when a script first asks and stays.
+    /// </summary>
+    private double? StartOnTimeline(ScriptSide side)
+    {
+        if (side.Animation.StartTime is not { } start)
+            return null;
+        if (side.Start is not { } told || told.Start != start)
+            side.Start = told = (start, start - host.AnimationTime + host.TimelineTime);
+        return told.OnTimeline;
+    }
+
     private JsValue CurrentTimeOf(ScriptSide side)
     {
         var animation = side.Animation;
-        var now = host.PageTime;
+        var now = host.AnimationTime;
         animation.IsSeenByScript = true;
         if (animation is { Source: AnimationSource.Style, Timing.DelayMs: > 0 } && animation.PlayStateAt(now) == "running" &&
             animation.TimeAt(now) <= animation.Timing.DelayMs)
@@ -247,7 +274,7 @@ internal sealed class AnimationObjectBinding(IAnimationObjectHost host)
 
     private void Play(ScriptSide side, string member) => Move(side, animation =>
     {
-        if (!animation.Play(host.PageTime))
+        if (!animation.Play(host.AnimationTime))
             throw host.Realm.DomError("InvalidStateError", $"Failed to execute '{member}' on 'Animation': Cannot play reversed Animation with infinite target effect end.");
     });
 
@@ -257,7 +284,7 @@ internal sealed class AnimationObjectBinding(IAnimationObjectHost host)
         side.Animation.IsSeenByScript = true;
 
         // One that runs again makes a new promise; the old one has been kept.
-        if (side.Promise is null && !side.Finished.IsMissing && !side.Animation.IsOverAt(host.PageTime))
+        if (side.Promise is null && !side.Finished.IsMissing && !side.Animation.IsOverAt(host.AnimationTime))
             side.Finished = JsValue.Missing;
         host.OnAnimationMoved(side.Animation);
     }
@@ -279,7 +306,7 @@ internal sealed class AnimationObjectBinding(IAnimationObjectHost host)
         {
             side.Finished = host.Realm.NewPromise(out var keep, out var break_);
             side.Promise = (keep, break_);
-            if (side.Animation.IsOverAt(host.PageTime) && side.Animation.IsEndTold)
+            if (side.Animation.IsOverAt(host.AnimationTime) && side.Animation.IsEndTold)
                 Keep(side);
         }
 
@@ -314,7 +341,7 @@ internal sealed class AnimationObjectBinding(IAnimationObjectHost host)
     }
 
     /// <summary>Sends the <c>finish</c> event, with the time that the animation was at.</summary>
-    internal void SendFinish(PageAnimation animation) => Send(animation, "finish", animation.TimeAt(host.PageTime));
+    internal void SendFinish(PageAnimation animation) => Send(animation, "finish", animation.TimeAt(host.AnimationTime));
 
     /// <summary>A script or a style has taken <paramref name="animation"/> away, whose promise is broken.</summary>
     internal void OnCancel(PageAnimation animation)
@@ -346,7 +373,7 @@ internal sealed class AnimationObjectBinding(IAnimationObjectHost host)
         var realm = host.Realm;
         var options = realm.NewObject();
         realm.SetProperty(options, "currentTime", NumberOrNull(currentTime));
-        realm.SetProperty(options, "timelineTime", JsValue.Number(host.PageTime));
+        realm.SetProperty(options, "timelineTime", JsValue.Number(host.TimelineTime));
         var evt = realm.Construct(realm.GetProperty(realm.Global, "AnimationPlaybackEvent"), [JsValue.String(type), options]);
         realm.DefineAccessor(evt, "isTrusted", static (in _) => JsValue.True, null, JsPropertyFlags.Enumerable);
         host.Dispatch(animation.Wrapper, evt);
@@ -397,7 +424,7 @@ internal sealed class AnimationObjectBinding(IAnimationObjectHost host)
         if (!isComputed)
             return result;
 
-        var now = host.PageTime;
+        var now = host.AnimationTime;
         var time = animation.TimeAt(now);
         var progress = animation.ProgressAt(now);
         Set("activeDuration", JsValue.Number(animation.ActiveDuration));

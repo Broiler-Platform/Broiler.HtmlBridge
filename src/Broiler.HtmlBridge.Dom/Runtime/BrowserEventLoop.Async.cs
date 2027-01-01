@@ -109,7 +109,7 @@ internal sealed partial class BrowserEventLoop
             foreach (var timer in _timers.Values)
                 milliseconds = Math.Min(milliseconds, Math.Max(0, timer.Deadline - now));
             if (Animations is { } animations)
-                milliseconds = Math.Min(milliseconds, Math.Max(0, animations.NextChange - now));
+                milliseconds = Math.Min(milliseconds, Math.Max(0, animations.NextChange - _framesMs - now));
             if (milliseconds > 0)
                 Monitor.Wait(_asyncGate, TimeSpan.FromMilliseconds(milliseconds));
             return _asyncRequests.Count == 0 || HasWorkDueNow;

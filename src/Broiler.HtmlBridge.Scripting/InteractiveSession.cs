@@ -510,6 +510,10 @@ public sealed class InteractiveSession : IDisposable
     /// the current state.  Returns <c>null</c> if no callbacks were
     /// pending (nothing to do).
     /// </summary>
+    /// <remarks>
+    /// A host that takes the page step by step shows it on its way, so the time that the page reads is the real one: an animation
+    /// that goes by the time of its frames takes as long as it says.
+    /// </remarks>
     public string? Step()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -520,6 +524,7 @@ public sealed class InteractiveSession : IDisposable
         if (_bridge is Dom.Runtime.IWorkInFlight { HasWorkInFlight: true, HasWorkDueNow: false })
             return null;
 
+        SetWatched(true);
         if (!_bridge.FlushTimerStep())
             return null;
 
@@ -544,6 +549,10 @@ public sealed class InteractiveSession : IDisposable
     /// step; a host stepping them from its UI thread pays each callback batch there, and one batch of
     /// a heavy page is measured in seconds.
     /// </para>
+    /// <para>
+    /// Nobody sees the page on its way, so nothing is waited for, neither a timer nor the next frame. The time that the page reads goes
+    /// on by what is skipped (<c>performance.now()</c>, a frame's time), so that an animation that goes by it comes to its end.
+    /// </para>
     /// </remarks>
     public string SettleLoadWindow(CancellationToken cancellationToken = default) =>
         SettleLoadWindow(onIntermediateDocument: null, cancellationToken);
@@ -563,7 +572,8 @@ public sealed class InteractiveSession : IDisposable
     /// <param name="cancellationToken">Stops the settle; the caller's Stop, in a browser.</param>
     /// <remarks>
     /// The callback runs on the settling thread, between batches, so it must not run the page's
-    /// script or touch the DOM — read the document it is handed and return.
+    /// script or touch the DOM — read the document it is handed and return. With one the page is seen on
+    /// its way, and the time that it reads is the real one, as in <see cref="Step"/>.
     /// </remarks>
     public string SettleLoadWindow(Action<Func<string>>? onIntermediateDocument, CancellationToken cancellationToken = default)
     {
@@ -573,6 +583,7 @@ public sealed class InteractiveSession : IDisposable
             ? () => onIntermediateDocument(_bridge.SerializeToHtml)
             : null;
 
+        SetWatched(batchAction is not null);
         var status = AsyncDrainOperations.DrainUntilSettled(
             _microTasks,
             _bridge,
@@ -593,6 +604,7 @@ public sealed class InteractiveSession : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
+        SetWatched(true);
         if (!_bridge.FlushTimerStep())
             return null;
 
@@ -617,6 +629,13 @@ public sealed class InteractiveSession : IDisposable
         return _bridge.GetRenderDocument();
     }
 
+    // A host that takes the page step by step shows each one. The time of such a page is the real time; for the others the waits are skipped.
+    private void SetWatched(bool isWatched)
+    {
+        if (_bridge is DomBridge bridge)
+            bridge.IsWatched = isWatched;
+    }
+
     /// <summary>
     /// Flushes all remaining timers (like the non-interactive path) and
     /// returns the final serialised HTML.
@@ -624,6 +643,7 @@ public sealed class InteractiveSession : IDisposable
     public string Complete()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        SetWatched(false);
         AsyncDrainLimitExhausted = AsyncDrainOperations.DrainUntilSettled(
             _microTasks, _bridge, callerName: "InteractiveSession.Complete",
             virtualTimeBudgetMs: double.PositiveInfinity) == AsyncDrainStatus.Exhausted;

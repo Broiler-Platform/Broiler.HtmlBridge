@@ -303,7 +303,7 @@ public sealed partial class DomBridge
         if (!_shownStyles.TryGetValue((element, null), out var shown) || !shown.Animations.Exists(static animation => animation.IsSeenByScript))
             return false;
 
-        var now = _eventLoop.VirtualNowMs;
+        var now = _eventLoop.AnimationNowMs;
         foreach (var animation in shown.Animations)
         {
             if (animation.ProgressAt(now) is not { } progress || !keyframesMap.TryGetValue(animation.Name, out var keyframes))
@@ -526,7 +526,7 @@ public sealed partial class DomBridge
         }
 
         var animation = new Dom.Runtime.PageAnimation(element, pseudoElement, Dom.Runtime.AnimationSource.Script, id, timing) { Keyframes = keyframes };
-        animation.Play(_eventLoop.VirtualNowMs);
+        animation.Play(_eventLoop.AnimationNowMs);
         KeepScriptAnimation(animation);
         _pageAnimations.Add(animation);
         try

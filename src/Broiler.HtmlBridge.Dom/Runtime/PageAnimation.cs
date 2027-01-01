@@ -90,10 +90,16 @@ internal sealed class PageAnimation(DomElement target, string? pseudoElement, An
     //  Where it is
     // ------------------------------------------------------------------
 
-    public double? TimeAt(double now) =>
-        _held ?? (_start is not { } start ? null
-            : Rate > 0 ? Math.Min((now - start) * Rate, End)
-            : Math.Max((now - start) * Rate, 0));
+    public double? TimeAt(double now)
+    {
+        if (_held is not null || _start is not { } start)
+            return _held;
+
+        var time = (now - start) * Rate;
+        return Rate > 0
+            ? time >= End - Tolerance ? End : time
+            : time <= Tolerance ? 0 : time;
+    }
 
     public string PlayStateAt(double now) =>
         TimeAt(now) is null ? "idle" : _held is not null ? "paused" : IsOverAt(now) ? "finished" : "running";

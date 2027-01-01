@@ -97,7 +97,17 @@ public sealed partial class DomBridge : IPageAnimationHost, IAnimationObjectHost
     //  Objects
     // ------------------------------------------------------------------
 
-    double IAnimationObjectHost.PageTime => _eventLoop.VirtualNowMs;
+    double IAnimationObjectHost.AnimationTime => _eventLoop.AnimationNowMs;
+
+    double IAnimationObjectHost.TimelineTime => TimelineTime;
+
+    /// <summary>
+    /// The time of <c>document.timeline</c>: that of the frame that is being drawn. In another task it is the one at which the task has first
+    /// asked, as it stands still while a script runs.
+    /// </summary>
+    private double TimelineTime => _eventLoop.FrameTime ?? (_taskDepth == 0 ? _eventLoop.Clock.Now : _timelineTime ??= _eventLoop.Clock.Now);
+
+    private double? _timelineTime;
 
     void IAnimationObjectHost.FollowStyles() => FollowStyles();
 
@@ -113,7 +123,7 @@ public sealed partial class DomBridge : IPageAnimationHost, IAnimationObjectHost
 
     void IAnimationObjectHost.CancelAnimation(PageAnimation animation)
     {
-        if (animation.TimeAt(_eventLoop.VirtualNowMs) is null)
+        if (animation.TimeAt(_eventLoop.AnimationNowMs) is null)
             return;
 
         CancelAnimation(animation);
@@ -124,7 +134,7 @@ public sealed partial class DomBridge : IPageAnimationHost, IAnimationObjectHost
     /// <summary>A style has no such animation any more, or another value for the property of a transition.</summary>
     private void CancelByStyle(PageAnimation animation)
     {
-        var wasOver = animation.IsOverAt(_eventLoop.VirtualNowMs);
+        var wasOver = animation.IsOverAt(_eventLoop.AnimationNowMs);
         _pageAnimations.Cancel(animation);
         if (wasOver)
             return;
@@ -162,7 +172,7 @@ public sealed partial class DomBridge : IPageAnimationHost, IAnimationObjectHost
 
     void IAnimationObjectHost.CommitStyles(PageAnimation animation)
     {
-        if (animation.PseudoElement is not null || animation.ProgressAt(_eventLoop.VirtualNowMs) is not { } progress)
+        if (animation.PseudoElement is not null || animation.ProgressAt(_eventLoop.AnimationNowMs) is not { } progress)
             return;
 
         var keyframes = ((IAnimationObjectHost)this).KeyframesOf(animation);
@@ -185,7 +195,7 @@ public sealed partial class DomBridge : IPageAnimationHost, IAnimationObjectHost
     private JsValue BuildAnimationList(DomElement? target, bool withSubtree)
     {
         FollowStyles();
-        var now = _eventLoop.VirtualNowMs;
+        var now = _eventLoop.AnimationNowMs;
         var animations = new List<PageAnimation>();
         IEnumerable<DomElement> elements = target is null ? Elements : withSubtree ? target.InclusiveDescendants().OfType<DomElement>() : [target];
         foreach (var element in elements)
@@ -249,7 +259,7 @@ public sealed partial class DomBridge : IPageAnimationHost, IAnimationObjectHost
         if (!_scriptAnimations.TryGetValue(element, out var state))
             return;
 
-        var now = _eventLoop.VirtualNowMs;
+        var now = _eventLoop.AnimationNowMs;
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var animation in state.Animations.Where(a => a.PseudoElement == pseudoElement))
         {

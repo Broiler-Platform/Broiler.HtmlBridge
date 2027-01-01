@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using Broiler.HtmlBridge.Dom.Runtime;
 
 namespace Broiler.HtmlBridge.Dom.Features;
 
@@ -24,16 +24,13 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// </remarks>
 internal sealed class NavigationTimingState
 {
-    private readonly long _monotonicOrigin;
+    private readonly PageClock _clock;
 
-    /// <param name="monotonicOrigin">
-    /// The <see cref="Stopwatch.GetTimestamp"/> value captured at the performance time origin — the
-    /// same one <c>performance.now()</c> measures from, so the two agree.
-    /// </param>
-    public NavigationTimingState(long monotonicOrigin) => _monotonicOrigin = monotonicOrigin;
+    /// <param name="clock">The clock that <c>performance.now()</c> reads, so that the two agree.</param>
+    public NavigationTimingState(PageClock clock) => _clock = clock;
 
     /// <summary>Milliseconds since the time origin, as a <c>DOMHighResTimeStamp</c>.</summary>
-    private double Now() => Stopwatch.GetElapsedTime(_monotonicOrigin).TotalMilliseconds;
+    private double Now() => _clock.Now;
 
     public double DomInteractive { get; private set; }
     public double DomContentLoadedEventStart { get; private set; }

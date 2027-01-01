@@ -93,7 +93,7 @@ public sealed partial class DomBridge
         // document.getAnimations() and document.timeline — Web Animations (DomBridge/AnimationEvents.cs).
         realm.DefineMethod(document, "getAnimations", 0, (in _) => BuildAnimationList(null, withSubtree: true));
         var timeline = realm.NewObject();
-        realm.DefineAccessor(timeline, "currentTime", (in _) => JsValue.Number(_eventLoop.VirtualNowMs), null);
+        realm.DefineAccessor(timeline, "currentTime", (in _) => JsValue.Number(TimelineTime), null);
         realm.DefineValue(document, "timeline", timeline);
 
         // document node factories — createElement/createTextNode/createAttribute/createDocumentFragment,

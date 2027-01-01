@@ -6,8 +6,11 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// <summary>What the objects of animations (<see cref="AnimationObjectBinding"/>) need of the bridge.</summary>
 internal interface IAnimationObjectHost : IRealmHost, INodeWrapperHost
 {
-    /// <summary>The time on the page's clock, in milliseconds.</summary>
-    double PageTime { get; }
+    /// <summary>The time on the clock that the animations run on, in milliseconds.</summary>
+    double AnimationTime { get; }
+
+    /// <summary>The time of <c>document.timeline</c>, which the page compares with that of its frames and with <c>performance.now()</c>.</summary>
+    double TimelineTime { get; }
 
     /// <summary>The styles are looked at, as before any answer that a style can change.</summary>
     void FollowStyles();

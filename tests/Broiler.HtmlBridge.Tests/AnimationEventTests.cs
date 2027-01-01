@@ -392,7 +392,7 @@ public class AnimationEventTests
     }
 
     /// <summary>What the page hears: the same whether it is drawn after each step, as a window does it, or only at its end.</summary>
-    private static string NotesOf(string style, string script)
+    internal static string NotesOf(string style, string script)
     {
         using var session = Load(style, script, out var bridge);
         session.SettleLoadWindow();
@@ -400,18 +400,28 @@ public class AnimationEventTests
 
         using var window = Load(style, script, out bridge);
         window.CurrentHtml();
-        while (window.HasWorkDueInLoadWindow)
-            window.Step();
+        StepToTheEnd(window);
         Assert.Equal(notes, Ask(bridge, "notes.join(', ')"));
         return notes;
     }
 
-    private static string Ask(DomBridge bridge, string expression) => bridge.Realm.ToJsString(bridge.Realm.EvaluateClassicScript(expression, "test"));
+    /// <summary>Takes a page step by step, as a window does it, until it has no more to do.</summary>
+    internal static void StepToTheEnd(InteractiveSession session)
+    {
+        var time = System.Diagnostics.Stopwatch.StartNew();
+        while (session.HasWorkDueInLoadWindow)
+        {
+            session.Step();
+            Assert.True(time.Elapsed < TimeSpan.FromSeconds(20), "The page does not come to an end.");
+        }
+    }
+
+    internal static string Ask(DomBridge bridge, string expression) => bridge.Realm.ToJsString(bridge.Realm.EvaluateClassicScript(expression, "test"));
 
     private static string StyleOf(InteractiveSession session) =>
         System.Text.RegularExpressions.Regex.Match(session.CurrentHtml(), "<p id=\"e\"(?: style=\"([^\"]*)\")?>").Groups[1].Value;
 
-    private static InteractiveSession Load(string style, string script, out DomBridge bridge)
+    internal static InteractiveSession Load(string style, string script, out DomBridge bridge)
     {
         const string prelude = """
             var notes = [], e = document.getElementById('e'), p = document.getElementById('p');
