@@ -8,32 +8,19 @@ using Broiler.VM.Profile.JavaScript.Compiler;
 namespace Broiler.HtmlBridge.Tests;
 
 /// <summary>
-/// What the <c>Debug-VM</c> and <c>Release-VM</c> configurations actually buy: script running on
-/// the Broiler.VM JavaScript profile, and the document paths going somewhere else.
+/// The scripts <see cref="VmScriptEngine"/> runs without a document: on the Broiler.VM JavaScript profile directly, and not
+/// through the JSEAL realm its pages have.
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>The whole file is inside <c>#if BROILER_VM_JS</c>, which is the point of it.</b> The type
-/// under test is only referenced under those two configurations, so the suite compiles unchanged
-/// under <c>Debug</c> and <c>Release</c> and gains these cases under the pair — which is what makes
-/// the configuration gated on behaviour rather than on whether it links.
-/// </para>
-/// <para>
-/// Everything here goes through <see cref="IScriptEngine"/>'s public surface. The delegation cases
-/// use a recording stub rather than a real <c>ScriptEngine</c>, because what they pin is THAT the
-/// call is forwarded verbatim; what the Broiler.JS engine then does with it is that engine's own
-/// suite's business.
+/// <b>The whole file is inside <c>#if BROILER_VM_JS</c></b>, because the type under test is only referenced in that
+/// configuration. What the engine does with a page is the rest of the suite's business, which runs on it there, and
+/// <see cref="VmPageTests"/>'s.
 /// </para>
 /// </remarks>
 public partial class VmScriptEngineTests
 {
-    private static VmScriptEngine Engine(out RecordingEngine document)
-    {
-        document = new RecordingEngine();
-        return new VmScriptEngine(document);
-    }
-
-    private static VmScriptEngine Engine() => new(new RecordingEngine());
+    private static VmScriptEngine Engine() => new();
 
     private const string DocumentUrl = "https://example.test/page";
 
@@ -157,50 +144,6 @@ public partial class VmScriptEngineTests
                 ["function f() { return (0, eval)('1 + 1'); } print('indirect=' + f());"], null)));
     }
 
-    /// <summary>
-    /// <c>StrictModeEnabled</c> makes the document's scripts strict and leaves <c>eval</c>'d source
-    /// alone — on BOTH engines, identically.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// <b>This is pinned because it looks like a bug and is not one.</b> Reading the two engines
-    /// side by side suggests an inconsistency: <c>VmScriptEngine.Unit</c> passes
-    /// <c>StrictModeEnabled</c> to the compiler as <c>ForceStrict</c>, while
-    /// <c>VmSourceProvider</c> builds its unit with the default — so a strict-mode page appears to
-    /// get strict scripts and sloppy <c>eval</c>. It does. So does Broiler.JS, whose
-    /// <c>PrepareSource</c> prepends the directive to the scripts the engine runs and leaves the
-    /// native <c>eval</c> untouched.
-    /// </para>
-    /// <para>
-    /// The agreement is the point, and it is also what the specification says: an indirect
-    /// <c>eval</c> evaluates a new script whose strictness comes from its own source, so a host
-    /// that forced it strict would make the same page behave differently here than anywhere else.
-    /// A future change that "fixes" one engine will fail this and have to fix both, or neither.
-    /// </para>
-    /// <para>
-    /// The probe is an assignment to an undeclared name: sloppy mode creates a global, strict mode
-    /// throws — so <c>Execute</c> returning <see langword="true"/> means sloppy.
-    /// </para>
-    /// </remarks>
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void StrictModeReachesDocumentScriptsAndNotEval(bool strict)
-    {
-        var vm = Engine();
-        vm.StrictModeEnabled = strict;
-
-        var js = new ScriptEngine { StrictModeEnabled = strict };
-
-        // Indirect eval: sloppy on both, whatever the flag says.
-        Assert.True(vm.Execute(["(0, eval)('vmProbe" + strict + " = 1;');"]));
-        Assert.True(js.Execute(["(0, eval)('jsProbe" + strict + " = 1;');"]));
-
-        // The document's own script: strict exactly when the flag says so, on both.
-        Assert.Equal(!strict, vm.Execute(["vmDirect" + strict + " = 1;"]));
-        Assert.Equal(!strict, js.Execute(["jsDirect" + strict + " = 1;"]));
-    }
-
     [Fact]
     public void EvalIsAnswered()
     {
@@ -233,25 +176,6 @@ public partial class VmScriptEngineTests
         engine.Csp = csp;
 
         Assert.False(engine.Execute(["eval('1 + 1');"]));
-    }
-
-    /// <summary>
-    /// What a host says of the next document -- the navigation's start and the fetches made for it --
-    /// is the document engine's to take, since that engine runs the document.
-    /// </summary>
-    [Fact]
-    public void TheDocumentsTimingsGoToTheDocumentEngine()
-    {
-        var engine = Engine(out var document);
-        var fetchTiming = Broiler.HtmlBridge.Net.DocumentFetchTiming.StartNavigation();
-        IReadOnlyList<ResourceTimingRecord> records = [];
-
-        engine.DocumentFetchTiming = fetchTiming;
-        engine.DocumentResourceTimings = records;
-
-        Assert.Same(fetchTiming, document.DocumentFetchTiming);
-        Assert.Same(records, document.DocumentResourceTimings);
-        Assert.Same(fetchTiming, engine.DocumentFetchTiming);
     }
 
     /// <summary>
@@ -451,125 +375,6 @@ public partial class VmScriptEngineTests
 
         Assert.Contains("rejected", written);
         Assert.DoesNotContain("answer=42", written);
-    }
-
-    [Fact]
-    public void DocumentBearingExecutionGoesToTheDocumentEngine()
-    {
-        var engine = Engine(out var document);
-
-        var answer = engine.Execute(["var x = 1;"], "<html></html>", "https://example.test/");
-
-        Assert.Equal(RecordingEngine.Answer, answer);
-        Assert.Equal(1, document.Executions);
-    }
-
-    [Fact]
-    public void InteractiveExecutionGoesToTheDocumentEngine()
-    {
-        var engine = Engine(out var document);
-
-        Assert.Null(engine.ExecuteInteractive(["var x = 1;"], [], "<html></html>", null));
-        Assert.Equal(1, document.InteractiveExecutions);
-    }
-
-    /// <summary>
-    /// Configuration is set on both engines. A page that turned strict mode on and then rendered
-    /// through the delegated path would otherwise run non-strict.
-    /// </summary>
-    [Fact]
-    public void ConfigurationReachesTheDocumentEngine()
-    {
-        var engine = Engine(out var document);
-
-        engine.StrictModeEnabled = true;
-
-        Assert.True(document.StrictModeEnabled);
-        Assert.True(engine.StrictModeEnabled);
-    }
-
-    /// <summary>There is one micro-task queue, and it is the document engine's.</summary>
-    [Fact]
-    public void TheMicroTaskQueueIsShared()
-    {
-        var engine = Engine(out var document);
-
-        Assert.Same(document.MicroTasks, engine.MicroTasks);
-    }
-
-    /// <summary>
-    /// An <see cref="IScriptEngine"/> that records what it was asked and answers a constant.
-    /// </summary>
-    private sealed class RecordingEngine : IScriptEngine
-    {
-        internal const string Answer = "<html><!--served by the document engine--></html>";
-
-        internal int Executions { get; private set; }
-
-        internal int InteractiveExecutions { get; private set; }
-
-        public bool StrictModeEnabled { get; set; }
-
-        public ContentSecurityPolicy? Csp { get; set; }
-
-        public Broiler.HtmlBridge.Net.DocumentFetchTiming? DocumentFetchTiming { get; set; }
-
-        public IReadOnlyList<ResourceTimingRecord> DocumentResourceTimings { get; set; } = [];
-
-        public ScriptProfilingHook? Profiler { get; set; }
-
-        public MicroTaskQueue MicroTasks { get; } = new();
-
-        public bool Execute(IReadOnlyList<string> scripts) => throw new NotSupportedException(
-            "The script-only paths must not be delegated: they are what runs on the VM.");
-
-        public ScriptExecutionResult ExecuteDetailed(IReadOnlyList<string> scripts) =>
-            throw new NotSupportedException(
-                "The script-only paths must not be delegated: they are what runs on the VM.");
-
-        public string? Execute(IReadOnlyList<string> scripts, string html) => Served();
-
-        public string? Execute(IReadOnlyList<string> scripts, string html, string? url) => Served();
-
-        public string? Execute(
-            IReadOnlyList<string> scripts, IReadOnlyList<string> deferredScripts, string html, string? url) =>
-            Served();
-
-        public string? Execute(
-            IReadOnlyList<string> scripts,
-            IReadOnlyList<string> deferredScripts,
-            string html,
-            string? url,
-            IReadOnlyList<ModuleRoot>? moduleRoots) =>
-            Served();
-
-        public InteractiveSession? ExecuteInteractive(
-            IReadOnlyList<string> scripts, IReadOnlyList<string> deferredScripts, string html, string? url) =>
-            Stepped();
-
-        public InteractiveSession? ExecuteInteractive(
-            IReadOnlyList<string> scripts,
-            IReadOnlyList<string> deferredScripts,
-            string html,
-            string? url,
-            IReadOnlyList<ModuleRoot>? moduleRoots) =>
-            Stepped();
-
-        private string Served()
-        {
-            Executions++;
-            return Answer;
-        }
-
-        // Null rather than a session: InteractiveSession's constructor is internal to
-        // Broiler.HtmlBridge.Scripting and takes a JSContext, which is the same fact that makes
-        // ExecuteInteractive undelegatable to the VM in the first place. Null is a documented
-        // answer of that method, so the test asserts on the count instead.
-        private InteractiveSession? Stepped()
-        {
-            InteractiveExecutions++;
-            return null;
-        }
     }
 }
 

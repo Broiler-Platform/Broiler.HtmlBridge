@@ -14,38 +14,37 @@ The browser already had an engine abstraction before this one: `IScriptEngine`, 
 `src/Broiler.HtmlBridge.Scripting`. It is a good interface and it is at the wrong altitude.
 
 `IScriptEngine` abstracts *running a list of scripts*. That is enough for the document-free entry
-points, and `VmScriptEngine` really does serve those on the Broiler.VM JavaScript profile. It is not
-enough for a page, because the moment a document is involved the engine reappears in the signature:
+points. It is not enough for a page: when this was written, the engine reappeared in the signature
+the moment a document was involved.
 
-| Where | What leaks |
+| Where | What leaked |
 |---|---|
-| [`IDomBridgeRuntime.cs:50,52`](../src/Broiler.HtmlBridge.Core/Dom/IDomBridgeRuntime.cs) | `Attach(JSContext, …)` — the "engine-neutral" core assembly takes a Broiler.JS type |
-| [`InteractiveSession.cs`](../src/Broiler.HtmlBridge.Scripting/InteractiveSession.cs) | `internal InteractiveSession(JSContext …)` — the only session type could not be built from outside Broiler.JS. It takes an `IDisposable` engine lifetime now and no longer names the engine; the constructor is still `internal`, and `Broiler.HtmlBridge.Scripting.Vm` is not among that assembly's friends |
-| `src/Broiler.HtmlBridge.Dom` | 891 `Broiler.JavaScript` references across 250 files when this was written — the DOM named Broiler.JS's object types directly. See [where the migration actually stands](#where-the-migration-actually-stands) for today's count |
+| `IDomBridgeRuntime`, in `Broiler.HtmlBridge.Core` | `Attach(JSContext, …)` — the "engine-neutral" core assembly took a Broiler.JS type |
+| `InteractiveSession` | `internal InteractiveSession(JSContext …)` — the only session type could not be built from outside Broiler.JS |
+| `src/Broiler.HtmlBridge.Dom` | 891 `Broiler.JavaScript` references across 250 files — the DOM named Broiler.JS's object types directly |
 
-So `RenderingPipeline` can be handed any `IScriptEngine` it likes and a page still runs on Broiler.JS,
-because the only method it calls — `ExecuteInteractive` — has to attach a bridge, and
-`IDomBridgeRuntime.Attach` takes a `JSContext`.
-Broiler.Browser's
-[`docs/vm-javascript-profile.md`](https://github.com/Broiler-Platform/Broiler.Browser/blob/main/docs/vm-javascript-profile.md)
-states this plainly and lists it as the reason no page load runs on the VM. That document stayed
-with the browser when this component was extracted, because what it describes is an *embedder*
-choosing an engine; the seam it names is here.
+So a host could choose whichever `IScriptEngine` it liked, and a page still ran on Broiler.JS, which
+was in every host's closure. An application that has it there and is compiled by Native AOT does not
+start.
 
 **A realm is the right altitude.** A realm is what a document has. JSEAL's central type is therefore
-`IJsRealm`, and the end state of the migration is `Attach(IJsRealm, …)`.
+`IJsRealm`, and `Attach` takes one. None of the three rows is left: see
+[where the migration stands](#where-the-migration-actually-stands).
 
 ## Layering
 
 ```
-                    ┌─────────────────────────────────────────┐
-                    │  Broiler.Browser.Core / RenderingPipeline│
-                    └───────────────────┬─────────────────────┘
-                                        │
+        ┌─────────────────────────────┐   ┌─────────────────────────────┐
+        │ Broiler.HtmlBridge          │   │ Broiler.HtmlBridge          │   a host takes ONE of them
+        │   .Scripting                │   │   .Scripting.Vm             │   (or both): each names its
+        │ ScriptEngine, ContextPage,  │   │ VmScriptEngine              │   provider, and makes the
+        │ BridgeModuleContext         │   │                             │   realms of its pages
+        └──────────────┬──────────────┘   └──────────────┬──────────────┘
+                       └────────────────┬────────────────┘
                     ┌───────────────────▼─────────────────────┐
-                    │  Broiler.HtmlBridge.Scripting            │   owns engine selection;
-                    │    ScriptEngine, InteractiveSession      │   registers the providers
-                    │    JsEngineHosting                       │   this build linked
+                    │  Broiler.HtmlBridge.Scripting.Core       │   the page pipeline, and a
+                    │    PageScriptEngine, InteractiveSession  │   page driven by nothing but
+                    │    ContractPage, RealmModules            │   the contract
                     └───────────────────┬─────────────────────┘
                                         │
                     ┌───────────────────▼─────────────────────┐
@@ -64,7 +63,7 @@ choosing an engine; the seam it names is here.
   ┌───────────▼──────────────┐                    ┌───────────────▼──────────────┐
   │ Broiler.JSeal.BroilerJs  │                    │ Broiler.JSeal.Vm             │
   │   over Broiler.JavaScript│                    │   over Broiler.VM's profile  │
-  │   the default engine     │                    │   -VM builds only, see below │
+  │   Scripting brings it    │                    │   Scripting.Vm brings it     │
   └──────────────────────────┘                    └──────────────────────────────┘
 ```
 
@@ -75,7 +74,7 @@ nothing cannot name a `Broiler.JavaScript` type, a `Broiler.VM` type, or anythin
 Adding a reference is a diff a reviewer sees. The contracts and both reference providers live in the
 [Broiler.JSeal](https://github.com/Broiler-Platform/Broiler.JSeal) repository and arrive here as
 NuGet packages, so enforcing that claim is that repository's job;
-`scripts/check-engine-neutrality.sh` counts coupling in the five projects under `src/` and cannot
+`scripts/check-engine-neutrality.sh` counts coupling in the projects under `src/` and cannot
 see inside a package.
 
 The corollary is that JSEAL cannot reach `Broiler.HtmlBridge.Core` either — no `ContentSecurityPolicy`,
@@ -225,33 +224,33 @@ subject to the page's policy. `EvaluateClassicScript` runs a classic script the 
 script element another script inserted, a sub-document's scripts, an event-handler attribute's
 wrapper, a worker's top-level script and each `importScripts` body — and expects its caller to have
 taken the `script-src` decision already (`script-src-attr`, for a handler), which every caller but
-the worker path does today. The top-level document's own scripts never reach it: `ScriptEngine`
-evaluates them on the context it built.
+the worker path does today. `VmScriptEngine` runs the top-level document's own scripts with it, too;
+`ScriptEngine` evaluates them on the context it built.
 `EvaluateDynamicSource` is what `eval` and `new Function` ask for on the page's behalf;
 `'unsafe-eval'` governs it, through `JsCapabilities.GuestEval`, and it is exactly what a CSP may
 forbid. Nothing in the bridge calls it, though: the page's own `eval`, `new Function` and
 `ShadowRealm.prototype.evaluate` never reach a host member, and each provider refuses them inside a
-realm built without `GuestEval` (Broiler.VM has no `ShadowRealm`). A dedicated worker's realm is
+realm built without `GuestEval`. A dedicated worker's realm is
 built with the constructing page realm's `GuestEval` decision, so what `'unsafe-eval'` refuses the page
 it refuses the worker. `ScriptEngine`'s document-free
 `Execute(scripts)` and `ExecuteDetailed(scripts)` build no bridge, so they adopt the context they build
-themselves, through the same `DomBridgeHostUtils.AdoptRealm` and the same policy mapping, from the policy a host
+themselves, through the same `ContextAdoption.Adopt` and the same policy mapping, from the policy a host
 sets on `ScriptEngine.Csp`; a script there, and work it leaves to run after the call returns, meets the
 same refusal: neither entry point disposes that realm, and disposing the context does not unsubscribe the
 refusal, so it stays on the context for as long as anything can still run there. Work a document's script
 leaves to run after the document's bridge is torn down is not guaranteed the refusal. A dynamic
-`import()` is none of
-the three members: `IJsSource` runs no modules. Where a page has
-module roots and the engine binds imports, `BridgeModuleContext` checks each module it fetches with
-`AllowsExternalScript` (`script-src-elem`, then `script-src`, then `default-src`); on the plain
-context every other page runs on, `import()` rejects. Separating the members is what
+`import()` is none of the three members: modules have a contract of their own (see
+[capabilities](#capabilities)). Whichever engine loads them, `ModuleSourceReader` reads each under the
+policy of the document that asks for it, with `AllowsExternalScript` (`script-src-elem`, then
+`script-src`, then `default-src`). On Broiler.JS a page without module roots runs in a plain context,
+where `import()` rejects. Separating the members is what
 lets an engine declare each on its own: `HostScriptSource` can be met by compiling the bridge's own
 JavaScript when the engine is built, `ClassicScriptSource` needs a compiler over text nobody saw
 then, and `GuestEval` is a permission a realm may be built without.
 
 ## Capabilities
 
-`JsCapabilities` is declared, not discovered. The bridge currently *discovers* one — `EngineModuleSupport`
+`JsCapabilities` is declared, not discovered. The Broiler.JS side still *discovers* one — `EngineModuleSupport`
 runs a real ES module and checks the binding, on a worker thread behind a five-second timeout, because
 on an engine without the fix the probe **hangs** rather than failing. That is what discovery costs when
 a contract could have said so.
@@ -259,27 +258,22 @@ a contract could have said so.
 A realm's capabilities may be **narrower** than its provider's but never wider: a page whose CSP forbids
 evaluation gets a realm without `GuestEval` from an engine that has it.
 
-Two of the flags are still declared without a contract behind them, and this is the honest state of
-each:
+Three capabilities are more than a member of `IJsRealm`:
 
-* **`WorkerRealms`** is complete. Its two halves — "a second realm can be created on another thread"
-  and "values moved between the two by structured clone" — are `IJsEngineProvider.CreateRealm` and
-  `IJsClone`, and `JsealConformanceTests.ASecondRealmRunsOnASecondThread` exercises both by sending a
-  message to a realm on a second thread and receiving a reply.
-* **`Modules` and `DynamicImport`** are not. `IJsSource` runs a *script*, which is a different thing
-  from instantiating and evaluating a module in a module map, so a provider can declare either and a
-  host written against JSEAL alone has no way to use it. The suite records them in
-  `NotExpressibleThroughTheContracts` rather than pretending otherwise. The contract that would close
-  it is written out in the remarks on
-  [`BridgeModuleContext`](../src/Broiler.HtmlBridge.Dom/BridgeModuleContext.cs): a host-implemented
-  `IJsModuleLoader` (resolve a specifier against a referrer; load a source for a key) and a
-  provider-implemented `IJsModules` (evaluate a module). It has two real implementers already —
-  Broiler.JS's `JSModuleContext` overrides and Broiler.VM's `VmModuleMap`, which is *already* that
-  shape because the VM embedding contract gives resolution and transport to the host outright. What
-  blocks it is mechanical and named there: `ScriptEngine` constructs `BridgeModuleContext` and then
-  uses it as a `JSContext`, and the Broiler.JS provider cannot reference
-  `Broiler.JavaScript.Modules` without raising an `engineProjectRefs` budget the ratchet enforces even
-  for a provider.
+* **`WorkerRealms`**: "a second realm can be created on another thread" is `IJsEngineProvider.CreateRealm`,
+  and "values moved between the two by structured clone" is `IJsClone`.
+* **`Modules` and `DynamicImport`** are `IJsModules`, which a realm implements that has them: a module map
+  that the host opens, and for which it says what a specifier names and hands over the source
+  (`IJsModuleHost`). `RealmModules` is the bridge's, and it gives each document modules of its own in the one
+  map a page and its frames share. The realm makes an empty `import.meta`, so a module's first line puts its
+  address there; a function of it that a cyclic importer calls before that finds none. Broiler.VM's provider has the
+  contract. Broiler.JS's has none to offer
+  in public, so `BridgeModuleContext` derives from that engine's own module context instead, in
+  `Broiler.HtmlBridge.Scripting`.
+* **`JobContexts`**: the realm asks the host whose a promise job is as it is registered, and has the host run it
+  as that one's (`JsRealmOptions.JobContexts`). `WindowJobContexts` answers with the window whose script is running.
+  Broiler.JS's provider does not ask; there, `ContextEngine` makes the window's queue the synchronization context that the
+  engine posts the job to.
 
 One flag decides whether an engine can host a DOM at all:
 
@@ -289,14 +283,18 @@ One flag decides whether an engine can host a DOM at all:
 
 ## Choosing an engine
 
-`JsEngineRegistry` is a process-wide registry keyed by provider name. `BROILER_JS_ENGINE=<name>`
-overrides the default for a run.
+**A host chooses by constructing the engine it wants**: `ScriptEngine`, on Broiler.JS, from
+`Broiler.HtmlBridge.Scripting`, or `VmScriptEngine`, on Broiler.VM, from `Broiler.HtmlBridge.Scripting.Vm`.
+Neither assembly has anything of the other engine in its closure, so the one that a host leaves out is not
+in the application, and `EngineClosureTests` holds that.
 
-**What is still a build-time decision, and should be:** whether an engine's assemblies are *linked at
-all*. That remains a `ProjectReference` under a configuration condition, which is what keeps `Debug`
-free of Broiler.VM and keeps meaningful the duplicate-assembly pass Broiler.Browser runs over its
-own graph (`scripts/check-component-graph.sh`, in that repository). The build decides which
-providers are present; the registry decides among the ones that are.
+`JsEngineRegistry` is the process-wide registry the providers are in, keyed by name. It does not choose a page's
+engine. It is how each of the two finds its provider, and how a worker gets a realm of the engine its page is on.
+
+**What is a build-time decision, and should be:** whether an engine's assemblies are *linked at
+all*. That is a `PackageReference` under a configuration condition, which is what keeps `Debug`
+free of Broiler.VM and `Debug-VM` free of Broiler.JS, and keeps meaningful the duplicate-assembly pass
+Broiler.Browser runs over its own graph (`scripts/check-component-graph.sh`, in that repository).
 
 Two things want more than one engine in a process, and a `#if` cannot give either: a conformance suite
 that runs the same assertions against every registered provider, and a bisect asking whether a page
@@ -341,16 +339,44 @@ job runs it. This is what lets the remaining files migrate incrementally instead
 cliff-edge merge, and what stops in-flight feature work re-adding coupling behind the migration's
 back.
 
-`Broiler.HtmlBridge.Dom/Runtime/JsInterop.cs` is the seam between the migrated and unmigrated halves,
-and it is scaffolding meant to be deleted. It is a cast, not a conversion — a JSEAL object handle
-already carries the engine's `JSObject` — and every use of it is one place the migration has not
-reached.
+**Core and Dom are at 0.** `Broiler.HtmlBridge.Dom`'s engine references have gone from **891 to 0** and its
+eval sites from 55 to 0, and Core lost its last one when `Attach` took an `IJsRealm`. What names Broiler.JS is
+`Broiler.HtmlBridge.Scripting`, whose job that is.
 
-**Where it stands.** `Broiler.HtmlBridge.Dom`'s engine references have gone from **891 to 12**, and
-its eval sites from 55 to 1. Every DOM feature binding, every registration hub, the node wrapper
-factories, the event system, all six exotic objects, the worker/messaging surface, every forwarding
-parameter and every engine argument frame are migrated. `eng/jseal-budget.json` carries the live
-number; this paragraph will go stale and the budget file will not.
+What an engine does for the bridge beyond the realm is `IPageEngine`, in Dom's `Runtime`, and each side
+implements it once:
+
+| `IPageEngine` | Broiler.JS: `ContextEngine` | Broiler.VM, and any engine with the contracts: `ContractPage` |
+|---|---|---|
+| `AsJobQueue` | a window's queue as the synchronization context that the engine posts promise jobs to | none: the realm asks (`JobContexts`) |
+| `TryOfferToRunningScript` | the running context's own job queue | `IJsJobs.EnqueueJob`, while the realm is entered |
+| `EnterBridgeScript` | the code cache that the process's documents share | nothing: the provider keeps what it compiles of host script |
+| `Modules` | `BridgeModuleContext`, for a page with module roots | `RealmModules`, for every page |
+
+**What a second engine needs from a host that the first did by itself**, each found by running the suite on it:
+
+* **Promise jobs.** Broiler.JS runs them as its outermost execution ends. JSEAL leaves them to the host
+  (`DrainJobs`), so the bridge has HTML's microtask checkpoint where a callback has returned and no script is
+  running (`DomBridgeUtils.RunJobsAfterCallback`), and the page's microtask queue drains the realm's with its own
+  (`IEngineJobQueue`).
+* **The thread.** Broiler.VM runs script on a thread of the realm's while the host's waits. Nothing that a
+  callback needs may be in a thread-static. What has to go with a task is in an `AsyncLocal` (`TaskClock`).
+* **Whose an `import()` is.** Broiler.JS asks the bridge, which knows whose window is current. A realm with the module
+  contract gives the label of the script that calls it, and resolves a specifier once for a label. So the bridge puts the
+  document into the label of every script it evaluates for one (`IPageModules.LabelScript`), and refuses a label without.
+  The text that `eval` runs as a listener or a reaction is in no script of its own, and the realm takes it for the running
+  one's. The bridge therefore calls the callbacks of a window from a script of that window's while another is running
+  (`IPageModules.RunCallback`). Where none is, such text is nobody's, and imports nothing.
+* **What it evaluates stays.** A realm of Broiler.VM keeps every script for as long as it lives, and takes some tenths of a
+  millisecond over each. What the bridge needs more than once it evaluates once, and calls the function that answers:
+  one for all the handlers with the same text, for one.
+* **An end.** Broiler.VM gives each task so many instructions, and one that spends them ends the realm. The page
+  stays as it was, without its scripts (`PageRealm.HasEnded`, `InteractiveSession.ScriptsStopped`), and a worker reports
+  an `error`.
+* **What a constructor returns** stays as it is, and a host's has to have its interface's prototype put into it
+  (`JsMembers.NewInterface`). Broiler.JS does that to whatever a constructor returns.
+* **The order of questions.** Broiler.JS asks an exotic object for its length before every read. Broiler.VM asks for
+  what it needs, and a write to a name that the object has of its own is not offered.
 
 **Two contract gaps this document recorded are closed, and both were closed by adding to JSEAL rather
 than by working around it in the bridge.**
@@ -360,11 +386,11 @@ six lookup-completing objects whose behaviour includes taking something away, an
 without a delete hook would have left the ordinary property deleted and the item still in the store —
 a wrong answer rather than a missing feature, which is why it was reported rather than worked around.
 It is a second interface rather than a sixth member of `IJsExotic` because the two providers do
-opposite things about it: Broiler.JS overrides a virtual its exotic object already overrides the
-neighbours of and pays nothing, and Broiler.VM has no delete hook on its host-object surface at all
-and puts a deleting handler behind the realm's own `Proxy`. A proxy costs a trap lookup on every
+different things about it: Broiler.JS overrides a virtual its exotic object already overrides the
+neighbours of and pays nothing, and Broiler.VM had no delete hook on its host-object surface then, and
+put a deleting handler behind the realm's own `Proxy`. A proxy costs a trap lookup on every
 operation, so the declaration has to be askable at mint time — otherwise every live collection's
-indexed reads would pay for a feature only `Storage` uses.
+indexed reads would have paid for a feature only `Storage` uses.
 
 `IJsValues.NewArrayBuffer` and `IJsValues.TryGetArrayBufferBytes` are the binary-data members, and
 `JsCapabilities.BinaryData` is the capability. `BlobBinding` specified them: three operations, not
@@ -379,20 +405,8 @@ the reason `Promise` is captured there, because every one of them is a writable 
 prototype member. That is now three times this route has answered a gap that looked like it needed a
 new host-surface member.
 
-**The remaining 12 sit in seven files**, none holding more than three:
-
-| What | Why it stays |
-|---|---|
-| `DomBridge/Lifecycle.cs`, `RegisterDocument(JSContext)` in `DomBridge/Registration/Registration.cs` | The floor. One *adopts* a context; the other swaps the code cache, a Broiler.JS optimisation with no JSEAL vocabulary |
-| `IDomBridgeRuntime.Attach(JSContext, …)`, implemented in `DomBridge.cs` | Declared in `Broiler.HtmlBridge.Core`, and consumed by `Broiler.Cli`/`Broiler.Wpt`/`Broiler.DevConsole`, which are not in this checkout |
-| `BridgeModuleContext`, and the sub-document module roots in `DomBridge/SubDocuments.cs` | It derives from the engine's module context to inject specifier resolution and CSP-gated fetch, and a frame's module roots run on that context. JSEAL has no module-graph contract; the one it would need is written out in `BridgeModuleContext`'s remarks |
-| `DomBridge/ComputedStyle.cs` | Assigning `document.adoptedStyleSheets` copies the array in engine terms: the realm can mint an array but cannot read one back with the engine's hole treatment. A gap in the contract rather than an unmigrated caller |
-| `Runtime/JsInterop.cs` | The cast between a JSEAL handle and the engine's own object. Two files cross it: `ComputedStyle.cs` above, and `Features/StyleSheetBinding.cs`, whose `RetireIndex` names no engine type and so is not in the count |
-
-Two are contract gaps — the module graph, with a written specification waiting, and reading an array
-back with the engine's hole treatment; the rest is the floor, a signature consumed outside this
-checkout, and that cast. One more gap sits behind the cast and outside the count: `IJsMembers` has
-no indexed delete, so `StyleSheetBinding.RetireIndex` reaches the engine's element list through it.
+**One gap was worked around in the bridge.** `IJsMembers` has no indexed delete, so a list of rules that gets
+shorter drops its last indices with the realm's own `Reflect.deleteProperty` (`ProxyBuiltIns.DeleteIndex`).
 
 **What used to be listed here as "the one real cost of the value design" was a mistake, and it is
 worth recording rather than quietly dropping.** Six doc comments, the table this section used to carry and the budget file all
@@ -414,7 +428,7 @@ treat it as an index. `WebStorageTests.ADigitOnlyKeyIsANamedPropertyLikeAnyOther
 skipped, with the contract named rather than the module. The indexed *write* hook it also lacked is
 `IJsExoticIndexedSet`, added for `HTMLOptionsCollection` and `HTMLSelectElement`, whose indexed
 setters replace, append or remove an option: Broiler.JS asks it before its ordinary assignment, and
-Broiler.VM puts it behind the same `Proxy` as the delete hook, as a `set` trap.
+Broiler.VM puts it behind a `Proxy`, as a `set` trap.
 
 **The conformance suite has earned its place three times, and it is what both contract additions were
 measured against.** Every one of its tests is a theory over every registered provider and none of them
@@ -432,7 +446,8 @@ reached a page.
 
 ## Broiler.VM: the second engine
 
-There is a `Broiler.JSeal.Vm`, and it declares `JsCapabilities.Document`. **This section
+There is a `Broiler.JSeal.Vm`, it declares `JsCapabilities.Document`, and `VmScriptEngine` runs whole pages on it,
+as machine code where the process can. **This section
 twice said that was impossible, and was twice wrong in the same shape** — a true statement about one
 mechanism, read as a statement about every mechanism. Both are kept below rather than deleted,
 because the shape is available to anyone reasoning about a second engine from its contracts rather
@@ -486,12 +501,10 @@ completed page load.**
 ### The provider
 
 `Broiler.JSeal.Vm` exists and **passes the conformance suite in full**. It registers
-as `broiler-vm`, and a build that links it selects it with `BROILER_JS_ENGINE=broiler-vm`. It is
-linked under the `-VM` configurations only, through the same conditional reference
-`Broiler.HtmlBridge.Scripting.Vm` already carries — so the default build has one engine and the
-`-VM` build has two, which is what the suite's own totals show.
+as `broiler-vm`, and `Broiler.HtmlBridge.Scripting.Vm` brings it. The `-VM` configurations of this
+repository have that engine and no other.
 
-**What it declares, and what it does not.**
+**It declares every capability.** Why it can:
 
 | Flag | Declared | Why |
 |---|---|---|
@@ -502,10 +515,11 @@ linked under the `-VM` configurations only, through the same conditional referen
 | `GlobalIsVariableScope` | yes | Measured, not assumed: a top-level `var` becomes an own property of the global |
 | `ReentrantHostCalls` | yes | A host method calling a guest listener is the interpreter's own call path and meets no lifecycle gate |
 | `Promises` | yes | The realm's own `Promise` is read off the global, an executor is minted with `NewMethod`, and `Construct` runs it — so the pair a host settles is the pair the language made |
-| `WorkerRealms` | **no** | One realm per instance, and no agent model to clone between. `IJsClone`'s members exist and refuse |
-| `Modules`, `DynamicImport` | **no** | JSEAL has no module-graph contract to implement against yet |
+| `WorkerRealms`, `StructuredClone` | yes | A realm of its own for each worker, on a thread of its own, and a clone that belongs to neither |
+| `Modules`, `DynamicImport` | yes | The profile's module map asks the embedder what a specifier names and for the source, which is what `IJsModuleHost` answers |
+| `JobContexts` | yes | The profile asks its embedder for a context as the guest registers a callback, and hands the job back with it |
 
-**So `JsCapabilities.Document` is declarable, and the bit that used to be missing was `Promises`.**
+**`JsCapabilities.Document` was missing one bit for long, and that was `Promises`.**
 
 **The argument that kept it missing is the second instructive mistake in this section.** `NewPromise`
 refused, and the reason it gave was that the only way to fake a settleable promise is to *evaluate* a
@@ -521,10 +535,9 @@ out of `Construct`"* — and this repository did not read it.
 turned into an assertion: a realm built with `AllowGuestEval: false` refuses dynamic source and
 still hands back a promise that settles. It runs against both engines.
 
-**What declaring `Document` does and does not say.** It says a host may build a document-bearing page
-in a realm this provider made. It does not say the browser does — `IDomBridgeRuntime.Attach` still
-takes a `JSContext`, so the realm a page load adopts is still Broiler.JS's. That gap is the
-migration's, and is the `IDomBridgeRuntime.Attach` row of the table above.
+**What declaring `Document` says** is that a host may build a document-bearing page in a realm this provider
+made, and `VmScriptEngine` does. Scripts that come without a document go to the profile directly, interpreted and with a
+cache of their own (`VmScriptEngine.ExecuteDetailed`); that is an older and separate integration.
 
 ### What writing it found
 
@@ -550,15 +563,12 @@ Six defects, each caught by a contract the provider had to satisfy rather than b
 The first five are the seam's; the last is the profile's lowering, and it is the one that would have
 reached a page.
 
-**The measurement that answers "is this working" has moved again, and this is now the honest one.**
+**The measurement that answers "is this working" has moved for the last time.**
 It was never "the bridge no longer names Broiler.JS" — that is relocation. Then it was "how many DOM
 operations are expressible without a host→guest re-entry and without a host capability returning an
-object", and both of those constraints are gone. Then it was "how much of a page loads on a realm
-that declares everything except `Promises`", and that qualifier is gone too. What it is now:
-**`Attach` takes a `JSContext`, so no page has ever loaded on this provider's realm — the measurement
-is what happens the first time one does.** Until `Attach` takes an `IJsRealm`, every claim in this
-section is a claim about a conformance suite and not about a page, and the section says so rather
-than letting a reader infer a browser from a green test run.
+object", and then "how much of a page loads on a realm that declares everything except `Promises`". What it is now
+is **this repository's own suite**: in the `-VM` configurations it has no other engine, and every page in it is one on this
+provider's realm. All of it passes there as it does on Broiler.JS, but for what is about one of the two alone.
 
 **The upstream ask that is left.** One row remains genuinely blocked, and it is not about the DOM:
 the VM's capability channel still cannot answer a guest with bytes, so a global the *guest* reaches

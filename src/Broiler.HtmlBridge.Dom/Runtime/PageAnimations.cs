@@ -169,7 +169,7 @@ internal sealed class PageAnimations(IPageAnimationHost host, Func<double> now) 
             animation.StartTime <= horizonMs && next - animation.StartTime <= LongestOverrunMs && !double.IsInfinity(animation.End)));
     }
 
-    public void Run(Action checkpoint)
+    public void Run(Func<bool> checkpoint)
     {
         var time = now();
         var events = new List<(double At, PageAnimation Animation, Action Send)>();
@@ -205,13 +205,14 @@ internal sealed class PageAnimations(IPageAnimationHost host, Func<double> now) 
             host.End(animation);
 
         // The promises of those that are over are kept, or broken, before any event is sent (measured).
-        if (cancelled.Length + ended.Count > 0)
-            checkpoint();
+        if (cancelled.Length + ended.Count > 0 && !checkpoint())
+            return;
 
         foreach (var (_, _, send) in events.OrderBy(static e => e.At).ThenBy(static e => e.Animation.Source).ThenBy(static e => e.Animation.Order))
         {
             send();
-            checkpoint();
+            if (!checkpoint())
+                return;
         }
     }
 

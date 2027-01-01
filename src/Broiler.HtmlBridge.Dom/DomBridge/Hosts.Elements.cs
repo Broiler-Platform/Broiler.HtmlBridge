@@ -35,10 +35,7 @@ public sealed partial class DomBridge : IFormHost
 // shared primitives. Explicit interface members, so these seams do not widen the public DomBridge
 // surface.
 //
-// The whole seam is spelled in JSEAL now. The collection was minted through DomCollectionBinding's
-// engine-typed entry point and unwrapped back across JsInterop while that module was unmigrated; it
-// has a realm-shaped NodeList of its own, so the list is built and handed on without either
-// conversion.
+// The whole seam is spelled in JSEAL.
 public sealed partial class DomBridge : Dom.Features.IFormAssociationHost
 {
     JsValue Dom.Features.IFormAssociationHost.LiveNodeList(Func<List<DomElement>> contents) =>

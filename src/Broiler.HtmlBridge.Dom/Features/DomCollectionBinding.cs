@@ -329,6 +329,7 @@ internal static class DomCollectionBinding
     private static JsValue Create(IJsRealm realm, string interfaceName, DomCollection handler)
     {
         RegisterInterfaces(realm);
+        handler.IsCountedBeforeNames = CountingRealms.GetValue(realm, static asked => new CountingRealm(asked)).CountsBeforeNames;
         var collection = realm.NewExotic(handler);
 
         // A realm that does not yet hold the interface constructors leaves the collection
@@ -343,6 +344,52 @@ internal static class DomCollectionBinding
         }
 
         return collection;
+    }
+
+    private static readonly ConditionalWeakTable<IJsRealm, CountingRealm> CountingRealms = [];
+
+    /// <summary>
+    /// Whether a realm asks an object how many indices it has each time before it asks it for a name, tried with one that
+    /// has none.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="IJsExotic"/> leaves it open. Broiler.JS does, before whatever it reads, and a page reads <c>length</c> in
+    /// every round of a loop: a second walk of the tree for it made such loops half as slow again. Broiler.VM asks for what it
+    /// needs and nothing else.
+    /// </remarks>
+    private sealed class CountingRealm : IJsExotic
+    {
+        private bool _counted;
+
+        public CountingRealm(IJsRealm realm) => realm.GetProperty(realm.NewExotic(this), "length");
+
+        public bool CountsBeforeNames { get; private set; }
+
+        public uint IndexedLength
+        {
+            get
+            {
+                _counted = true;
+                return 0;
+            }
+        }
+
+        public bool TryGetNamed(string name, out JsValue value)
+        {
+            CountsBeforeNames = _counted;
+            value = JsValue.Number(0);
+            return true;
+        }
+
+        public bool TryGetIndex(uint index, out JsValue value)
+        {
+            value = JsValue.Undefined;
+            return false;
+        }
+
+        public bool TrySetNamed(string name, JsValue value) => false;
+
+        public IReadOnlyList<string> SupportedNames => [];
     }
 
     /// <summary>
@@ -382,6 +429,12 @@ internal static class DomCollectionBinding
         /// </remarks>
         private List<JsValue>? _contents;
 
+        /// <summary>
+        /// Whether that holds for a name, too (<see cref="CountingRealm"/>). Otherwise the last ask can be from before a
+        /// change, and <c>length</c> walks for itself.
+        /// </summary>
+        public bool IsCountedBeforeNames { get; set; }
+
         /// <inheritdoc />
         public uint IndexedLength
         {
@@ -413,7 +466,7 @@ internal static class DomCollectionBinding
         {
             if (name == "length")
             {
-                value = JsValue.Number((_contents ?? contents()).Count);
+                value = JsValue.Number((IsCountedBeforeNames && _contents is { } counted ? counted : contents()).Count);
                 return true;
             }
 

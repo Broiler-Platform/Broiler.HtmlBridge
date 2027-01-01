@@ -76,7 +76,7 @@ internal sealed class WindowFrames(
     {
         if (name == "length")
         {
-            value = JsValue.Number((_containers ?? containers()).Count);
+            value = JsValue.Number(containers().Count);
             return true;
         }
 

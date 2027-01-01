@@ -24,9 +24,7 @@ namespace Broiler.HtmlBridge.Dom.Runtime;
 /// </para>
 /// <para>
 /// <b>A window is a <see cref="JsValue"/> here, and the seven globals are saved and restored through the
-/// realm.</b> The seven evaluations below are host script by the contract's definition — this repository
-/// authored every one of them, they read a global and nothing else, and none is subject to the page's
-/// content policy — so they go through <see cref="IJsSource.EvaluateHostScript"/>. Nothing here is
+/// realm</b>, as properties of its global object. Nothing here is
 /// engine-typed. The sub-window <em>identity</em> state is <see cref="BrowsingContextManager"/>'s
 /// alone, and it holds <see cref="JsValue"/> handles, so the four members of it read below take and
 /// answer the handles this file already holds.
@@ -49,6 +47,12 @@ internal sealed class WindowContextManager(
     // What the scripts of each frame's document redeclared, and whose values are in the global object now.
     private readonly ConditionalWeakTable<DomDocument, RedeclaredGlobals> _redeclared = new();
     private RedeclaredGlobals? _redeclaredIn;
+
+    /// <summary>
+    /// The jobs of the window whose context the page's script is in, or <see langword="null"/> where it speaks for the page.
+    /// It is the page's state and not a thread's: an engine may run script on a thread of its own while the host's waits.
+    /// </summary>
+    public WindowJobPump? ActiveJobs { get; private set; }
 
     /// <summary>
     /// Called each time a window's context is entered, once the switch has made it the current one,
@@ -222,8 +226,22 @@ internal sealed class WindowContextManager(
         if (_host.MicroTasks is not { } queue)
             return false;
 
-        new WindowJobPump(queue, this, window, LivenessOf(window), _host.EngineJobs).Enqueue(job);
+        new WindowJobPump(queue, this, window, LivenessOf(window), _host.Engine).Enqueue(job);
         return true;
+    }
+
+    /// <summary>
+    /// Runs <paramref name="job"/>, which was registered while <paramref name="owner"/>'s window was speaking, as that
+    /// window's, or not at all when its document has gone. <see langword="null"/> is the page.
+    /// </summary>
+    public void RunJob(WindowJobPump? owner, Action job)
+    {
+        if (owner is not null)
+            owner.RunNow(job);
+        else if (ActiveJobs is null)
+            job();
+        else
+            RunWithWindowContext(_host.WindowObject, job);
     }
 
     /// <summary>
@@ -261,7 +279,7 @@ internal sealed class WindowContextManager(
             return;
         }
 
-        // Undefined rather than "unset": an evaluation below that throws leaves its slot at this
+        // Undefined rather than "unset": a read below that throws leaves its slot at this
         // value, and the restore then clears the binding.
         var previousWindow = JsValue.Undefined;
         var previousDocument = JsValue.Undefined;
@@ -278,56 +296,63 @@ internal sealed class WindowContextManager(
         // always gets one. The main window needs one only inside a frame's switch, where the frame's
         // pump would otherwise take its jobs; anywhere else its jobs stay on the engine's own queue,
         // where they have always run, in the main window's context. The engine sees the pump only
-        // through the wrapper its host supplies (IEngineJobs.AsJobQueue); queueMicrotask reads it
-        // directly.
-        var previousPump = WindowJobPump.Active;
+        // through the wrapper its host supplies (IPageEngine.AsJobQueue), or asks whose a job is
+        // (WindowJobContexts); queueMicrotask reads it directly.
+        var previousPump = ActiveJobs;
         var previousJobContext = SynchronizationContext.Current;
         var pump = _host.MicroTasks is { } queue &&
                    targetWindow.IsObject &&
                    (_browsingContexts.IsSubWindow(targetWindow) || previousPump is not null)
-            ? new WindowJobPump(queue, this, targetWindow, LivenessOf(targetWindow), _host.EngineJobs)
+            ? new WindowJobPump(queue, this, targetWindow, LivenessOf(targetWindow), _host.Engine)
             : null;
-        var engineJobs = pump is not null && _host.EngineJobs is { } engine ? engine.AsJobQueue(pump) : null;
+        var engineJobs = pump is not null && _host.Engine is { } engine ? engine.AsJobQueue(pump) : null;
 
         try
         {
-            previousWindow = Snapshot(realm, "window");
-            previousDocument = Snapshot(realm, "document");
-            previousParent = Snapshot(realm, "parent");
-            previousPostMessage = Snapshot(realm, "postMessage");
-            previousSelf = Snapshot(realm, "self");
-            previousTop = Snapshot(realm, "top");
+            // It loads the frame's document when nothing has yet, and that runs scripts: not in the turn.
+            var targetDocument = GetWindowDocument(targetWindow);
+            realm.RunTurn(() =>
+            {
+                previousWindow = Snapshot(realm, "window");
+                previousDocument = Snapshot(realm, "document");
+                previousParent = Snapshot(realm, "parent");
+                previousPostMessage = Snapshot(realm, "postMessage");
+                previousSelf = Snapshot(realm, "self");
+                previousTop = Snapshot(realm, "top");
 
-            SetGlobal(realm, "window", targetWindow);
-            SetGlobal(realm, "document", GetWindowDocument(targetWindow));
+                SetGlobal(realm, "window", targetWindow);
+                SetGlobal(realm, "document", targetDocument);
+                _browsingContexts.CurrentScriptDocument =
+                    _browsingContexts.TryGetSubWindowContainer(targetWindow, out var container)
+                        ? _browsingContexts.GetContentDocument(container)
+                        : null;
 
-            // After the line above, which loads the frame's document when nothing has yet.
-            _browsingContexts.CurrentScriptDocument =
-                _browsingContexts.TryGetSubWindowContainer(targetWindow, out var container)
-                    ? _browsingContexts.GetContentDocument(container)
-                    : null;
+                // `location` is not swapped: the global's is an accessor that answers the Location of the
+                // window whose script is running, which the override below names, and assigning it
+                // navigates (DomBridge.CurrentLocation) -- so writing it here would navigate.
+                SetGlobal(realm, "postMessage", realm.GetProperty(targetWindow, "postMessage"));
+                SetGlobal(realm, "self", targetWindow);
+                _browsingContexts.CurrentWindowOverride = targetWindow;
 
-            // `location` is not swapped: the global's is an accessor that answers the Location of the
-            // window whose script is running, which the override below names, and assigning it
-            // navigates (DomBridge.CurrentLocation) -- so writing it here would navigate.
-            SetGlobal(realm, "postMessage", realm.GetProperty(targetWindow, "postMessage"));
-            SetGlobal(realm, "self", targetWindow);
-            _browsingContexts.CurrentWindowOverride = targetWindow;
-
-            // After the override: what a frame's script has as its parent and its top depends on whose
-            // script it is, and for a frame that is a view of the top window rather than the global.
-            SetGlobal(realm, "parent", GetWindowParent(targetWindow));
-            SetGlobal(realm, "top", GetWindowTop(targetWindow));
-            EnterRedeclared(realm, _browsingContexts.CurrentScriptDocument is { } document && _redeclared.TryGetValue(document, out var redeclared) ? redeclared : null);
+                // After the override: what a frame's script has as its parent and its top depends on whose
+                // script it is, and for a frame that is a view of the top window rather than the global.
+                SetGlobal(realm, "parent", GetWindowParent(targetWindow));
+                SetGlobal(realm, "top", GetWindowTop(targetWindow));
+                EnterRedeclared(realm, _browsingContexts.CurrentScriptDocument is { } document && _redeclared.TryGetValue(document, out var redeclared) ? redeclared : null);
+            });
             if (pump is not null)
-                WindowJobPump.Active = pump;
+                ActiveJobs = pump;
             if (engineJobs is not null)
                 SynchronizationContext.SetSynchronizationContext(engineJobs);
 
             WindowEntered?.Invoke();
             try
             {
-                callback();
+                // Where no script is running, text that is in no script of its own is nobody's, and imports nothing.
+                if (_host.Engine?.Modules is { } modules && realm.IsEntered)
+                    modules.RunCallback(CallbackLabel(modules, targetWindow), callback);
+                else
+                    callback();
             }
             finally
             {
@@ -339,18 +364,29 @@ internal sealed class WindowContextManager(
             if (engineJobs is not null)
                 SynchronizationContext.SetSynchronizationContext(previousJobContext);
             if (pump is not null)
-                WindowJobPump.Active = previousPump;
+                ActiveJobs = previousPump;
 
-            EnterRedeclared(realm, previousRedeclared);
-            SetGlobal(realm, "window", previousWindow);
-            SetGlobal(realm, "document", previousDocument);
-            SetGlobal(realm, "parent", previousParent);
-            SetGlobal(realm, "postMessage", previousPostMessage);
-            SetGlobal(realm, "self", previousSelf);
-            SetGlobal(realm, "top", previousTop);
+            realm.RunTurn(() =>
+            {
+                EnterRedeclared(realm, previousRedeclared);
+                SetGlobal(realm, "window", previousWindow);
+                SetGlobal(realm, "document", previousDocument);
+                SetGlobal(realm, "parent", previousParent);
+                SetGlobal(realm, "postMessage", previousPostMessage);
+                SetGlobal(realm, "self", previousSelf);
+                SetGlobal(realm, "top", previousTop);
+            });
             _browsingContexts.CurrentWindowOverride = previousCurrentWindow;
             _browsingContexts.CurrentScriptDocument = previousScriptDocument;
         }
+    }
+
+    // A window that shows no document any more has nobody's callbacks.
+    private string CallbackLabel(IPageModules modules, JsValue window)
+    {
+        const string callback = "callback";
+        var document = _browsingContexts.CurrentScriptDocument;
+        return document is not null || IsMainWindow(window) ? modules.LabelScript(callback, document) : callback;
     }
 
     /// <summary>
@@ -367,16 +403,13 @@ internal sealed class WindowContextManager(
         next?.Enter(realm);
     }
 
-    /// <summary>
-    /// The binding's current value, or <c>undefined</c> when the name is not declared at all.
-    /// </summary>
+    /// <summary>The global's current value, or <c>undefined</c> for a name it has not got.</summary>
     /// <remarks>
-    /// A <c>typeof</c> guard rather than a plain read, because a bare name that was never declared is
-    /// a <c>ReferenceError</c> and this runs before the switch has declared anything.
+    /// Read as a property, as <see cref="SetGlobal"/> writes it. A script that says the name does the same and costs an engine
+    /// that keeps what it compiles some memory for good, and this runs six times for every callback of a frame.
     /// </remarks>
     private static JsValue Snapshot(IJsRealm realm, string name) =>
-        realm.EvaluateHostScript(
-            $"typeof {name} === 'undefined' ? undefined : {name}", $"broiler:window-context-save:{name}");
+        realm.GetProperty(realm.Global, name) is { IsMissing: false } value ? value : JsValue.Undefined;
 
     private static void SetGlobal(IJsRealm realm, string name, JsValue value) =>
         realm.SetProperty(realm.Global, name, value);

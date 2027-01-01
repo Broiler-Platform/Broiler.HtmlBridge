@@ -348,7 +348,7 @@ public class AnimationEventTests
             () => Assert.True(animations.IsDueBy(0)),
             animations.Sweep,
             () => animations.Pass(1),
-            () => animations.Run(() => { }),
+            () => animations.Run(() => true),
         ];
 
         foreach (var look in looks)

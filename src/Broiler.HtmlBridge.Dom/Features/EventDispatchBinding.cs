@@ -383,7 +383,11 @@ internal sealed class EventDispatchBinding(IEventDispatchHost host)
                 EventPreventDefault(realm, currentListenerPassive, evt, ref prevented);
         }
         catch (Exception ex) { RenderLogger.LogWarning(LogCategory.JavaScript, "DomBridge.dispatchEvent", $"Inline handler error: {ex.Message}", ex); }
-        finally { currentListenerPassive = false; }
+        finally
+        {
+            currentListenerPassive = false;
+            DomBridgeUtils.RunJobsAfterCallback(realm);
+        }
     }
 
     // -------- Event object propagation-control methods --------

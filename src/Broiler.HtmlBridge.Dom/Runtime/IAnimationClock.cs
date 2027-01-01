@@ -22,6 +22,8 @@ internal interface IAnimationClock
     /// <summary>Whether something is due by <paramref name="horizonMs"/>, or is in an animation that started by then.</summary>
     bool IsDueBy(double horizonMs);
 
-    /// <summary>Tells what is due now. <paramref name="checkpoint"/> runs after each event, as after any task.</summary>
-    void Run(Action checkpoint);
+    /// <summary>
+    /// Tells what is due now. <paramref name="checkpoint"/> runs after each event, as after any task, and answers whether the page goes on.
+    /// </summary>
+    void Run(Func<bool> checkpoint);
 }

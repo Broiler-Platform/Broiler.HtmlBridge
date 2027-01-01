@@ -451,6 +451,14 @@ internal sealed class JSWorker
         {
             RenderLogger.LogError(LogCategory.JavaScript, "JSWorker.DrainJobs",
                 $"A microtask in worker '{_name}' threw: {ex.Message}", ex);
+
+            // What the worker ran did not come to an end, and its engine has taken the realm away: the worker is over, and every
+            // turn of its loop comes by here.
+            if (ex is JsEngineException { RealmEnded: true })
+            {
+                _closed = true;
+                QueueError($"Worker error: {ex.Message}");
+            }
         }
     }
 
@@ -487,7 +495,10 @@ internal sealed class JSWorker
 
             var handler = realm.GetProperty(realm.Global, "onmessage");
             if (handler.IsFunction)
+            {
                 realm.Invoke(handler, JsValue.Undefined, [evt]);
+                DomBridgeUtils.RunJobsAfterCallback(realm);
+            }
 
             var listeners = realm.GetProperty(realm.Global, ListenersProperty);
             if (listeners.IsArray)
@@ -495,7 +506,10 @@ internal sealed class JSWorker
                 foreach (var listener in WorkerTransfer.ArrayElements(realm, listeners))
                 {
                     if (listener.IsFunction)
+                    {
                         realm.Invoke(listener, JsValue.Undefined, [evt]);
+                        DomBridgeUtils.RunJobsAfterCallback(realm);
+                    }
                 }
             }
         }
@@ -503,7 +517,10 @@ internal sealed class JSWorker
         {
             RenderLogger.LogError(LogCategory.JavaScript, "JSWorker.DispatchToWorker",
                 $"Worker '{_name}' message handler threw: {ex.Message}", ex);
-            QueueError($"Worker message handler error: {ex.Message}");
+
+            // That the realm has ended, the loop's checkpoint finds out and tells the page (DrainJobs).
+            if (ex is not JsEngineException { RealmEnded: true })
+                QueueError($"Worker message handler error: {ex.Message}");
         }
     }
 

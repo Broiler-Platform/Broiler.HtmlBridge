@@ -99,8 +99,10 @@ internal static partial class StyleDeclarationBinding
         if (KnownProperties.ContainsKey(property))
             return true;
 
-        // Every property takes "initial". Only what is known is kept: a page can make up any number of names.
-        var isKnown = CSS.Dom.CssStyleEngine.EvaluatesSupportsCondition($"({property}: initial)");
+        // Every property takes "initial", and one that the engine lays nothing out by, such as view-transition-name, still
+        // has the value it starts with. Only what is known is kept: a page can make up any number of names.
+        var isKnown = CSS.Dom.CssStyleEngine.EvaluatesSupportsCondition($"({property}: initial)") ||
+            CSS.Dom.CssComputedDefaults.InitialValues.ContainsKey(property);
         if (isKnown && !RuleDeclarationEdits.IsCustom(property))
             KnownProperties.TryAdd(property, true);
         return isKnown;

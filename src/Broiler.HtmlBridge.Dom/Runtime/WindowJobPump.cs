@@ -36,17 +36,19 @@ namespace Broiler.HtmlBridge.Dom.Runtime;
 /// as its job queue is the engine's business: Broiler.JS takes one that carries its own marker
 /// interface, and a promise, or an <c>await</c>, created while one is current keeps it for its
 /// reactions. This type names no engine, so the script engine that drives the bridge wraps it in its
-/// own marker (<see cref="IEngineJobs.AsJobQueue"/>, supplied by <c>ScriptEngine</c>), and the window
-/// context switch makes that wrapper current for the length of the switch. A host whose engine
-/// supplies no <see cref="IEngineJobs"/> still gets <c>queueMicrotask</c> attributed (it reads
-/// <see cref="Active"/>), but its promise jobs run wherever that engine runs them: frame job
+/// own marker (<see cref="IPageEngine.AsJobQueue"/>), and the window
+/// context switch makes that wrapper current for the length of the switch. Broiler.VM asks whose a job
+/// is as it is registered, and hands it back to be run there (<see cref="WindowJobContexts"/>); nothing
+/// is posted here then but <c>queueMicrotask</c>'s callbacks. A host whose engine
+/// supplies no <see cref="IPageEngine"/> still gets those attributed (they go by
+/// <see cref="WindowContextManager.ActiveJobs"/>), but its promise jobs run wherever that engine runs them: frame job
 /// attribution depends on the engine.
 /// </para>
 /// <para>
 /// <b>Where a job waits.</b> HTML has one microtask queue per event loop, so a frame's job queued while
 /// script is running keeps its place among the page's own promise jobs, which the engine keeps in a
 /// queue of its own and runs when the outermost execution ends. <see cref="Post"/> therefore offers
-/// the job there (<see cref="IEngineJobs.TryOfferToRunningScript"/>), still wrapped in this window's
+/// the job there (<see cref="IPageEngine.TryOfferToRunningScript"/>), still wrapped in this window's
 /// context and liveness check, and queues it on the host's queue as well: the engine takes the offer
 /// only while an execution is in progress on this thread, and whichever copy reaches the page's
 /// thread first runs the job (<see cref="OnceJob"/>). A job posted with no script running -- a host
@@ -66,25 +68,18 @@ namespace Broiler.HtmlBridge.Dom.Runtime;
 /// </remarks>
 internal sealed class WindowJobPump : SynchronizationContext
 {
-    [ThreadStatic]
-    private static WindowJobPump? t_current;
-
     private readonly MicroTaskQueue _queue;
     private readonly WindowContextManager _windows;
     private readonly JsValue _window;
     private readonly Func<bool>? _isLive;
-    private readonly IEngineJobs? _engine;
-
-    // The thread that switched into the window: the one running the page's script, whose engine queue
-    // a job may join. A post from any other thread goes to the host's queue only.
-    private readonly int _ownerThread = Environment.CurrentManagedThreadId;
+    private readonly IPageEngine? _engine;
 
     public WindowJobPump(
         MicroTaskQueue queue,
         WindowContextManager windows,
         JsValue window,
         Func<bool>? isLive = null,
-        IEngineJobs? engine = null)
+        IPageEngine? engine = null)
     {
         ArgumentNullException.ThrowIfNull(queue);
         ArgumentNullException.ThrowIfNull(windows);
@@ -93,17 +88,6 @@ internal sealed class WindowJobPump : SynchronizationContext
         _window = window;
         _isLive = isLive;
         _engine = engine;
-    }
-
-    /// <summary>
-    /// The pump of the window context switch in progress on this thread, or <see langword="null"/>
-    /// outside one. Tracked here rather than read off <see cref="SynchronizationContext.Current"/>,
-    /// which holds the engine's wrapper around the pump, or nothing when the engine supplies none.
-    /// </summary>
-    public static WindowJobPump? Active
-    {
-        get => t_current;
-        internal set => t_current = value;
     }
 
     /// <summary>The window whose context every job posted here runs in.</summary>
@@ -132,11 +116,11 @@ internal sealed class WindowJobPump : SynchronizationContext
     public void Queue(Action job)
     {
         ArgumentNullException.ThrowIfNull(job);
-        var engine = Environment.CurrentManagedThreadId == _ownerThread ? _engine : null;
-        OnceJob.Queue(_queue, engine, () => RunNow(job));
+        OnceJob.Queue(_queue, _engine, () => RunNow(job));
     }
 
-    private void RunNow(Action job)
+    /// <summary>Runs <paramref name="job"/> in this pump's window context, unless its document has gone.</summary>
+    public void RunNow(Action job)
     {
         if (IsLive)
             _windows.RunWithWindowContext(_window, job);

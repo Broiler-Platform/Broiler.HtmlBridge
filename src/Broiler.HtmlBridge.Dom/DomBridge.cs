@@ -1,6 +1,5 @@
 ﻿using System.Net;
 using System.Runtime.CompilerServices;
-using Broiler.JavaScript.Engine;
 using Broiler.HtmlBridge.Dom;
 using Broiler.HtmlBridge.Logging;
 using Broiler.HtmlBridge.Scripting;
@@ -14,15 +13,12 @@ using static Broiler.HtmlBridge.DomBridgeUtils;
 namespace Broiler.HtmlBridge;
 
 /// <summary>
-/// Registers a minimal <c>document</c> object on a <see cref="JSContext"/>
-/// so that JavaScript executed against it can perform basic DOM queries
-/// against the current page HTML.
+/// Registers a page's <c>document</c> and <c>window</c> on a <see cref="IJsRealm"/>, so that the
+/// JavaScript that runs in it has the page to work on.
 /// </summary>
 /// <remarks>
-/// That parameter is what <c>IDomBridgeRuntime.Attach</c> hands over, and the interface lives in
-/// <c>Broiler.HtmlBridge.Core</c>. It is not the last thing holding the bridge to one engine:
-/// <c>DomBridge/Lifecycle.cs</c>, <c>Runtime/JsInterop.cs</c> and <c>BridgeModuleContext.cs</c>
-/// say what else still does.
+/// It names no engine. What the engines do differently beyond the realm's contract is behind
+/// <see cref="Dom.Runtime.IPageEngine"/>, which the script engine that drives the bridge sets.
 /// </remarks>
 public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFlight
 {
@@ -70,7 +66,6 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
     private readonly DomElement _parsedRoot;
     // Per-element inline-style runtime state; reached via InlineStyleStateFor.
     private readonly ConditionalWeakTable<DomNode, InlineStyleRuntimeState> _inlineStyleStates = [];
-    private JSContext? _jsContext;
 
     /// <summary>
     /// The <c>document</c> wrapper as a handle, or <see cref="JsValue.Missing"/> before one exists.
@@ -649,32 +644,27 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
         return false;
     }
 
-    /// <summary>
-    /// Parse the supplied <paramref name="html"/> and register a
-    /// <c>document</c> global on the given <paramref name="context"/>.
-    /// </summary>
-    public void Attach(JSContext context, string html)
+    /// <inheritdoc />
+    public void Attach(IJsRealm realm, string html)
     {
+        ArgumentNullException.ThrowIfNull(realm);
         ThrowIfDisposed();
         // No URL: the document is about:blank to the network — cookie-averse, with an opaque origin.
-        BeginDocumentContext(documentUrl: null, context as BridgeModuleContext);
+        BeginDocumentContext(documentUrl: null);
         using (Broiler.HtmlBridge.Core.Diagnostics.BridgePhaseTrace.Measure(
             Broiler.HtmlBridge.Core.Diagnostics.BridgePhaseTrace.Phases.ParseHtml))
             ParseHtml(html);
         using (Broiler.HtmlBridge.Core.Diagnostics.BridgePhaseTrace.Measure(
             Broiler.HtmlBridge.Core.Diagnostics.BridgePhaseTrace.Phases.RegisterDocument))
-            RegisterDocument(context);
+            RegisterDocument(realm);
         EnforceConfiguredStyleContentSecurityPolicy();
         InstallWindowReflectingBodyHandlers();
     }
 
-    /// <summary>
-    /// Parse the supplied <paramref name="html"/> and register a
-    /// <c>document</c> global on the given <paramref name="context"/>,
-    /// with the page URL available via <c>window.location</c>.
-    /// </summary>
-    public void Attach(JSContext context, string html, string url)
+    /// <inheritdoc />
+    public void Attach(IJsRealm realm, string html, string url)
     {
+        ArgumentNullException.ThrowIfNull(realm);
         ThrowIfDisposed();
         if (Uri.TryCreate(url, UriKind.Absolute, out var uri))
         {
@@ -694,7 +684,7 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
             _pageUrl = url;
         }
         // Before the parse: the speculative preload scan it starts sends requests for this document.
-        BeginDocumentContext(uri, context as BridgeModuleContext);
+        BeginDocumentContext(uri);
         using (Broiler.HtmlBridge.Core.Diagnostics.BridgePhaseTrace.Measure(
             Broiler.HtmlBridge.Core.Diagnostics.BridgePhaseTrace.Phases.ParseHtml))
             ParseHtml(html);
@@ -703,7 +693,7 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
         SetTargetFromFragment(_document, FragmentOf(_pageUrl));
         using (Broiler.HtmlBridge.Core.Diagnostics.BridgePhaseTrace.Measure(
             Broiler.HtmlBridge.Core.Diagnostics.BridgePhaseTrace.Phases.RegisterDocument))
-            RegisterDocument(context);
+            RegisterDocument(realm);
         EnforceConfiguredStyleContentSecurityPolicy();
         InstallWindowReflectingBodyHandlers();
     }

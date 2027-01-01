@@ -12,9 +12,8 @@ namespace Broiler.HtmlBridge;
 /// </summary>
 public sealed class InteractiveSession : IDisposable
 {
-    private readonly IDisposable _engineLifetime;
+    private readonly PageRealm _page;
     private readonly IDomBridgeRuntime _bridge;
-    private readonly MicroTaskQueue _microTasks;
     private bool _disposed;
 
     /// <summary>
@@ -23,15 +22,11 @@ public sealed class InteractiveSession : IDisposable
     /// </summary>
     private double _horizonMs = DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs;
 
-    /// <param name="engineLifetime">
-    /// Whatever owns the realm's teardown — a <c>JSContext</c> today. This session disposes it and
-    /// does not otherwise touch it, which is why the parameter is typed by what it is used for.
-    /// </param>
-    internal InteractiveSession(IDisposable engineLifetime, IDomBridgeRuntime bridge, MicroTaskQueue microTasks)
+    /// <param name="page">The page's realm, which this session disposes of.</param>
+    internal InteractiveSession(PageRealm page, IDomBridgeRuntime bridge)
     {
-        _engineLifetime = engineLifetime ?? throw new ArgumentNullException(nameof(engineLifetime));
+        _page = page ?? throw new ArgumentNullException(nameof(page));
         _bridge = bridge ?? throw new ArgumentNullException(nameof(bridge));
-        _microTasks = microTasks ?? throw new ArgumentNullException(nameof(microTasks));
     }
 
     /// <summary>
@@ -41,6 +36,16 @@ public sealed class InteractiveSession : IDisposable
     /// </summary>
     public bool HasPendingWork => !_disposed && (_bridge.HasPendingTimers ||
         _bridge is Dom.Runtime.IWorkInFlight { HasWorkInFlight: true });
+
+    /// <summary>
+    /// Whether the page's scripts have been stopped for good, because one of them did not come to an end. Broiler.VM gives
+    /// each task of a page so many instructions; Broiler.JS counts none, and is never stopped.
+    /// </summary>
+    /// <remarks>
+    /// The document stays as it was then, and can be read. Nothing that the user does reaches it any more: every input here answers as
+    /// it does where there is nobody to hear it. A host may want to say so, and to offer to load the page again.
+    /// </remarks>
+    public bool ScriptsStopped => _page.HasEnded;
 
     /// <summary>
     /// Whether the last <see cref="SettleLoadWindow(Action{Func{string}}?, CancellationToken)"/>
@@ -95,28 +100,8 @@ public sealed class InteractiveSession : IDisposable
     /// picker it may have asked for with <see cref="TakePendingNavigation"/> and <see cref="TakePendingFilePick"/>.
     /// </para>
     /// </remarks>
-    public PointerInputResult DispatchPointer(PointerInput input)
-    {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_bridge is not DomBridge bridge)
-            return default;
-
-        // The input and the checkpoint after it are one of the page's tasks.
-        PointerInputResult result;
-        ScriptEngine.StartTask(bridge);
-        try
-        {
-            result = bridge.DispatchPointerInput(input);
-            _microTasks.Drain();
-        }
-        finally
-        {
-            ScriptEngine.EndTask(bridge);
-        }
-
-        _horizonMs = Math.Max(_horizonMs, bridge.VirtualNowMs + DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs);
-        return result;
-    }
+    public PointerInputResult DispatchPointer(PointerInput input) =>
+        DispatchToBridge(bridge => bridge.DispatchPointerInput(input));
 
     /// <summary>
     /// Delivers a user's turn of the mouse wheel over the page: to its scripts, as a trusted <c>wheel</c> event that they
@@ -143,23 +128,28 @@ public sealed class InteractiveSession : IDisposable
     public WheelInputResult DispatchWheel(WheelInput input)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_bridge is not DomBridge bridge)
-            return new WheelInputResult(false, false) { PageDeltaX = input.DeltaX, PageDeltaY = input.DeltaY };
 
+        // Where nobody hears of it, it is the host's to scroll the page by.
+        var unheard = new WheelInputResult(false, false) { PageDeltaX = input.DeltaX, PageDeltaY = input.DeltaY };
+        return _bridge is DomBridge bridge ? _page.Do(() => DispatchWheel(bridge, input), unheard) : unheard;
+    }
+
+    private WheelInputResult DispatchWheel(DomBridge bridge, WheelInput input)
+    {
         WheelInputResult result;
         bool isHeard;
-        ScriptEngine.StartTask(bridge);
+        PageScriptEngine.StartTask(bridge);
         try
         {
             result = bridge.DispatchWheelInput(input, out isHeard);
             var version = bridge.RenderVersion;
-            _microTasks.Drain();
+            _page.Drain();
             if (bridge.RenderVersion != version)
                 result = result with { Scrolled = null };
         }
         finally
         {
-            ScriptEngine.EndTask(bridge);
+            PageScriptEngine.EndTask(bridge);
         }
 
         if (isHeard)
@@ -212,7 +202,7 @@ public sealed class InteractiveSession : IDisposable
     /// editor of its own; <see langword="null"/> when focus is on anything else.
     /// </summary>
     public FocusedTextField? FocusedTextField =>
-        _disposed || _bridge is not DomBridge bridge ? null : bridge.GetFocusedTextField();
+        _disposed || _bridge is not DomBridge bridge ? null : _page.Do(bridge.GetFocusedTextField, null);
 
     /// <summary>
     /// A number that changes whenever the page's focus moves, so that a host following focus with an
@@ -258,10 +248,13 @@ public sealed class InteractiveSession : IDisposable
         if (_bridge is not DomBridge bridge)
             return false;
 
-        var moved = bridge.NavigateToFragment(url);
-        _microTasks.Drain();
-        _horizonMs = Math.Max(_horizonMs, bridge.VirtualNowMs + DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs);
-        return moved;
+        return _page.Do(() =>
+        {
+            var moved = bridge.NavigateToFragment(url);
+            _page.Drain();
+            _horizonMs = Math.Max(_horizonMs, bridge.VirtualNowMs + DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs);
+            return moved;
+        }, false);
     }
 
     /// <summary>
@@ -289,7 +282,7 @@ public sealed class InteractiveSession : IDisposable
         if (_bridge is not DomBridge bridge)
             return;
 
-        if (bridge.ScrollViewportTo(x, y))
+        if (_page.Do(() => bridge.ScrollViewportTo(x, y), false))
             _horizonMs = Math.Max(_horizonMs, bridge.VirtualNowMs + DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs);
     }
 
@@ -325,10 +318,13 @@ public sealed class InteractiveSession : IDisposable
         if (_bridge is not DomBridge bridge)
             return false;
 
-        var moved = bridge.TraverseHistory(delta);
-        _microTasks.Drain();
-        _horizonMs = Math.Max(_horizonMs, bridge.VirtualNowMs + DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs);
-        return moved;
+        return _page.Do(() =>
+        {
+            var moved = bridge.TraverseHistory(delta);
+            _page.Drain();
+            _horizonMs = Math.Max(_horizonMs, bridge.VirtualNowMs + DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs);
+            return moved;
+        }, false);
     }
 
     /// <summary>
@@ -342,9 +338,12 @@ public sealed class InteractiveSession : IDisposable
         if (_bridge is not DomBridge bridge)
             return false;
 
-        var queued = bridge.RunJavaScriptUrl(url, frame: null, initiator: null);
-        _horizonMs = Math.Max(_horizonMs, bridge.VirtualNowMs + DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs);
-        return queued;
+        return _page.Do(() =>
+        {
+            var queued = bridge.RunJavaScriptUrl(url, frame: null, initiator: null);
+            _horizonMs = Math.Max(_horizonMs, bridge.VirtualNowMs + DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs);
+            return queued;
+        }, false);
     }
 
     /// <summary>
@@ -359,9 +358,12 @@ public sealed class InteractiveSession : IDisposable
         if (_bridge is not DomBridge bridge)
             return false;
 
-        var changed = bridge.SelectOptionByUser(selectIndex, optionIndex);
-        _horizonMs = Math.Max(_horizonMs, bridge.VirtualNowMs + DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs);
-        return changed;
+        return _page.Do(() =>
+        {
+            var changed = bridge.SelectOptionByUser(selectIndex, optionIndex);
+            _horizonMs = Math.Max(_horizonMs, bridge.VirtualNowMs + DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs);
+            return changed;
+        }, false);
     }
 
     /// <summary>
@@ -377,9 +379,12 @@ public sealed class InteractiveSession : IDisposable
         if (_bridge is not DomBridge bridge)
             return false;
 
-        var changed = bridge.SelectOptionsByUser(selectIndex, optionIndexes);
-        _horizonMs = Math.Max(_horizonMs, bridge.VirtualNowMs + DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs);
-        return changed;
+        return _page.Do(() =>
+        {
+            var changed = bridge.SelectOptionsByUser(selectIndex, optionIndexes);
+            _horizonMs = Math.Max(_horizonMs, bridge.VirtualNowMs + DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs);
+            return changed;
+        }, false);
     }
 
     /// <summary>
@@ -417,9 +422,12 @@ public sealed class InteractiveSession : IDisposable
         if (_bridge is not DomBridge bridge)
             return false;
 
-        var changed = bridge.SetFilesByUser(fileInputIndex, files);
-        _horizonMs = Math.Max(_horizonMs, bridge.VirtualNowMs + DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs);
-        return changed;
+        return _page.Do(() =>
+        {
+            var changed = bridge.SetFilesByUser(fileInputIndex, files);
+            _horizonMs = Math.Max(_horizonMs, bridge.VirtualNowMs + DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs);
+            return changed;
+        }, false);
     }
 
     /// <summary>
@@ -433,31 +441,38 @@ public sealed class InteractiveSession : IDisposable
         if (_bridge is not DomBridge bridge)
             return false;
 
-        var heard = bridge.CancelFilePickByUser(fileInputIndex);
-        _horizonMs = Math.Max(_horizonMs, bridge.VirtualNowMs + DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs);
-        return heard;
+        return _page.Do(() =>
+        {
+            var heard = bridge.CancelFilePickByUser(fileInputIndex);
+            _horizonMs = Math.Max(_horizonMs, bridge.VirtualNowMs + DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs);
+            return heard;
+        }, false);
     }
 
-    private KeyboardInputResult DispatchToBridge(Func<DomBridge, KeyboardInputResult> dispatch)
+    private T? DispatchToBridge<T>(Func<DomBridge, T> dispatch)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_bridge is not DomBridge bridge)
             return default;
 
-        KeyboardInputResult result;
-        ScriptEngine.StartTask(bridge);
-        try
+        return _page.Do(() =>
         {
-            result = dispatch(bridge);
-            _microTasks.Drain();
-        }
-        finally
-        {
-            ScriptEngine.EndTask(bridge);
-        }
+            // The input and the checkpoint after it are one of the page's tasks.
+            T? result;
+            PageScriptEngine.StartTask(bridge);
+            try
+            {
+                result = dispatch(bridge);
+                _page.Drain();
+            }
+            finally
+            {
+                PageScriptEngine.EndTask(bridge);
+            }
 
-        _horizonMs = Math.Max(_horizonMs, bridge.VirtualNowMs + DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs);
-        return result;
+            _horizonMs = Math.Max(_horizonMs, bridge.VirtualNowMs + DomBridgeRuntimeLimits.AsyncDrainVirtualTimeBudgetMs);
+            return result;
+        }, default);
     }
 
     /// <summary>
@@ -482,8 +497,12 @@ public sealed class InteractiveSession : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_bridge is DomBridge bridge && width > 0 && height > 0)
         {
-            bridge.ViewportWidth = width;
-            bridge.ViewportHeight = height;
+            _page.Do(() =>
+            {
+                bridge.ViewportWidth = width;
+                bridge.ViewportHeight = height;
+                return true;
+            }, false);
         }
     }
 
@@ -524,12 +543,7 @@ public sealed class InteractiveSession : IDisposable
         if (_bridge is Dom.Runtime.IWorkInFlight { HasWorkInFlight: true, HasWorkDueNow: false })
             return null;
 
-        SetWatched(true);
-        if (!_bridge.FlushTimerStep())
-            return null;
-
-        _microTasks.Drain();
-        return _bridge.SerializeToHtml();
+        return RunTasks() ? _bridge.SerializeToHtml() : null;
     }
 
     /// <summary>
@@ -544,7 +558,7 @@ public sealed class InteractiveSession : IDisposable
     /// backstop for work that regenerates at the current instant and never lets the clock move.
     /// <para>
     /// It exists so a host can settle a page off the thread it paints on.
-    /// <see cref="ScriptEngine.ExecuteInteractive(IReadOnlyList{string}, IReadOnlyList{string}, string, string?)"/>
+    /// <see cref="PageScriptEngine.ExecuteInteractive(IReadOnlyList{string}, IReadOnlyList{string}, string, string?)"/>
     /// drains only microtasks, so every timer a page schedules during load is left for the caller to
     /// step; a host stepping them from its UI thread pays each callback batch there, and one batch of
     /// a heavy page is measured in seconds.
@@ -584,14 +598,14 @@ public sealed class InteractiveSession : IDisposable
             : null;
 
         SetWatched(batchAction is not null);
-        var status = AsyncDrainOperations.DrainUntilSettled(
-            _microTasks,
-            _bridge,
-            batchAction,
-            cancellationToken,
-            callerName: "InteractiveSession.SettleLoadWindow");
-
-        AsyncDrainLimitExhausted = status == AsyncDrainStatus.Exhausted;
+        AsyncDrainLimitExhausted = _page.Do(
+            () => AsyncDrainOperations.DrainUntilSettled(
+                _page,
+                _bridge,
+                batchAction,
+                cancellationToken,
+                callerName: "InteractiveSession.SettleLoadWindow"),
+            AsyncDrainStatus.Settled) == AsyncDrainStatus.Exhausted;
 
         return _bridge.SerializeToHtml();
     }
@@ -604,12 +618,22 @@ public sealed class InteractiveSession : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        SetWatched(true);
-        if (!_bridge.FlushTimerStep())
-            return null;
+        return RunTasks() ? _bridge.GetRenderDocument() : null;
+    }
 
-        _microTasks.Drain();
-        return _bridge.GetRenderDocument();
+    // Runs the tasks that are due next, and the checkpoint after them. Answers whether there were any: they may have ended the
+    // page's scripts, and changed the document before that.
+    private bool RunTasks()
+    {
+        SetWatched(true);
+        return _page.Do(() =>
+        {
+            if (!_bridge.FlushTimerStep())
+                return false;
+
+            _page.Drain();
+            return true;
+        }, otherwise: !_page.HasEnded);
     }
 
     /// <summary>
@@ -644,21 +668,23 @@ public sealed class InteractiveSession : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         SetWatched(false);
-        AsyncDrainLimitExhausted = AsyncDrainOperations.DrainUntilSettled(
-            _microTasks, _bridge, callerName: "InteractiveSession.Complete",
-            virtualTimeBudgetMs: double.PositiveInfinity) == AsyncDrainStatus.Exhausted;
+        AsyncDrainLimitExhausted = _page.Do(
+            () => AsyncDrainOperations.DrainUntilSettled(
+                _page, _bridge, callerName: "InteractiveSession.Complete",
+                virtualTimeBudgetMs: double.PositiveInfinity),
+            AsyncDrainStatus.Settled) == AsyncDrainStatus.Exhausted;
         return _bridge.SerializeToHtml();
     }
 
     /// <summary>
-    /// Disposes the session's private event-loop/context lifetime: the DOM bridge
+    /// Disposes the session's private event-loop/realm lifetime: the DOM bridge
     /// (its timers, listeners, observers and layout view) is torn down first, then the
-    /// JS context. Deterministic and idempotent — a second call is a no-op.
+    /// page's realm. Deterministic and idempotent — a second call is a no-op.
     /// </summary>
     /// <remarks>
     /// The bridge owns the browser event loop; <see cref="DomBridge.Dispose"/> only drops its
-    /// borrowed reference to the context, so the session must dispose the context itself. Tear the
-    /// bridge down before the context so any re-entrant teardown still sees a live realm.
+    /// borrowed reference to the realm, so the session must dispose the realm itself. Tear the
+    /// bridge down before it so any re-entrant teardown still sees a live realm.
     /// <see cref="IDomBridgeRuntime"/> is not itself <see cref="IDisposable"/>, so the concrete
     /// bridge is disposed through a cast (a null-safe no-op for a hypothetical non-disposable runtime).
     /// </remarks>
@@ -667,6 +693,6 @@ public sealed class InteractiveSession : IDisposable
         if (_disposed) return;
         _disposed = true;
         (_bridge as IDisposable)?.Dispose();
-        _engineLifetime.Dispose();
+        _page.Dispose();
     }
 }

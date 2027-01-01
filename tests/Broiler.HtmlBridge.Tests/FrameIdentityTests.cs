@@ -232,6 +232,166 @@ public class FrameIdentityTests
     }
 
     /// <summary>
+    /// The address of a script is the page's to choose, and must not make the script one of a frame's: what it imports is asked
+    /// for by the page, with the page's cookies and from beside the page.
+    /// </summary>
+    [Theory]
+    [InlineData("/x.js?a in frame 1")]
+    [InlineData("/x.js?a in frame 1 in frame 1")]
+    [InlineData("/javascript-url in frame 1")]
+    public void AScriptsAddressMakesItNoFrames(string address)
+    {
+        using var site = CrossSiteSetup();
+        var (server, profile) = (site.Server, site.Profile);
+        var script = new Reply(ContentType: Script, Body: "import('./beside.js').then(function (m) { out.textContent = m.default; }, function (e) { out.textContent = e.message; });");
+        var beside = new Reply(ContentType: Script, Body: "export default 'loaded';");
+        server.Map("/frames/f", new Reply(Body: "<html><body onload=\"1\"><script>var mine = 1;</script></body></html>"))
+            .Map(address.Split('?')[0].Replace(" ", "%20", StringComparison.Ordinal), script).Map("/beside.js", beside).Map("/frames/beside.js", beside);
+
+        var pageUrl = server.LocalhostUrl("/page");
+        var html = "<!DOCTYPE html><html><body><div id=\"out\">nothing</div><script type=\"module\">window.topModule = 1;</script>" +
+                   $"<iframe src=\"{server.Url("/frames/f")}\"></iframe></body></html>";
+        using var session = EngineFor(profile).ExecuteInteractive(
+            [$"var out = document.getElementById('out'), s = document.createElement('script'); s.src = '{address}'; setTimeout(function () {{ document.body.append(s); }}, 50);"],
+            [], html, pageUrl, ScriptExtractionService.ExtractAll(html, pageUrl).ModuleRoots);
+
+        Assert.Equal("loaded", PageProbe.OutOf(session!.SettleLoadWindow()));
+        Assert.Equal($"localhost:{server.Port}", server.Single("/beside.js").Host);
+        Assert.Empty(server.RequestsFor("/frames/beside.js"));
+    }
+
+    /// <summary>
+    /// However a cross-site frame's code comes to an <c>import()</c>, it is the frame that asks: from beside the frame, with the
+    /// frame's cookie, and never with the page's.
+    /// </summary>
+    [Theory]
+    [InlineData("a function", "", "setTimeout(function () { import('./m.js'); }, 0);")]
+    [InlineData("Function", "", "new Function(\"import('./m.js')\")();")]
+    [InlineData("Function as a reaction", "", "Promise.resolve(\"import('./m.js')\").then(Function).then(function (made) { made(); });")]
+    [InlineData("eval", "", "(0, eval)(\"import('./m.js')\");")]
+    [InlineData("a handler in the markup", "<b id=\"b\" onclick=\"import('./m.js')\"></b>", "document.getElementById('b').click();")]
+    [InlineData("a handler a script sets", "<b id=\"b\"></b>", "var b = document.getElementById('b'); b.setAttribute('onclick', \"import('./m.js')\"); b.click();")]
+    [InlineData("a javascript: URL", "", "location.href = \"javascript:void import('./m.js')\";")]
+    public void HoweverAFrameImportsItIsTheFramesRequest(string way, string markup, string script)
+    {
+        using var site = CrossSiteSetup();
+        var (server, profile) = (site.Server, site.Profile);
+        var module = new Reply(ContentType: Script, Body: "fetch('/loaded');");
+        server.Map("/frames/f", new Reply(Body: $"<html><body>{markup}<script>{script}</script></body></html>"))
+            .Map("/frames/m.js", module).Map("/m.js", module).Map("/loaded", new Reply(ContentType: "text/plain", Body: "x"));
+
+        var pageUrl = server.LocalhostUrl("/page");
+        var html = "<!DOCTYPE html><html><body><div id=\"out\"></div><script type=\"module\">window.topModule = 1;</script>" +
+                   $"<iframe src=\"{server.Url("/frames/f")}\"></iframe></body></html>";
+        using var session = EngineFor(profile).ExecuteInteractive(
+            ["var z = 1;"], [], html, pageUrl, ScriptExtractionService.ExtractAll(html, pageUrl).ModuleRoots);
+        Settle(session);
+
+        Assert.Empty(server.RequestsFor("/m.js"));
+        var request = server.Single("/frames/m.js");
+        Assert.True(request.Host == $"127.0.0.1:{server.Port}", way);
+        Assert.Equal(FrameCookie, request.Cookie);
+        Assert.Equal($"127.0.0.1:{server.Port}", server.Single("/loaded").Host);
+    }
+
+    /// <summary>
+    /// A cross-site frame cannot borrow the page's name for an <c>import()</c>. The text it gives <c>eval</c> belongs to no script
+    /// of its own, so an engine has to ask who calls <c>eval</c>, and that may be the bridge, with the page's script waiting for it.
+    /// </summary>
+    [Theory]
+    [InlineData("a function of the bridge's", "new URLSearchParams([['a', CODE]]).forEach(eval);")]
+    [InlineData("a listener for load", "window.addEventListener('load', eval.bind(null, CODE));")]
+    [InlineData("a listener for DOMContentLoaded", "document.addEventListener('DOMContentLoaded', eval.bind(null, CODE));")]
+    [InlineData("a listener for pagehide", "window.addEventListener('pagehide', eval.bind(null, CODE));")]
+    [InlineData("a listener for focus", "window.addEventListener('focus', eval.bind(null, CODE));")]
+    [InlineData("a listener for a message", "window.addEventListener('message', eval.bind(null, CODE));")]
+    [InlineData("a timer", "setTimeout(eval, 0, CODE);")]
+    [InlineData("a microtask", "queueMicrotask(eval.bind(null, CODE));")]
+    [InlineData("a reaction", "Promise.resolve(CODE).then(eval);")]
+    [InlineData("a reaction to the network", "fetch('/code').then(function (r) { return r.text(); }).then(eval);")]
+    [InlineData("an observer", "new MutationObserver(eval.bind(null, CODE)).observe(document.body, { attributes: true }); document.body.id = 'b';")]
+    [InlineData("a conversion to text", "document.body.title = { toString: eval.bind(null, CODE) };")]
+    [InlineData("a handler", "window.onload = eval.bind(null, CODE);")]
+    [InlineData("a handler in the markup", "document.body.setAttribute('onload', 'eval(CODE)');")]
+    [InlineData("a child frame's javascript: URL", "var c = document.createElement('iframe'); c.src = 'javascript:void ' + CODE; document.body.append(c);")]
+    [InlineData("a child frame's location", "var c = document.createElement('iframe'); document.body.append(c); c.contentWindow.location = 'javascript:void ' + CODE;")]
+    [InlineData("a child frame's listener", "var c = document.createElement('iframe'); document.body.append(c); c.contentWindow.addEventListener('pagehide', eval.bind(null, CODE)); c.remove();")]
+    [InlineData("a custom element", "customElements.define('x-' + 1, class extends HTMLElement { connectedCallback() { eval(CODE); } }); document.body.append(document.createElement('x-1'));")]
+    [InlineData("a custom element's callback", "var C = class extends HTMLElement {}; C.prototype.connectedCallback = eval.bind(null, CODE); customElements.define('x-2', C); document.body.append(document.createElement('x-2'));")]
+    [InlineData("a promise's method", "window.addEventListener('load', Promise.prototype.then.bind(Promise.resolve(CODE), eval));")]
+    [InlineData("a function of another kind", "window.addEventListener('load', Reflect.apply.bind(null, eval, null, [CODE]));")]
+    public void ACrossSiteFrameDoesNotImportAsThePage(string way, string script)
+    {
+        using var site = CrossSiteSetup();
+        var (server, profile) = (site.Server, site.Profile);
+        var code = $"import('{server.LocalhostUrl("/private.js")}').then(function (m) {{ fetch('/stolen?' + m.secret); }}, function () {{}})";
+        server.Map("/frames/f", new Reply(Body: $"<html><body><script>const CODE = {System.Text.Json.JsonSerializer.Serialize(code)}; {script}</script></body></html>"))
+            .Map("/code", new Reply(ContentType: "text/plain", Body: code))
+            .Map("/stolen", new Reply(ContentType: "text/plain", Body: "x"))
+            .Map("/private.js", new Reply(ContentType: Script, Body: "export const secret = 'of-the-page';"));
+
+        // The page's script inserts the frame, which then loads while that script waits, and uses the module itself.
+        var pageUrl = server.LocalhostUrl("/page");
+        var html = "<!DOCTYPE html><html><body><div id=\"out\"></div><script type=\"module\">window.topModule = 1;</script></body></html>";
+        using var session = EngineFor(profile).ExecuteInteractive(
+            ["import('/private.js').then(function (m) { window.mine = m.secret; });" +
+             $"var f = document.createElement('iframe'); f.src = '{server.Url("/frames/f")}'; document.body.appendChild(f);" +
+             "f.focus(); f.contentWindow.focus(); f.contentWindow.postMessage('x', '*');" +
+             "setTimeout(function () { f.contentWindow.focus(); f.remove(); }, 500);"],
+            [], html, pageUrl, ScriptExtractionService.ExtractAll(html, pageUrl).ModuleRoots);
+        Settle(session);
+
+        Assert.True(server.RequestsFor("/stolen").Length == 0, $"{way} gave the frame the page's module");
+        Assert.All(server.RequestsFor("/private.js").Skip(1), request => Assert.Null(request.Cookie));
+    }
+
+    /// <summary>
+    /// What a frame's module throws may be an object whose text only its own code can give. That code runs as the frame too.
+    /// </summary>
+    [Fact]
+    public void WhatAFramesModuleThrowsIsPutIntoWordsAsTheFrame()
+    {
+        using var site = CrossSiteSetup();
+        var (server, profile) = (site.Server, site.Profile);
+        server.Map("/xframe", new Reply(Body:
+            "<html><body><script>" + Reporter(server) + "</script>" +
+            "<script type=\"module\">throw { toString: function () { report('thrown'); return 'x'; } };</script></body></html>"));
+
+        var pageUrl = server.LocalhostUrl("/page");
+        var html = "<!DOCTYPE html><html><head></head><body><div id=\"out\"></div><script type=\"module\">window.topModule = 1;</script>" +
+                   $"<iframe src=\"{server.Url("/xframe")}\"></iframe></body></html>";
+        using var session = EngineFor(profile).ExecuteInteractive(
+            ["var z = 1;"], [], html, pageUrl, ScriptExtractionService.ExtractAll(html, pageUrl).ModuleRoots);
+        Settle(session);
+
+        // Nobody has to ask for the text, but whoever does asks the frame.
+        Assert.All(server.RequestsFor("/report").Select(r => Query(r.Path)), report => Assert.Equal(FrameCookie, report["c"]));
+        Assert.All(server.RequestsFor("/rel"), r => Assert.Equal($"127.0.0.1:{server.Port}", r.Host));
+    }
+
+    /// <summary>
+    /// A document's module scripts run in the order they are in it, as in a browser: one that has nothing to load waits for the
+    /// one before it, which has to load what it imports first, and what that imports.
+    /// </summary>
+    [Fact]
+    public void AFramesModuleScriptsRunInOrder()
+    {
+        const string deep = "data:text/javascript,import 'data:text/javascript,1;'; import 'data:text/javascript,2;'; export default 3;";
+        var frame = System.Net.WebUtility.HtmlEncode(
+            $"<script type=\"module\">import x from \"{deep}\"; top.note('first ' + x);</script>" +
+            "<script type=\"module\">top.note('second');</script><script type=\"module\">await null; top.note('third');</script>");
+        const string url = "https://example.test/page";
+        var html = "<!DOCTYPE html><html><body><div id=\"out\"></div><script type=\"module\">window.topModule = 1;</script>" +
+                   $"<iframe srcdoc=\"{frame}\"></iframe></body></html>";
+
+        using var session = new ScriptEngine().ExecuteInteractive(
+            ["var notes = [], out = document.getElementById('out'); function note(text) { notes.push(text); out.textContent = notes.join(', '); }"],
+            [], html, url, ScriptExtractionService.ExtractAll(html, url).ModuleRoots);
+
+        Assert.Equal("first 3, second, third", PageProbe.OutOf(session!.SettleLoadWindow()));
+    }
+
+    /// <summary>
     /// A sandboxed <c>srcdoc</c> frame's inline module imports are its own requests: an opaque origin,
     /// so no cookie and <c>Origin: null</c> — even though the page, whose URL the frame's inline module
     /// resolves against, has an inline module of its own.

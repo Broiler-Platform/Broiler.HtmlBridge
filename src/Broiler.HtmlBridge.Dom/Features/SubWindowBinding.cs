@@ -528,33 +528,28 @@ internal sealed class SubWindowBinding(
         {
             if (!oldNames.Contains(newName))
             {
-                if (IsReservedWindowProperty(newName))
+                // What a window has goes before what it finds by name (Web IDL), so a page's variable stays what it is.
+                if (IsReservedWindowProperty(newName) || realm.HasProperty(window, newName))
                     continue;
 
                 var name = newName;
-                try
-                {
-                    realm.DefineAccessor(window, name,
-                        (in _) =>
+                realm.DefineAccessor(window, name,
+                    (in _) =>
+                    {
+                        var current = ChildFrameContainers(documentProvider());
+                        foreach (var c in current)
                         {
-                            var current = ChildFrameContainers(documentProvider());
-                            foreach (var c in current)
-                            {
-                                if (string.Equals(_browsingContexts.NameOf(c), name, StringComparison.Ordinal))
-                                    return WindowAsSeen(c);
-                            }
-                            return JsValue.Undefined;
-                        },
-                        (in call) =>
-                        {
-                            call.Realm.DefineValue(window, name, call.Length > 0 ? call[0] : JsValue.Undefined);
-                            return JsValue.Undefined;
-                        });
-                    oldNames.Add(name);
-                }
-                catch
-                {
-                }
+                            if (string.Equals(_browsingContexts.NameOf(c), name, StringComparison.Ordinal))
+                                return WindowAsSeen(c);
+                        }
+                        return JsValue.Undefined;
+                    },
+                    (in call) =>
+                    {
+                        call.Realm.DefineValue(window, name, call.Length > 0 ? call[0] : JsValue.Undefined);
+                        return JsValue.Undefined;
+                    });
+                oldNames.Add(name);
             }
         }
     }

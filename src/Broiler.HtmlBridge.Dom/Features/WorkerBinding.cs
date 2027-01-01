@@ -417,14 +417,20 @@ internal sealed class WorkerBinding : IDisposable
         {
             var handler = realm.GetProperty(handle, handlerProperty);
             if (handler.IsFunction)
+            {
                 realm.Invoke(handler, handle, [evt]);
+                DomBridgeUtils.RunJobsAfterCallback(realm);
+            }
 
             if (_handleListeners.TryGetValue(handle, out var listeners))
             {
                 foreach (var (type, fn) in listeners.ToArray())
                 {
                     if (string.Equals(type, eventType, StringComparison.Ordinal))
+                    {
                         realm.Invoke(fn, handle, [evt]);
+                        DomBridgeUtils.RunJobsAfterCallback(realm);
+                    }
                 }
             }
         }

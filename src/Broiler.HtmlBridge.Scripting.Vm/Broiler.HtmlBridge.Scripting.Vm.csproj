@@ -5,7 +5,7 @@
     <RootNamespace>Broiler.HtmlBridge</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Description>An IScriptEngine backed by the Broiler.VM JavaScript profile, selected by the Debug-VM and Release-VM configurations.</Description>
+    <Description>HtmlBridge's script engine on Broiler.VM: VmScriptEngine, which runs a page's scripts and its ES modules as machine code. Nothing in its closure is Broiler.JS, so a host that takes it can be compiled by Native AOT.</Description>
   </PropertyGroup>
 
   <ItemGroup>
@@ -38,23 +38,19 @@
 
   <!--
     Core carries ScriptExecutionResult, ContentSecurityPolicy, ModuleRoot, MicroTaskQueue and the
-    logger; Scripting carries IScriptEngine and InteractiveSession. Neither drags Broiler.JS into
-    this project's own source — but both are in its transitive closure, because
-    Broiler.HtmlBridge.Scripting is the assembly that declares the interface this implements and it
-    is itself a Broiler.JS consumer. That is a fact about the seam, not about this project, and
-    Broiler.Browser's docs/vm-javascript-profile.md says why it cannot be otherwise yet.
+    logger; Scripting.Core carries IScriptEngine, the page pipeline and InteractiveSession. Neither names an
+    engine, and no reference here may: Broiler.HtmlBridge.Scripting is the engine on Broiler.JS, and with it in the
+    closure an application compiled by Native AOT does not start.
   -->
   <ItemGroup>
     <ProjectReference Include="..\Broiler.HtmlBridge.Core\Broiler.HtmlBridge.Core.csproj" />
-    <ProjectReference Include="..\Broiler.HtmlBridge.Scripting\Broiler.HtmlBridge.Scripting.csproj" />
+    <ProjectReference Include="..\Broiler.HtmlBridge.Dom\Broiler.HtmlBridge.Dom.csproj" />
+    <ProjectReference Include="..\Broiler.HtmlBridge.Scripting.Core\Broiler.HtmlBridge.Scripting.Core.csproj" />
   </ItemGroup>
 
   <!--
-    THE JSEAL PROVIDER, so that a build carrying this assembly can also SELECT the VM engine rather
-    than only run the document-free entry points through it. The two are different integrations of
-    the same profile and both belong under the same configurations: this one implements IScriptEngine
-    and serves what a page load does not need a document for; the provider implements IJsRealm and is
-    what a realm is built from when BROILER_JS_ENGINE names it.
+    THE JSEAL PROVIDER, whose realms the pages run in. The scripts that come without a document go to the profile
+    directly (VmScriptEngine says why there are two ways).
   -->
   <ItemGroup>
     <PackageReference Include="Broiler.JSeal.Vm" />

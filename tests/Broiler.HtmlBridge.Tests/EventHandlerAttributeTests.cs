@@ -201,6 +201,18 @@ public class EventHandlerAttributeTests
         Assert.Equal("0", page.Ask($"(function () {{ hits = 0; make('{way}', 'onfoo', '}}), hit(), (function () {{'); return hits; }})()"));
     }
 
+    /// <summary>Every element has a function of its own, though others have the same text.</summary>
+    [Fact]
+    public void ElementsWithTheSameTextHaveAFunctionEach()
+    {
+        using var page = Page();
+
+        Assert.Equal("another function, the same text, undefined, 1 1", page.Ask(
+            "(function (a, b) { a.onclick.mine = 1; return [a.onclick === b.onclick ? 'the same function' : 'another function'," +
+            " String(a.onclick) === String(b.onclick) ? 'the same text' : 'another text', String(b.onclick.mine), fire(a, 'click') + ' ' + fire(b, 'click')].join(', '); })" +
+            "(make('innerHTML', 'onclick', 'if (1) { hit(); }'), make('innerHTML', 'onclick', 'if (1) { hit(); }'))"));
+    }
+
     /// <summary>An attribute in a namespace is no handler, whatever its name is, nor is it on a copy.</summary>
     [Fact]
     public void AnAttributeInANamespaceIsNone()
