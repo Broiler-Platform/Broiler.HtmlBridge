@@ -51,6 +51,12 @@ internal sealed class WindowContextManager(
     private RedeclaredGlobals? _redeclaredIn;
 
     /// <summary>
+    /// The jobs of the window whose context the page's script is in, or <see langword="null"/> where it speaks for the page.
+    /// It is the page's state and not a thread's: an engine may run script on a thread of its own while the host's waits.
+    /// </summary>
+    public WindowJobPump? ActiveJobs { get; private set; }
+
+    /// <summary>
     /// Called each time a window's context is entered, once the switch has made it the current one,
     /// and <see cref="WindowExited"/> when it is left: how the long-task monitor learns which
     /// document's work is running.
@@ -222,8 +228,22 @@ internal sealed class WindowContextManager(
         if (_host.MicroTasks is not { } queue)
             return false;
 
-        new WindowJobPump(queue, this, window, LivenessOf(window), _host.EngineJobs).Enqueue(job);
+        new WindowJobPump(queue, this, window, LivenessOf(window), _host.Engine).Enqueue(job);
         return true;
+    }
+
+    /// <summary>
+    /// Runs <paramref name="job"/>, which was registered while <paramref name="owner"/>'s window was speaking, as that
+    /// window's, or not at all when its document has gone. <see langword="null"/> is the page.
+    /// </summary>
+    public void RunJob(WindowJobPump? owner, Action job)
+    {
+        if (owner is not null)
+            owner.RunNow(job);
+        else if (ActiveJobs is null)
+            job();
+        else
+            RunWithWindowContext(_host.WindowObject, job);
     }
 
     /// <summary>
@@ -278,16 +298,16 @@ internal sealed class WindowContextManager(
         // always gets one. The main window needs one only inside a frame's switch, where the frame's
         // pump would otherwise take its jobs; anywhere else its jobs stay on the engine's own queue,
         // where they have always run, in the main window's context. The engine sees the pump only
-        // through the wrapper its host supplies (IEngineJobs.AsJobQueue); queueMicrotask reads it
-        // directly.
-        var previousPump = WindowJobPump.Active;
+        // through the wrapper its host supplies (IPageEngine.AsJobQueue), or asks whose a job is
+        // (WindowJobContexts); queueMicrotask reads it directly.
+        var previousPump = ActiveJobs;
         var previousJobContext = SynchronizationContext.Current;
         var pump = _host.MicroTasks is { } queue &&
                    targetWindow.IsObject &&
                    (_browsingContexts.IsSubWindow(targetWindow) || previousPump is not null)
-            ? new WindowJobPump(queue, this, targetWindow, LivenessOf(targetWindow), _host.EngineJobs)
+            ? new WindowJobPump(queue, this, targetWindow, LivenessOf(targetWindow), _host.Engine)
             : null;
-        var engineJobs = pump is not null && _host.EngineJobs is { } engine ? engine.AsJobQueue(pump) : null;
+        var engineJobs = pump is not null && _host.Engine is { } engine ? engine.AsJobQueue(pump) : null;
 
         try
         {
@@ -320,7 +340,7 @@ internal sealed class WindowContextManager(
             SetGlobal(realm, "top", GetWindowTop(targetWindow));
             EnterRedeclared(realm, _browsingContexts.CurrentScriptDocument is { } document && _redeclared.TryGetValue(document, out var redeclared) ? redeclared : null);
             if (pump is not null)
-                WindowJobPump.Active = pump;
+                ActiveJobs = pump;
             if (engineJobs is not null)
                 SynchronizationContext.SetSynchronizationContext(engineJobs);
 
@@ -339,7 +359,7 @@ internal sealed class WindowContextManager(
             if (engineJobs is not null)
                 SynchronizationContext.SetSynchronizationContext(previousJobContext);
             if (pump is not null)
-                WindowJobPump.Active = previousPump;
+                ActiveJobs = previousPump;
 
             EnterRedeclared(realm, previousRedeclared);
             SetGlobal(realm, "window", previousWindow);

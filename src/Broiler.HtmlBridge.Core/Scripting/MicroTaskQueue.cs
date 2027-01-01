@@ -28,6 +28,20 @@ public sealed class MicroTaskQueue
     }
 
     /// <summary>
+    /// The promise jobs the running page's engine keeps for the host to run, or <see langword="null"/> where the engine runs
+    /// them itself.
+    /// </summary>
+    /// <remarks>
+    /// HTML has one queue for both. A job of the host's that has to keep its place among the engine's is queued there
+    /// (<c>OnceJob</c>); any other was queued when no script was running, and so after them. A drain therefore runs the
+    /// engine's first, and again what each task of the host's leaves there.
+    /// </remarks>
+    internal IEngineJobQueue? EngineJobs { get; set; }
+
+    /// <summary>Whether a drain would run anything, of the host's or of the engine's.</summary>
+    internal bool HasWork => Count > 0 || EngineJobs is { HasJobs: true };
+
+    /// <summary>
     /// Enqueue a micro-task. If the queue is currently draining, the task
     /// will execute before the current drain cycle completes.
     /// </summary>
@@ -66,6 +80,7 @@ public sealed class MicroTaskQueue
 
         try
         {
+            EngineJobs?.Run(errors);
             while (TryDequeue(out var task))
             {
                 try
@@ -77,6 +92,8 @@ public sealed class MicroTaskQueue
                     RenderLogger.LogError(LogCategory.JavaScript, "MicroTaskQueue.Drain", $"Microtask failed: {ex.Message}", ex);
                     errors.Add(ex);
                 }
+
+                EngineJobs?.Run(errors);
             }
         }
         finally

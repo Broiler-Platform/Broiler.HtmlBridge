@@ -1,5 +1,4 @@
 using Broiler.JSeal;
-using Broiler.JavaScript.Engine;
 using Broiler.Dom;
 using static Broiler.HtmlBridge.DomBridgeUtils;
 
@@ -7,7 +6,7 @@ namespace Broiler.HtmlBridge;
 
 /// <summary>
 /// The static helpers of <see cref="DomBridge"/> that cannot live in Broiler.HtmlBridge.DomBridgeUtils with
-/// <see cref="DomBridgeUtils"/>: they take a bridge, reach a feature binding, name the JavaScript engine, or use a
+/// <see cref="DomBridgeUtils"/>: they take a bridge, reach a feature binding, or use a
 /// Broiler.Layout internal that the package makes visible to this assembly only.
 /// </summary>
 internal static class DomBridgeHostUtils
@@ -32,58 +31,6 @@ internal static class DomBridgeHostUtils
             initialIsBoxCorner: false);
 
         return (point.X, point.Y);
-    }
-
-    /// <summary>
-    /// Wraps the context the host handed over as a JSEAL realm, by asking the registered provider
-    /// whether it recognises it.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// Every provider is asked, not just the default one, because the object came from whichever
-    /// engine the host chose to build it with and that need not be the engine a page load would
-    /// otherwise select — a run with <c>BROILER_JS_ENGINE</c> set is exactly that case. A provider
-    /// that does not recognise the object says so; see <see cref="IJsRealmAdoption"/>.
-    /// </para>
-    /// <para>
-    /// A failure here is thrown rather than tolerated. A bridge with no realm would build its
-    /// bindings' objects nowhere and register a document missing every global they install — a page
-    /// loading with no <c>console</c> and no error.
-    /// The diagnosis is short and worth stating in the message: nothing linked an engine provider.
-    /// </para>
-    /// <para>
-    /// It is <see langword="internal"/> because <c>ScriptEngine</c>'s two document-free entry points,
-    /// <c>Execute(scripts)</c> and <c>ExecuteDetailed(scripts)</c>, adopt the context they build through it
-    /// too. So there is one loop and one place a context the host built is matched to a provider, and a
-    /// missing provider fails here, with this message, before any of the caller's scripts runs on either
-    /// kind of path.
-    /// </para>
-    /// </remarks>
-    /// <param name="context">
-    /// The context the host built and still owns. The realm wraps it and does not dispose it.
-    /// </param>
-    /// <param name="options">
-    /// What scripts in the realm are allowed to do, mapped by the caller from the policy that governs them
-    /// (<see cref="RealmOptionsFor"/>): the bridge's <c>Csp</c> on a document path, <c>ScriptEngine.Csp</c>
-    /// on a document-free one. An adopted realm is bound by this exactly as a created one is.
-    /// </param>
-    internal static IJsRealm AdoptRealm(JSContext context, JsRealmOptions options)
-    {
-        foreach (var provider in JsEngineRegistry.All)
-        {
-            if (provider is IJsRealmAdoption adoption &&
-                adoption.TryAdopt(context, options, out var realm) &&
-                realm is not null)
-            {
-                return realm;
-            }
-        }
-
-        throw new InvalidOperationException(
-            "No registered JavaScript engine provider recognised the script context the host supplied. " +
-            $"{JsEngineRegistry.All.Count} provider(s) are registered. A host must reference an engine " +
-            "provider assembly — Broiler.JSeal.BroilerJs for Broiler.JS — and that assembly " +
-            "registers itself when it is loaded.");
     }
 
     /// <summary>

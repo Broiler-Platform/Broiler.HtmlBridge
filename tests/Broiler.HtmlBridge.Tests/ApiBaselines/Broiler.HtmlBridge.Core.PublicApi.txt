@@ -71,8 +71,8 @@ TYPE Broiler.HtmlBridge.Dom.IDomBridgeRuntime
   method System.Boolean FlushTimerStep()
   method System.Boolean HasPendingTimersDueBy(System.Double)
   method System.String SerializeToHtml()
-  method System.Void Attach(Broiler.JavaScript.Engine.JSContext, System.String)
-  method System.Void Attach(Broiler.JavaScript.Engine.JSContext, System.String, System.String)
+  method System.Void Attach(Broiler.JSeal.IJsRealm, System.String)
+  method System.Void Attach(Broiler.JSeal.IJsRealm, System.String, System.String)
   method System.Void FireWindowLoadEvent()
   method System.Void FlushTimers()
   property Broiler.HtmlBridge.Scripting.ContentSecurityPolicy Csp { get; set; }

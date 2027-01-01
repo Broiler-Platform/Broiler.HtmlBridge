@@ -3,8 +3,10 @@ using System.Collections.Concurrent;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Broiler.Dom;
+using Broiler.HtmlBridge.Dom.Runtime;
 using Broiler.JavaScript.Modules;
-using Broiler.Net.Http;
+using Broiler.JSeal;
 
 namespace Broiler.HtmlBridge.Scripting;
 
@@ -21,50 +23,15 @@ namespace Broiler.HtmlBridge.Scripting;
 /// module path.
 /// </summary>
 /// <remarks>
-/// <para>
-/// <b>This type stays engine-typed.</b> The other bridge units name engine types to build values; this one <em>is</em> an
-/// engine type — the module graph's resolve/fetch hooks are <see langword="protected"/> overrides, so
-/// the coupling is the base class rather than a call. JSEAL still declares only <em>that</em> an
-/// engine binds modules (<c>JsCapabilities.Modules</c>, <c>DynamicImport</c>) and how host script,
-/// classic script and dynamic source are run (<c>IJsSource</c>), neither of which offers a specifier
-/// resolver or a source fetcher.
-/// </para>
-/// <para>
-/// <b>The contract that would close it, written down so the next attempt does not have to rediscover
-/// it.</b> Resolution and fetching are the <em>host's</em> — that is not a preference, it is what
-/// Broiler.VM's embedding contract states outright and what <c>VmModuleMap</c> already implements:
-/// the host owns identity resolution, transport, content policy and the module map, and the core
-/// never fetches anything. So the contract is a pair. A host-implemented
-/// <c>IJsModuleLoader</c> — <c>string? Resolve(string specifier, string? referrer)</c> and
-/// <c>string Load(string key)</c> — is what this class's two overrides would become, unchanged in
-/// behaviour, and it names no engine type. A provider-implemented <c>IJsModules</c> —
-/// <c>JsValue EvaluateModule(string source, string key, string? baseUrl)</c> — is what
-/// <c>RunScriptAsync</c> would become, and it is the member <c>JsealConformanceTests</c> records as
-/// missing when it lists <c>Modules</c> and <c>DynamicImport</c> as inexpressible. Both implementers
-/// exist: Broiler.JS answers by handing the loader to a <c>JSModuleContext</c>'s two overrides, and
-/// the VM profile answers by handing it to <c>VmModuleMap</c>, which is already that shape.
-/// </para>
-/// <para>
-/// <b>Two things block landing it, and neither is in this file.</b> First,
-/// <c>Broiler.HtmlBridge.Scripting/ScriptEngine.cs</c> constructs this type directly and then uses it
-/// as a <c>JSContext</c> (<c>using JSContext context = moduleContext ?? new JSContext();</c>) and as
-/// the thing it calls <c>RunScriptAsync</c> on — so the type cannot stop being a <c>JSModuleContext</c>
-/// until that file changes with it. Second, the implementation belongs in
-/// <c>Broiler.JSeal.BroilerJs</c>, and <c>JSModuleContext</c> lives in
-/// <c>Broiler.JavaScript.Modules</c>, which that project deliberately does not reference. Adding the
-/// reference wants an argument in its own diff, not a side effect of a refactor.
-/// </para>
-/// <para>
-/// Nothing needs to change for the rest of the migration to proceed around it: this derives from the
-/// engine's context type, so the provider's <c>IJsRealmAdoption.TryAdopt</c> already accepts an
-/// instance of it, and a page whose modules run in one gets the same JSEAL realm as a page whose
-/// scripts do not.
-/// </para>
+/// <b>It is an engine type, and so it lives on this side.</b> The module graph's resolve and fetch hooks are
+/// <see langword="protected"/> overrides of the engine's own context, which is what makes the coupling the base class
+/// rather than a call. The bridge sees it as <see cref="IPageModules"/>. JSEAL has a module contract now
+/// (<c>IJsModules</c>), which Broiler.VM's realms implement and <c>Broiler.HtmlBridge.Scripting.Core</c> hosts; its
+/// Broiler.JS provider does not yet, and never will for a context it has adopted.
 /// </remarks>
-internal sealed class BridgeModuleContext : JSModuleContext
+internal sealed class BridgeModuleContext : JSModuleContext, IPageModules
 {
-    private readonly ContentSecurityPolicy? _csp;
-    private readonly string? _pageUrl;
+    private readonly ModuleSourceReader _sources;
 
     // What each root key presents as (import.meta.url), where that is not the key itself: the page's
     // roots from the constructor, and the roots of every frame document registered since.
@@ -80,11 +47,6 @@ internal sealed class BridgeModuleContext : JSModuleContext
     // The base a frame root's own imports resolve against, by its key (GetModuleDirectory): the root's
     // document URL -- or its own URL, for an external root -- with the document's fragment.
     private readonly ConcurrentDictionary<string, string> _rootBases = new(StringComparer.Ordinal);
-
-    // The document's network: the profile transport, the top document's request context and its
-    // lifetime. Null until a bridge attaches to this context (and for good without a transport), in
-    // which case modules are fetched through the cookie-less fallback client.
-    private volatile ScriptFetchContext? _fetch;
 
     // Who asked for each module: keyed by module key, and by a root's base URL (the directory its
     // imports resolve from), valued with the requesting document and the root's crossorigin setting.
@@ -122,8 +84,7 @@ internal sealed class BridgeModuleContext : JSModuleContext
         IReadOnlyList<Broiler.HtmlBridge.Scripting.ModuleRoot>? roots = null)
         : base(new SynchronizationContext())
     {
-        _csp = csp;
-        _pageUrl = pageUrl;
+        _sources = new ModuleSourceReader(csp, pageUrl);
         if (RootUrls(roots) is { } urls)
         {
             foreach (var (key, url) in urls)
@@ -137,7 +98,7 @@ internal sealed class BridgeModuleContext : JSModuleContext
     /// fetched through <paramref name="fetch"/>'s transport, for its document, cancelled with its
     /// lifetime. <see langword="null"/> keeps the cookie-less fallback client.
     /// </summary>
-    internal void BindDocument(ScriptFetchContext? fetch) => _fetch = fetch;
+    public void BindDocument(ScriptFetchContext? fetch) => _sources.BindDocument(fetch);
 
     /// <summary>
     /// Records module roots about to run for <paramref name="client"/>, so the modules they import
@@ -179,16 +140,14 @@ internal sealed class BridgeModuleContext : JSModuleContext
     /// document's URL, or the root's own (<see cref="GetModuleUrl"/>).
     /// </para>
     /// </remarks>
-    /// <param name="roots">The frame document's module roots, in document order.</param>
-    /// <param name="document">The frame document they are requested for.</param>
-    /// <param name="fallbackBaseUrl">The frame document's base URL, for a root that carries none.</param>
-    internal IReadOnlyList<Broiler.HtmlBridge.Scripting.ModuleRoot> RegisterDocumentRoots(
+    public IReadOnlyList<Broiler.HtmlBridge.Scripting.ModuleRoot> RegisterDocumentRoots(
+        DomDocument document,
         IReadOnlyList<Broiler.HtmlBridge.Scripting.ModuleRoot> roots,
-        ModuleClient document,
-        string? fallbackBaseUrl = null)
+        ModuleClient client,
+        string? fallbackBaseUrl)
     {
         ArgumentNullException.ThrowIfNull(roots);
-        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(client);
 
         var tag = $"broiler-document-{Interlocked.Increment(ref _documentSerial)}";
         var registered = new List<Broiler.HtmlBridge.Scripting.ModuleRoot>(roots.Count);
@@ -210,7 +169,7 @@ internal sealed class BridgeModuleContext : JSModuleContext
                 _rootBases[own.Key] = own.BaseUrl!;
             _rootSources[own.Key] = root.Source ?? string.Empty;
 
-            Register(own, document);
+            Register(own, client);
             registered.Add(own);
         }
 
@@ -242,7 +201,7 @@ internal sealed class BridgeModuleContext : JSModuleContext
     /// context as the current one for every continuation the load schedules.
     /// </para>
     /// </remarks>
-    internal Task StartDocumentRoot(Broiler.HtmlBridge.Scripting.ModuleRoot root)
+    public Task StartDocumentRoot(Broiler.HtmlBridge.Scripting.ModuleRoot root)
     {
         ArgumentNullException.ThrowIfNull(root);
 
@@ -364,10 +323,52 @@ internal sealed class BridgeModuleContext : JSModuleContext
         }
     }
 
-    private static string? ResolveKey(string dirPath, string relativePath) =>
-        relativePath.StartsWith("data:", StringComparison.OrdinalIgnoreCase)
-            ? relativePath
-            : Internal.Scripting.UrlResolver.Resolve(relativePath, dirPath)?.AbsoluteUri;
+    /// <inheritdoc />
+    /// <remarks>The label says nothing to this engine: see <see cref="AttributeScriptImports"/>.</remarks>
+    public string LabelScript(string label, DomDocument document) => label;
+
+    /// <summary>
+    /// Makes a classic script's <c>import()</c> a request of the document whose script calls it.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Every document shares one realm and one module context, and the engine gives an <c>import()</c>
+    /// in a classic script no referrer: it resolves the specifier against whichever module root ran last
+    /// and the module context fetched it as the top document's — with the page's cookies, as same-origin
+    /// with the page, under the page's policy — when a frame's script, timer or promise reaction called
+    /// it. The engine reaches the global <c>import</c> function for every such call, so it is replaced
+    /// here by one that asks which document's script is running and hands the call on as that
+    /// document's (<see cref="ImportForClassicScript{T}"/>). A module's
+    /// own <c>import()</c> uses the loader the engine injects into it, and its requester is its root's.
+    /// </para>
+    /// <para>
+    /// Only a page with a module context has one to replace: without module roots the engine runs
+    /// classic script on a plain context, whose <c>import()</c> has no loader at all.
+    /// </para>
+    /// </remarks>
+    public void AttributeScriptImports(IJsRealm realm, Func<ModuleClient?> current)
+    {
+        var engineImport = realm.GetProperty(realm.Global, "import");
+        if (!engineImport.IsFunction)
+            return;
+
+        // Not enumerable and not writable, as the engine's own is.
+        realm.DefineValue(
+            realm.Global,
+            "import",
+            realm.NewMethod(
+                "import",
+                (in JsCall call) =>
+                {
+                    var callRealm = call.Realm;
+                    var arguments = call.Arguments.ToArray();
+                    return ImportForClassicScript(current(), () => callRealm.Invoke(engineImport, JsValue.Undefined, arguments));
+                },
+                1),
+            JsPropertyFlags.Configurable);
+    }
+
+    private static string? ResolveKey(string dirPath, string relativePath) => ModuleSourceReader.Resolve(relativePath, dirPath);
 
     // A resolved module's own relative imports resolve against its full URL (URL relative-reference
     // semantics), not a filesystem directory; a frame root's against the base it was registered with.
@@ -411,72 +412,7 @@ internal sealed class BridgeModuleContext : JSModuleContext
         if (_rootSources.TryRemove(key, out var rootSource))
             return Task.FromResult(rootSource);
 
-        var requester = RequesterOf(key);
-
-        if (key.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
-        {
-            if (!AllowsModule(requester, key))
-                throw new InvalidOperationException($"module blocked by Content-Security-Policy: {key}");
-
-            var decoded = ScriptExtractionService.DecodeDataUri(key);
-            if (string.IsNullOrEmpty(decoded))
-                throw new FileNotFoundException($"empty data module: {key}");
-            return Task.FromResult(decoded);
-        }
-
-        if (!AllowsModule(requester, key))
-            throw new InvalidOperationException($"module blocked by Content-Security-Policy: {key}");
-
-        var source = ScriptExtractionService.FetchExternalScript(key, _pageUrl, ModuleRequest(requester));
-        if (string.IsNullOrEmpty(source))
-            throw new FileNotFoundException($"module not found: {key}");
-        return Task.FromResult(source);
+        var requester = _requesters.TryGetValue(key, out var found) ? found : default;
+        return Task.FromResult(_sources.Read(key, requester.Client, requester.CrossOrigin));
     }
-
-    private ModuleRequester RequesterOf(string key) => _requesters.TryGetValue(key, out var found) ? found : default;
-
-    /// <summary>
-    /// Whether the requesting document's policy admits a module script from <paramref name="url"/>: a
-    /// frame's own policies, with its URL as <c>'self'</c>, or else the page's.
-    /// </summary>
-    private bool AllowsModule(ModuleRequester requester, string url) =>
-        requester.Client is { } client
-            ? client.Policies.AllowsExternalScript(url, client.SelfUrl, null)
-            : _csp is null || _csp.AllowsExternalScript(url, _pageUrl, null);
-
-    /// <summary>
-    /// The request for an imported module, or <see langword="null"/> for the fallback client: a CORS
-    /// script request for the document that imports it, with <c>same-origin</c> credentials, or
-    /// <c>include</c> when its root said <c>crossorigin="use-credentials"</c>. A module a classic script's
-    /// <c>import()</c> asked for is that script's document's (a frame's, when a frame's script called it),
-    /// with the default; one nothing attributes is the top document's. The policy check above is repeated
-    /// for every redirect.
-    /// </summary>
-    private ScriptRequest? ModuleRequest(ModuleRequester requester)
-    {
-        if (_fetch is not { } fetch)
-            return null;
-
-        return fetch.WithDocument(requester.Client?.Document ?? fetch.Document).ForScript(
-            isModule: true,
-            requester.CrossOrigin,
-            requester.Client is null && _csp is null ? null : (url, _) => AllowsModule(requester, url.AbsoluteUri));
-    }
-}
-
-/// <summary>
-/// A document other than the top one, as the module scripts it runs and imports are requested for: a
-/// frame's request context, the Content-Security-Policies its scripts are checked against, and its base
-/// URL — what a classic script's <c>import()</c> specifier resolves against.
-/// </summary>
-/// <param name="Document">The frame document's request context.</param>
-/// <param name="Policies">
-/// Every policy the frame document enforces: what its response delivered or it inherited, and what its
-/// own markup declares — the set its classic scripts and module roots were already checked against.
-/// </param>
-/// <param name="BaseUrl">The frame document's base URL, which its <c>&lt;base&gt;</c> may have moved to any site.</param>
-internal sealed record ModuleClient(DocumentRequestContext Document, ContentSecurityPolicySet Policies, string BaseUrl)
-{
-    /// <summary>What <see cref="Policies"/> read as <c>'self'</c>: the document's URL, or its creator's when it has none.</summary>
-    public string SelfUrl => Document.DocumentUrl.AbsoluteUri;
 }

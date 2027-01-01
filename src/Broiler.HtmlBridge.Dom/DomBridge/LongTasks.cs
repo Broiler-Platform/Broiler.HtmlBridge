@@ -105,7 +105,7 @@ public sealed partial class DomBridge : Dom.Runtime.ITaskMonitor, ITaskClock
                 EndSegment(Stopwatch.GetTimestamp());
         }
 
-        if (!_disposed && _realm is { } realm && _longTaskEnded.IsFunction)
+        if (!_disposed && !_eventLoop.IsStopped && _realm is { } realm && _longTaskEnded.IsFunction)
         {
             foreach (var (window, share) in _taskShares)
             {

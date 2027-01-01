@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 using Broiler.JSeal;
 
 namespace Broiler.HtmlBridge.Dom.Features;
@@ -18,12 +20,16 @@ internal sealed class ProxyBuiltIns
         "has", "isExtensible", "ownKeys", "preventExtensions", "set", "setPrototypeOf",
     ];
 
+    // By realm, for what builds its objects with no bridge at hand.
+    private static readonly ConditionalWeakTable<IJsRealm, ProxyBuiltIns> Taken = [];
+
     private readonly IJsRealm _realm;
     private readonly JsValue _proxy;
     private readonly Dictionary<string, JsValue> _reflect;
 
     internal ProxyBuiltIns(IJsRealm realm)
     {
+        Taken.AddOrUpdate(realm, this);
         _realm = realm;
         _proxy = realm.GetProperty(realm.Global, "Proxy");
         var reflect = realm.GetProperty(realm.Global, "Reflect");
@@ -45,4 +51,16 @@ internal sealed class ProxyBuiltIns
     /// <summary>Does what a proxy does without the trap <paramref name="trap"/>, which has these arguments.</summary>
     internal JsValue Reflect(string trap, params ReadOnlySpan<JsValue> arguments) =>
         _realm.Invoke(_reflect[trap], JsValue.Undefined, arguments);
+
+    /// <summary>
+    /// Takes the index <paramref name="index"/> from <paramref name="target"/>. JSEAL's own deletion is by name, and
+    /// under Broiler.JS an index is no name: it would answer true and leave the index in place.
+    /// </summary>
+    internal static void DeleteIndex(IJsRealm realm, JsValue target, uint index)
+    {
+        if (!Taken.TryGetValue(realm, out var builtIns))
+            throw new InvalidOperationException("The realm's built-ins are taken when a document is registered on it.");
+
+        builtIns.Reflect("deleteProperty", target, JsValue.Number(index));
+    }
 }

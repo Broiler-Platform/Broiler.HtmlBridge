@@ -135,7 +135,7 @@ public sealed partial class DomBridge : Dom.Features.ISlotHost
             return;
 
         if (MicroTaskQueue is { } queue)
-            Dom.Runtime.OnceJob.Queue(queue, EngineJobs, TellChangedSlots);
+            Dom.Runtime.OnceJob.Queue(queue, Engine, TellChangedSlots);
         else
             _eventLoop.QueueTask(TellChangedSlots);
     }

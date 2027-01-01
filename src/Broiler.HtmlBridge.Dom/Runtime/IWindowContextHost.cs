@@ -46,7 +46,7 @@ internal interface IWindowContextHost : Features.ISubDocumentFactoryHost
     /// What the engine that runs the page offers the window job pumps, or <see langword="null"/> when it
     /// offers nothing -- in which case its promise jobs are not attributed to a frame.
     /// </summary>
-    IEngineJobs? EngineJobs { get; }
+    IPageEngine? Engine { get; }
 
     /// <summary>
     /// The top window as the script of <paramref name="window"/> has it: the global object itself,

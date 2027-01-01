@@ -214,15 +214,13 @@ public sealed partial class DomBridge : IWindowContextHost
 
     Broiler.HtmlBridge.Scripting.MicroTaskQueue? IWindowContextHost.MicroTasks => MicroTaskQueue;
 
-    Dom.Runtime.IEngineJobs? IWindowContextHost.EngineJobs => EngineJobs;
+    Dom.Runtime.IPageEngine? IWindowContextHost.Engine => Engine;
 
     /// <summary>
-    /// Set by the script engine that drives this bridge: how its engine takes a window's job pump as
-    /// its job queue, and how a job joins the engine's own queue behind the running script's
-    /// (<see cref="Dom.Runtime.IEngineJobs"/>). The bridge names no engine, so without it a frame's
-    /// promise jobs run wherever the engine runs them; <c>queueMicrotask</c> is attributed either way.
+    /// Set by the script engine that drives this bridge, before it attaches it: what it does for a page beyond JSEAL's
+    /// contract (<see cref="Dom.Runtime.IPageEngine"/>). The bridge names no engine.
     /// </summary>
-    internal Dom.Runtime.IEngineJobs? EngineJobs { get; set; }
+    internal Dom.Runtime.IPageEngine? Engine { get; set; }
 
     /// <summary>
     /// The host's microtask queue — the one its <see cref="TaskCheckpointCallback"/> drains — set by
@@ -237,18 +235,23 @@ public sealed partial class DomBridge : IWindowContextHost
     /// window's job pump when a window context switch is in progress, as the page's otherwise. What
     /// <c>queueMicrotask</c> queues through, so its callback runs as the document that queued it, and
     /// in its place among the promise jobs already queued: behind them on the engine's own queue while
-    /// script is running (<paramref name="engine"/>), on <paramref name="queue"/> when none is.
+    /// script is running, on <see cref="MicroTaskQueue"/> when none is.
     /// </summary>
-    internal static void QueueMicrotask(
-        Broiler.HtmlBridge.Scripting.MicroTaskQueue queue,
-        Dom.Runtime.IEngineJobs? engine,
-        Action job)
+    internal void QueueMicrotask(Action job)
     {
-        if (Dom.Runtime.WindowJobPump.Active is { } pump)
-            pump.Queue(job);
+        if (_windowContext.ActiveJobs is { } jobs)
+            jobs.Queue(job);
+        else if (MicroTaskQueue is { } queue)
+            Dom.Runtime.OnceJob.Queue(queue, Engine, job);
         else
-            Dom.Runtime.OnceJob.Queue(queue, engine, job);
+            _eventLoop.QueueTask(job);
     }
+
+    /// <inheritdoc cref="Dom.Runtime.WindowContextManager.ActiveJobs"/>
+    internal Dom.Runtime.WindowJobPump? ActiveWindowJobs => _windowContext.ActiveJobs;
+
+    /// <inheritdoc cref="Dom.Runtime.WindowContextManager.RunJob"/>
+    internal void RunWindowJob(Dom.Runtime.WindowJobPump? owner, Action job) => _windowContext.RunJob(owner, job);
 }
 
 /// <summary>

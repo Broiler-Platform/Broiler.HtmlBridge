@@ -82,7 +82,7 @@ public sealed partial class DomBridge
             {
                 try
                 {
-                    var result = Realm.EvaluateClassicScript(source, "javascript-url");
+                    var result = Realm.EvaluateClassicScript(source, LabelOf(document, "javascript-url"));
                     if (result.IsString)
                         ReplaceDocumentWith(frame, result.AsString!);
                 }

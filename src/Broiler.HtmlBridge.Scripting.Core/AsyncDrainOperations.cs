@@ -43,7 +43,7 @@ internal static class AsyncDrainOperations
 
             var hadWork = false;
 
-            if (microTasks.Count > 0)
+            if (microTasks.HasWork)
             {
                 microTasks.Drain();
                 hadWork = true;

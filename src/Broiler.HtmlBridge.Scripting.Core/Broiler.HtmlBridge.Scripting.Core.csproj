@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Broiler.HtmlBridge</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Description>What every script engine of HtmlBridge shares: the IScriptEngine contract, the page pipeline and the interactive session. It names no JavaScript engine.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Broiler" />
+    <InternalsVisibleTo Include="Broiler.HtmlBridge.Scripting" />
+    <InternalsVisibleTo Include="Broiler.HtmlBridge.Scripting.Vm" />
+    <InternalsVisibleTo Include="Broiler.HtmlBridge.Tests" />
+    <InternalsVisibleTo Include="Broiler.Cli" />
+    <InternalsVisibleTo Include="Broiler.Cli.Tests" />
+    <InternalsVisibleTo Include="Broiler.DevConsole" />
+    <InternalsVisibleTo Include="Broiler.DevConsole.Tests" />
+    <InternalsVisibleTo Include="Broiler.Wpt" />
+    <InternalsVisibleTo Include="Broiler.Wpt.Tests" />
+  </ItemGroup>
+
+  <!--
+    NO ENGINE, AND NO PROVIDER. Broiler.HtmlBridge.Scripting runs pages on Broiler.JS and
+    Broiler.HtmlBridge.Scripting.Vm runs them on Broiler.VM. Both build on this assembly and neither on the
+    other, so a host that takes one has nothing of the other engine in its closure. That is what Native AOT needs:
+    an application that contains Broiler.JS does not start as one.
+  -->
+  <ItemGroup>
+    <PackageReference Include="Broiler.JSeal" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Broiler.HtmlBridge.Core\Broiler.HtmlBridge.Core.csproj" />
+    <ProjectReference Include="..\Broiler.HtmlBridge.Dom\Broiler.HtmlBridge.Dom.csproj" />
+  </ItemGroup>
+
+</Project>

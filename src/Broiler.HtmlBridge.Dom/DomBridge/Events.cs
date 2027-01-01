@@ -269,7 +269,7 @@ public sealed partial class DomBridge
             //
             // The code can end in a comment, which goes on to the end of its line.
             var fn = realm.EvaluateClassicScript(
-                $"(function(event) {{ {svgEventAlias}{code}\n}})", "inline-event-handler");
+                $"(function(event) {{ {svgEventAlias}{code}\n}})", LabelOf(element.OwnerDocument, "inline-event-handler"));
             if (fn.IsFunction && windowsHandler)
                 SetPageWindowHandler("on" + eventName, fn);
             else if (fn.IsFunction)

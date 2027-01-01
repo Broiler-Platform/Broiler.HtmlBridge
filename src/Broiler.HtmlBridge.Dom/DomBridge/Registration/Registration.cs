@@ -1,25 +1,10 @@
 using System.IO;
 using System.Text;
 using Broiler.JSeal;
-using Broiler.JavaScript.Engine;
-using Broiler.JavaScript.Runtime;
 using static Broiler.HtmlBridge.DomBridgeHostUtils;
 using static Broiler.HtmlBridge.DomBridgeUtils;
 
 namespace Broiler.HtmlBridge;
-
-// Engine-typed for two reasons, and only two:
-//
-//   * RegisterDocument swaps the code cache of the script context the host hands Attach for the
-//     process-shared one, and SyncWindowMembersOntoGlobal repeats the swap on the same context.
-//     That is a Broiler.JS optimisation with no JSEAL vocabulary — there is no "compile once per
-//     process" member on the realm contract — so this is the floor rather than a step not yet taken.
-//   * AdoptRealm (DomBridge/Lifecycle.cs) takes that same context to produce the realm, so the context
-//     has to reach it.
-//
-// Everything the hubs install is built through the realm, and every module they register is handed
-// that realm rather than the context — which is not only tidier: a module handed the context adopted
-// it, and a second realm over one context has a job queue of its own that no event loop drains.
 
 /// <summary>
 /// JavaScript bridge registration — wires up the <c>document</c>,
@@ -53,92 +38,43 @@ public sealed partial class DomBridge
     public Broiler.Dom.DomElement? DocumentElement => _document.DocumentElement;
 
     /// <summary>
-    /// Publishes the document, window and DOM API surface onto <paramref name="context"/>, with the
-    /// bridge's own JavaScript compiled once per process instead of once per document.
+    /// Publishes the document, window and DOM API surface onto <paramref name="realm"/>, in one entry into it.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>What this wrapper is for.</b> A profile of a WPT run put <c>RegisterDocument</c> at
-    /// <b>50.6–53.6% of the whole run</b> — 436–446 ms per document, twice per reftest, and the
-    /// single largest item measured anywhere in that investigation. It is also <em>fixed</em> cost:
-    /// 2% apart across two unrelated subsets, while the DOM parse next to it, which does scale with
-    /// the document, stays under a millisecond.
+    /// <b>One turn, because it is tens of thousands of operations</b>, and on some engines each would
+    /// enter the realm by itself (<see cref="IJsRealm.RunTurn"/>).
     /// </para>
     /// <para>
-    /// <b>The cost was compiling, not executing.</b> Registration evaluates a fixed set of
-    /// bridge-owned JavaScript sources — the content-rendering polyfill asset, the DOMException /
-    /// Node / SVGLength constructors, XMLHttpRequest, the mutation-observer and event shims, and the
-    /// window→global mirror. Every document got a fresh script context, and a fresh context builds
-    /// its own <c>DictionaryCodeCache</c>, so all of that was parsed and compiled again from
-    /// nothing every time. Installing the process-shared cache for the duration takes
-    /// <c>RegisterDocument</c> from <b>422.10 ms to 13.74 ms per call (30.7×)</b> and a 41-test
-    /// reftest run from 69.5 s to 39.3 s, with execution untouched — which is what identifies the
-    /// cost as compilation rather than the work the sources do.
+    /// <b>The engine is told that the script evaluated here is the bridge's</b>
+    /// (<see cref="Dom.Runtime.IPageEngine.EnterBridgeScript"/>), so that it can compile it once per process
+    /// instead of once per document. A profile of a WPT run put registration at
+    /// <b>50.6–53.6% of the whole run</b>, 436–446 ms per document, and nearly all of it was compiling: the
+    /// content-rendering polyfill asset, the DOMException / Node / SVGLength constructors, XMLHttpRequest, the
+    /// mutation-observer and event shims, and the window→global mirror. On Broiler.JS a cache shared for the
+    /// length of this call took it from <b>422.10 ms to 13.74 ms</b> (30.7×).
     /// </para>
     /// <para>
-    /// <b>Why the swap is scoped to this call rather than set on the context.</b> The engine already
-    /// offers a context option, <c>UseProcessSharedCodeCache</c>, which would apply the shared cache
-    /// to <em>everything</em> the context evaluates, including page script. That is a different and
-    /// much larger claim: it would put one document's compiled code where the next document's
-    /// evaluation can find it. Nothing here needs that. Within this method the only sources
-    /// evaluated are compile-time constants owned by this assembly — verified rather than assumed:
-    /// no evaluation reachable from here takes an interpolated or page-derived string, and page
-    /// script does not run until the host's own loop, after <c>Attach</c> has returned. Inline event
-    /// handlers, which <em>are</em> page-controlled, are compiled at dispatch time and so still go
-    /// through the context's own cache. The bridge's own evaluations reach the engine through
-    /// <see cref="IJsSource.EvaluateHostScript"/>, which is the same context underneath and so is
-    /// covered by the swap exactly as a direct evaluation was.
-    /// </para>
-    /// <para>
-    /// <b>What the shared cache can therefore hold</b> is a fixed, bounded set of strings that ship
-    /// in this assembly — it does not grow with the number of documents rendered, and no
-    /// page-controlled source can enter it through this path.
-    /// </para>
-    /// <para>
-    /// <b>Correctness rests on the cache key, which the engine already defines.</b>
-    /// <c>DictionaryCodeCache</c> keys on source, location, argument list and
-    /// <c>JSCompilationOptions</c>, so an entry is only ever served to a context that would have
-    /// compiled exactly the same thing; the compiled code binds to whichever context executes it.
-    /// The same property is what lets item #16's compile-ahead hand a worker's output to the eval
-    /// loop.
-    /// </para>
-    /// <para>
-    /// A context is single-threaded by construction (item #15), so saving and restoring the cache
-    /// around the call cannot race a second user of the same context.
+    /// <b>It is told for this call and no longer</b>, because what is kept for the next document must never be a
+    /// page's. Within this method the only sources evaluated are compile-time constants owned by this assembly —
+    /// verified rather than assumed: no evaluation reachable from here takes an interpolated or page-derived
+    /// string, and page script does not run until the host's own loop, after <c>Attach</c> has returned. Inline
+    /// event handlers, which <em>are</em> page-controlled, are compiled at dispatch time.
     /// </para>
     /// </remarks>
-    private void RegisterDocument(JSContext context)
+    private void RegisterDocument(IJsRealm realm)
     {
-        var previousCache = context.CodeCache;
-        context.CodeCache = DictionaryCodeCache.Current;
-        try
+        using var bridgeScript = Engine?.EnterBridgeScript();
+        realm.RunTurn(() =>
         {
-            RegisterDocumentCore(context);
+            RegisterDocumentCore(realm);
             _globalsOfTheBridge = [.. GlobalOwnPropertyNames()];
-        }
-        finally
-        {
-            context.CodeCache = previousCache;
-        }
+        });
     }
 
-    private void RegisterDocumentCore(JSContext context)
+    private void RegisterDocumentCore(IJsRealm realm)
     {
-        _jsContext = context;
-        // THE PAGE'S POLICY REACHES THE REALM HERE, AND THIS LINE IS WHAT MAKES THE SOURCE CONTRACT
-        // MEAN ANYTHING FOR A PAGE.
-        //
-        // Csp is set by the host before Attach, so it is available at this point -- the one moment a
-        // realm is built for this document. AllowsEval answers only whether the policy permits
-        // evaluation -- 'unsafe-eval' in script-src, or in default-src when script-src is absent, and
-        // yes when neither is present: a page that forbids it still runs its own script elements,
-        // which is the whole reason the source contract has a member for those separately.
-        //
-        // A page with no policy answers true, and so does one whose policy permits evaluation, so the
-        // common case is unchanged.
-        var realm = _realm = AdoptRealm(
-            context,
-            RealmOptionsFor(Csp));
+        _realm = realm;
         _proxyBuiltIns = new Dom.Features.ProxyBuiltIns(realm);
 
         // EventTarget.prototype's three methods, routed by receiver
@@ -270,7 +206,7 @@ public sealed partial class DomBridge
         // unqualified the way page scripts spell it.
         _workers?.Register(realm, window);
         // A classic script's import() speaks for the document whose script calls it (DomBridge/Network.cs).
-        InstallClassicScriptImportAttribution(realm, context as Scripting.BridgeModuleContext);
+        Engine?.Modules?.AttributeScriptImports(realm, CurrentScriptModuleClient);
         using (Broiler.HtmlBridge.Core.Diagnostics.BridgePhaseTrace.Measure(Broiler.HtmlBridge.Core.Diagnostics.BridgePhaseTrace.Phases.RegWindowMirror))
             MirrorWindowMembersOntoGlobal(realm, window);
     }
@@ -302,36 +238,12 @@ public sealed partial class DomBridge
         if (window.IsMissing)
             return;
 
-        // THE MIRROR IS THE WORK; THE CACHE SWAP IS AN OPTIMISATION, AND THEY MUST NOT SHARE A GUARD.
-        // Asking for a context first would mean a bridge holding a realm and no context returns here
-        // having done nothing -- silently, which for this method is the worst shape available: a
-        // host calls it after every script, and what it skips is the window-to-global mirror that
-        // makes `window.foo = 1` in one script visible as `foo` in the next. Under an engine whose
-        // window and global are distinct objects that is the difference between a page working and
-        // a page whose scripts cannot see each other. The mirror runs on the realm alone, so it
-        // runs whenever there is one.
-        if (_jsContext is not { } context)
-        {
-            MirrorWindowMembersOntoGlobal(Realm, window);
-            return;
-        }
-
-        // Same reasoning as RegisterDocument's swap, and the same bounded set: the source
-        // MirrorWindowMembersOntoGlobal evaluates is a compile-time constant in this assembly. This
+        // The source the mirror evaluates is a constant of this assembly, as in RegisterDocument. This
         // path matters more than it looks — a host calls it after *every* script, so the mirror was
         // being recompiled once per script per document (253 calls across 41 reftests, 12 ms each,
-        // 8.2% of a WPT run). Restores the context's own cache, under which the host's page scripts
-        // continue to compile.
-        var previousCache = context.CodeCache;
-        context.CodeCache = DictionaryCodeCache.Current;
-        try
-        {
-            MirrorWindowMembersOntoGlobal(Realm, window);
-        }
-        finally
-        {
-            context.CodeCache = previousCache;
-        }
+        // 8.2% of a WPT run).
+        using var bridgeScript = Engine?.EnterBridgeScript();
+        MirrorWindowMembersOntoGlobal(Realm, window);
     }
 
     // ── inert members, in the realm's vocabulary ───────────────────────────────────────────────

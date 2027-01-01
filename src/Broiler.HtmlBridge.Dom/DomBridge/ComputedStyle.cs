@@ -1,10 +1,11 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
+
 using Broiler.CSS;
 using Broiler.CSS.Dom;
 using Broiler.Dom;
 using Broiler.HtmlBridge.Dom.Runtime;
 using Broiler.JSeal;
-using Broiler.JavaScript.BuiltIns.Array;
-using Broiler.JavaScript.Runtime;
 using static Broiler.HtmlBridge.DomBridgeUtils;
 
 namespace Broiler.HtmlBridge;
@@ -336,10 +337,6 @@ public sealed partial class DomBridge
         GetSyncedScopedEngine(element).GetSparseComputedStyle(element, sparseInheritance: true);
 }
 
-// Engine-typed for one thing: the adoptedStyleSheets assignment copies the array the page assigned in
-// engine terms, because JSEAL has no way to enumerate an Array exotic's elements as the engine's own
-// GetArrayElements does — holes included, byte for byte. See the adapter at the foot of this file.
-
 /// <summary>
 /// Constructable stylesheets (CSSOM) — <c>new CSSStyleSheet()</c>, its
 /// <c>insertRule</c>/<c>deleteRule</c>/<c>replaceSync</c>/<c>replace</c> surface, and
@@ -527,30 +524,30 @@ public sealed partial class DomBridge
         }
     }
 
-    // -------- the one engine-typed adapter (see the note above the constructable-stylesheets partial) --------
-
     /// <summary>Replaces <c>document.adoptedStyleSheets</c> with the assigned array's members
     /// (<c>document.adoptedStyleSheets = [sheet, …]</c>); <c>.push()</c> on the getter's array
     /// is handled directly by the returned array.</summary>
     /// <remarks>
-    /// The signature is JSEAL's — its installer mints the accessor through the realm — but the copy
-    /// itself is still made in engine terms, and that is a gap in the contract rather than an
-    /// unmigrated caller. Every element of the assigned array, sheet objects and whatever else a page
-    /// put there, has to survive the round trip byte for byte, and <see cref="IJsRealm"/> can mint an
-    /// array from a span but cannot read one back the way the engine's own <c>GetArrayElements</c>
-    /// does — with the hole treatment that decides whether <c>[a, , b]</c> copies as two members or
-    /// three. Reconstructing that from <c>length</c> plus per-index reads would be a re-derivation of
-    /// the answer the engine already has, so the unwrap stays until the contract can express it. A
-    /// handle that carries no engine array — a primitive, or nothing assigned at all — empties the
-    /// list, exactly as the narrowing cast this replaces did.
+    /// The list is a copy, of the elements the array has: its own indices, in their order, which leaves the holes out
+    /// (<c>[a, , b]</c> is two sheets). Anything but an array empties it.
     /// </remarks>
     private void SetAdoptedStyleSheets(JsValue value)
     {
-        var replacement = new JSArray();
-        if (JsInterop.ToEngineValue(value) is JSArray array)
-            foreach (var (_, item) in array.GetArrayElements(withHoles: false))
-                replacement.Add(item);
+        var realm = Realm;
+        var members = new List<JsValue>();
+        if (value.IsArray)
+        {
+            foreach (var name in realm.OwnPropertyNames(value))
+            {
+                // Whatever else a page has put on the array is no member of it: "01" is a name, and so is the largest.
+                if (uint.TryParse(name, NumberStyles.None, CultureInfo.InvariantCulture, out var index) &&
+                    index != uint.MaxValue && index.ToString(CultureInfo.InvariantCulture) == name)
+                {
+                    members.Add(realm.GetIndex(value, index));
+                }
+            }
+        }
 
-        _adoptedStyleSheets = JsInterop.FromEngineObject(replacement);
+        _adoptedStyleSheets = realm.NewArray(CollectionsMarshal.AsSpan(members));
     }
 }
