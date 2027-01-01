@@ -123,7 +123,7 @@ public class InlineModuleUrlTests
     public void ARelativeSpecifierFromAnInlineModuleStillResolvesAgainstTheDocument()
     {
         // THE REGRESSION GUARD, and the assertion that shows the two facts were always separate.
-        // Resolution reads the base handed to RunScriptAsync, not the key, so this answered correctly
+        // Resolution reads the root's base, not its key, so this answered correctly
         // even while import.meta.url did not. The rejection text carries the resolved URL, so it
         // distinguishes "resolved against the document and could not be fetched" from "did not
         // resolve at all" — which is what a fix that confused base and key would produce.

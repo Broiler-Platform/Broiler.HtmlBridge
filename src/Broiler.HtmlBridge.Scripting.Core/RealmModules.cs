@@ -50,7 +50,7 @@ internal sealed class RealmModules : IPageModules, IJsModuleHost
     private readonly ConditionalWeakTable<DomDocument, string> _marks = [];
     private readonly Dictionary<string, WeakReference<DomDocument>> _marked = new(StringComparer.Ordinal);
 
-    // The frame roots that are loading, in the order they were started, and the ones that run and somebody waits for.
+    // The frame roots that are loading, in the order they were started, and the roots that run and somebody waits for.
     // Whether one is there is asked where the page's tasks run: the map completes what it answers on any thread, and later.
     private readonly List<(Task<IJsModule> Loading, WindowJobPump? Window, TaskCompletionSource Done)> _loading = [];
     private readonly List<(IJsModule Module, WindowJobPump? Window, TaskCompletionSource Done)> _running = [];
@@ -152,10 +152,10 @@ internal sealed class RealmModules : IPageModules, IJsModuleHost
 
     /// <summary>
     /// Runs a root of the page's own, and throws what it threw. One that waits for a timer or an event, in a top-level
-    /// <c>await</c>, goes on when that comes, and nothing waits for it.
+    /// <c>await</c>, goes on when that comes: the task completes when it is over, and faults with what it threw after that.
     /// </summary>
     /// <param name="checkpoint">Runs the page's microtasks, the tasks here included.</param>
-    public void RunPageRoot(ModuleRoot root, string? pageUrl, Action checkpoint)
+    public Task RunPageRoot(ModuleRoot root, string? pageUrl, Action checkpoint)
     {
         var loading = _map.LoadAsync(Register(root, pageUrl, mark: null, client: null), JsModuleReferrer.Host(null)).AsTask();
         checkpoint();
@@ -168,6 +168,12 @@ internal sealed class RealmModules : IPageModules, IJsModuleHost
 
         if (module.Status is JsModuleStatus.Errored)
             throw new InvalidOperationException(ErrorOf(module, window: null));
+        if (module.Status is JsModuleStatus.Evaluated)
+            return Task.CompletedTask;
+
+        var done = new TaskCompletionSource();
+        _running.Add((module, null, done));
+        return done.Task;
     }
 
     /// <summary>Whether <see cref="RunTask"/> has anything to do.</summary>
