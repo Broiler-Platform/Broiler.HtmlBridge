@@ -42,7 +42,11 @@ namespace Broiler.HtmlBridge;
 /// holds only while no host has registered a platform text-metrics provider, and the shipping Windows
 /// browser does register one, so there measurement and placement follow DirectWrite rather than the drawn
 /// face (see <see cref="MeasureTextWidth"/>). Affine transforms affect path coordinates, text and images;
-/// transformed image sampling is nearest-neighbour and path stroke widths remain in device pixels.
+/// transformed image sampling is nearest-neighbour and path stroke widths remain in device pixels. Dashed
+/// strokes, clips and <c>evenodd</c> fills are not <see cref="BCanvas"/>'s, which has none of them: their
+/// pixels are worked out here (<see cref="CanvasCoverage"/>, <see cref="CanvasStroke"/>), with smooth edges, and
+/// the width of a dashed stroke goes by the transform too. Every stroke has <c>butt</c> ends and <c>miter</c>
+/// corners to <c>isPointInStroke</c>, while an undashed one is drawn with round ones.
 /// </para>
 /// <para>
 /// <b>A zero-area canvas has no bitmap.</b> <c>&lt;canvas width="0"&gt;</c> is legal and
@@ -72,6 +76,9 @@ internal sealed partial class CanvasRenderingContext2D
     internal BBitmap? Bitmap => _bitmap;
     internal bool OriginClean { get; private set; } = true;
 
+    /// <summary>Keeps scripts from reading the canvas from now on.</summary>
+    internal void Taint() => OriginClean = false;
+
     internal void DrawImage(BBitmap source, RectangleF destination, RectangleF sourceRect, bool originClean)
     {
         if (_bitmap is null) return;
@@ -96,7 +103,7 @@ internal sealed partial class CanvasRenderingContext2D
                 }
             }
             if (Transform.IsIdentity)
-                Draw(canvas => canvas.DrawBitmap(copy ?? source, destination, sourceRect));
+                Draw(canvas => canvas.DrawBitmap(copy ?? source, destination, sourceRect), destination);
             else
                 DrawTransformedImage(copy ?? source, destination, sourceRect);
         }
@@ -150,9 +157,12 @@ internal sealed partial class CanvasRenderingContext2D
         _subpaths.Clear();
         FillStyle = "#000000";
         StrokeStyle = "#000000";
-        FillGradient = StrokeGradient = null;
+        FillPaint = StrokePaint = null;
         Transform = BMatrix3x2.Identity;
         LineWidth = 1.0f;
+        _lineDash = [];
+        LineDashOffset = 0;
+        _clip = null;
         Font = "10px sans-serif";
         _resolvedFont = CanvasFont.Default;
         TextAlign = "start";
@@ -191,13 +201,23 @@ internal sealed partial class CanvasRenderingContext2D
     {
         if (width == 0 || height == 0)
             return;
-        Paint((canvas, color) => canvas.FillPolygon(RectPoints(x, y, width, height), color), FillStyle, FillGradient);
+        PointF[] points = RectPoints(x, y, width, height);
+        Paint((canvas, color) => canvas.FillPolygon(points, color), FillStyle, FillPaint, ExtentOf([points], 0));
     }
 
     /// <summary>Strokes a rectangle outline at the specified position and size.</summary>
-    public void StrokeRect(float x, float y, float width, float height) =>
-        Paint((canvas, color) => canvas.DrawPathStroke(
-            RectPoints(x, y, width, height, true), color, Math.Max(LineWidth, 0f)), StrokeStyle, StrokeGradient);
+    public void StrokeRect(float x, float y, float width, float height)
+    {
+        PointF[] points = RectPoints(x, y, width, height, true);
+        if (IsDashed)
+        {
+            StrokeDashes([points]);
+            return;
+        }
+
+        float lineWidth = Math.Max(LineWidth, 0f);
+        Paint((canvas, color) => canvas.DrawPathStroke(points, color, lineWidth), StrokeStyle, StrokePaint, ExtentOf([points], lineWidth));
+    }
 
     /// <summary>
     /// Clears a rectangular area, making it fully transparent. This <em>replaces</em> the pixels rather
@@ -215,7 +235,7 @@ internal sealed partial class CanvasRenderingContext2D
             using (var canvas = mask.OpenCanvas()) canvas.FillPolygon(RectPoints(x, y, width, height), BColor.White);
             for (var py = 0; py < Height; py++)
                 for (var px = 0; px < Width; px++)
-                    if (mask.GetPixel(px, py).A != 0) _bitmap.SetPixel(px, py, BColor.Transparent);
+                    if (mask.GetPixel(px, py).A != 0) ClearPixel(_bitmap, px, py);
             return;
         }
 
@@ -228,7 +248,7 @@ internal sealed partial class CanvasRenderingContext2D
         for (int py = minY; py <= maxY; py++)
         {
             for (int px = minX; px <= maxX; px++)
-                _bitmap.SetPixel(px, py, BColor.Transparent);
+                ClearPixel(_bitmap, px, py);
         }
     }
 
@@ -284,10 +304,20 @@ internal sealed partial class CanvasRenderingContext2D
     }
 
     /// <summary>Fills the current path with the current fill style.</summary>
-    public void Fill()
+    /// <remarks>
+    /// Only <see cref="CanvasFillRule.EvenOdd"/> takes the subpaths together. By the other rule each is filled by itself, as
+    /// <see cref="BCanvas.FillPolygon"/> does that, so one that goes round the other way leaves no hole in another.
+    /// </remarks>
+    public void Fill(CanvasFillRule rule = CanvasFillRule.NonZero)
     {
         if (_subpaths.Count == 0)
             return;
+        if (rule == CanvasFillRule.EvenOdd)
+        {
+            PaintCoverage(CanvasCoverage.Of(_subpaths, rule, DrawnBox), FillStyle, FillPaint);
+            return;
+        }
+
         Paint((canvas, color) =>
         {
             foreach (List<PointF> subpath in _subpaths)
@@ -295,7 +325,7 @@ internal sealed partial class CanvasRenderingContext2D
                 if (subpath.Count >= 3)
                     canvas.FillPolygon([.. subpath], color);
             }
-        }, FillStyle, FillGradient);
+        }, FillStyle, FillPaint, ExtentOf(_subpaths, 0));
     }
 
     /// <summary>Strokes the current path with the current stroke style.</summary>
@@ -303,6 +333,12 @@ internal sealed partial class CanvasRenderingContext2D
     {
         if (_subpaths.Count == 0 || LineWidth <= 0)
             return;
+        if (IsDashed)
+        {
+            StrokeDashes(_subpaths);
+            return;
+        }
+
         Paint((canvas, color) =>
         {
             foreach (List<PointF> subpath in _subpaths)
@@ -310,20 +346,20 @@ internal sealed partial class CanvasRenderingContext2D
                 if (subpath.Count >= 2)
                     canvas.DrawPathStroke(subpath, color, LineWidth);
             }
-        }, StrokeStyle, StrokeGradient);
+        }, StrokeStyle, StrokePaint, ExtentOf(_subpaths, LineWidth));
     }
 
     // ---- text -------------------------------------------------------------------------------------
 
     /// <summary>Fills text at the specified position, where <paramref name="y"/> is the baseline.</summary>
-    public void FillText(string text, float x, float y) => DrawText(text, x, y, ResolveColor(FillStyle), FillGradient);
+    public void FillText(string text, float x, float y) => DrawText(text, x, y, ResolveColor(FillStyle), FillPaint);
 
     /// <summary>
     /// Strokes text at the specified position. The glyph rasteriser fills outlines rather than stroking
     /// them, so this paints the same glyphs in the stroke colour — the shape is right and the hairline
     /// interior of an outlined glyph is not.
     /// </summary>
-    public void StrokeText(string text, float x, float y) => DrawText(text, x, y, ResolveColor(StrokeStyle), StrokeGradient);
+    public void StrokeText(string text, float x, float y) => DrawText(text, x, y, ResolveColor(StrokeStyle), StrokePaint);
 
     /// <summary>
     /// Advance width of <paramref name="text"/> in the current font, after HTML's text preparation.
@@ -433,10 +469,13 @@ internal sealed partial class CanvasRenderingContext2D
     {
         FillStyle = FillStyle,
         StrokeStyle = StrokeStyle,
-        FillGradient = FillGradient,
-        StrokeGradient = StrokeGradient,
+        FillPaint = FillPaint,
+        StrokePaint = StrokePaint,
         Transform = Transform,
         LineWidth = LineWidth,
+        LineDash = _lineDash,
+        LineDashOffset = LineDashOffset,
+        Clip = _clip,
         Font = Font,
         ResolvedFont = _resolvedFont,
         TextAlign = TextAlign,
@@ -452,10 +491,13 @@ internal sealed partial class CanvasRenderingContext2D
         var state = _stateStack.Pop();
         FillStyle = state.FillStyle;
         StrokeStyle = state.StrokeStyle;
-        FillGradient = state.FillGradient;
-        StrokeGradient = state.StrokeGradient;
+        FillPaint = state.FillPaint;
+        StrokePaint = state.StrokePaint;
         Transform = state.Transform;
         LineWidth = state.LineWidth;
+        _lineDash = state.LineDash;
+        LineDashOffset = state.LineDashOffset;
+        _clip = state.Clip;
         Font = state.Font;
         _resolvedFont = state.ResolvedFont;
         TextAlign = state.TextAlign;
@@ -470,12 +512,25 @@ internal sealed partial class CanvasRenderingContext2D
     /// <see cref="GlobalCompositeOperation"/> asks for one. The layer is per-operation because a canvas
     /// operator applies to each draw against the accumulated bitmap, not to a group of them.
     /// </summary>
-    private void Draw(Action<BCanvas> operation)
+    /// <param name="operation">What draws.</param>
+    /// <param name="extent">What it can reach, in pixels, when that is known: a clip leaves the rest alone.</param>
+    private void Draw(Action<BCanvas> operation, RectangleF? extent = null)
+    {
+        if (_clip is null)
+            Composite(operation);
+        else
+            DrawClipped(_clip, operation, extent);
+    }
+
+    /// <summary>The same without the clip, but for the pixels of <paramref name="within"/> alone when there is one.</summary>
+    private void Composite(Action<BCanvas> operation, Rectangle? within = null)
     {
         if (_bitmap is null)
             return;
 
         using BCanvas canvas = _bitmap.OpenCanvas();
+        if (within is { } box)
+            canvas.PushClip(box);
         BCanvas.BlendMode? blendMode = BlendModeFor(GlobalCompositeOperation);
         if (blendMode is null)
         {
@@ -624,20 +679,20 @@ internal sealed partial class CanvasRenderingContext2D
     /// glyph. The run's extent is <see cref="MeasureTextWidth"/>, the advance the glyphs are drawn with,
     /// so the scratch's right edge does not cut off a run wider than an estimate of it.
     /// </remarks>
-    private void DrawText(string text, float x, float y, BColor color, CanvasGradientPaint? gradient)
+    private void DrawText(string text, float x, float y, BColor color, CanvasPaint? paint)
     {
-        if (_bitmap is null || string.IsNullOrEmpty(text) || (gradient is null && color.A == 0))
+        if (_bitmap is null || string.IsNullOrEmpty(text) || (paint is null && color.A == 0))
             return;
 
         text = CanvasFont.PrepareText(text);
-        if (!Transform.IsIdentity || gradient is not null)
+        if (!Transform.IsIdentity || paint is not null)
         {
             var list = new BRenderList();
             list.PushTransform(Transform);
-            list.DrawText(new BTextRun(text, _resolvedFont, gradient is null ? color : BColor.White),
+            list.DrawText(new BTextRun(text, _resolvedFont, paint is null ? color : BColor.White),
                 new BPoint(x - AlignmentOffset(MeasureTextWidth(text)), y - _resolvedFont.Size * 0.8));
             list.PopTransform();
-            DrawTransformedList(list, gradient);
+            DrawTransformedList(list, paint);
             return;
         }
         double fontSize = _resolvedFont.Size;
@@ -676,7 +731,7 @@ internal sealed partial class CanvasRenderingContext2D
 
         var destination = new RectangleF((float)visibleLeft, (float)visibleTop, scratchWidth, scratchHeight);
         var source = new RectangleF(0, 0, scratchWidth, scratchHeight);
-        Draw(canvas => canvas.DrawBitmap(scratch, destination, source));
+        Draw(canvas => canvas.DrawBitmap(scratch, destination, source), destination);
     }
 
     /// <summary>
@@ -694,10 +749,13 @@ internal sealed partial class CanvasRenderingContext2D
     {
         public string FillStyle { get; init; } = string.Empty;
         public string StrokeStyle { get; init; } = string.Empty;
-        public CanvasGradientPaint? FillGradient { get; init; }
-        public CanvasGradientPaint? StrokeGradient { get; init; }
+        public CanvasPaint? FillPaint { get; init; }
+        public CanvasPaint? StrokePaint { get; init; }
         public BMatrix3x2 Transform { get; init; }
         public float LineWidth { get; init; }
+        public float[] LineDash { get; init; } = [];
+        public float LineDashOffset { get; init; }
+        public CanvasCoverage? Clip { get; init; }
         public string Font { get; init; } = string.Empty;
         public BFontStyle ResolvedFont { get; init; } = CanvasFont.Default;
         public string TextAlign { get; init; } = string.Empty;

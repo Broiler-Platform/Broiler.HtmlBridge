@@ -81,22 +81,27 @@ public sealed partial class DomBridge
     }
 
     /// <summary>The running window's handler: the frame's while a frame's script runs, the page's otherwise.</summary>
-    private JsValue WindowEventHandlerAsSeen(string attribute)
-    {
-        if (_windowContext.ResolveCurrentSubWindow() is not { } frame)
-            return PageWindowHandler(attribute);
-
-        var handler = Realm.GetProperty(frame, attribute);
-        return handler.IsObject ? handler : JsValue.Null;
-    }
+    private JsValue WindowEventHandlerAsSeen(string attribute) =>
+        _windowContext.ResolveCurrentSubWindow() is { } frame ? FrameWindowHandler(frame, attribute) : PageWindowHandler(attribute);
 
     private void SetWindowEventHandlerAsSeen(string attribute, JsValue value)
     {
         if (_windowContext.ResolveCurrentSubWindow() is { } frame)
-            Realm.SetProperty(frame, attribute, value.IsObject ? value : JsValue.Null);
+            SetFrameWindowHandler(frame, attribute, value);
         else
             SetPageWindowHandler(attribute, value);
     }
+
+    /// <summary>The handler named <paramref name="attribute"/> (<c>onload</c>) of a frame's <paramref name="window"/>, or <c>null</c>.</summary>
+    private JsValue FrameWindowHandler(JsValue window, string attribute)
+    {
+        var handler = Realm.GetProperty(window, attribute);
+        return handler.IsObject ? handler : JsValue.Null;
+    }
+
+    /// <summary>Sets the handler named <paramref name="attribute"/> of a frame's <paramref name="window"/>; anything but an object clears it.</summary>
+    private void SetFrameWindowHandler(JsValue window, string attribute, JsValue value) =>
+        Realm.SetProperty(window, attribute, value.IsObject ? value : JsValue.Null);
 
     /// <summary>The page's window handler named <paramref name="attribute"/> (<c>onload</c>), or <c>null</c>.</summary>
     internal JsValue PageWindowHandler(string attribute) =>

@@ -5,6 +5,20 @@ namespace Broiler.HtmlBridge.Dom.Features;
 
 internal static partial class CanvasBinding
 {
+    /// <summary>The six numbers of a matrix that a script gives as an object; those it does not name are the identity's.</summary>
+    private static double[] MatrixOf(IJsRealm realm, JsValue matrix)
+    {
+        var names = new[] { "a", "b", "c", "d", "e", "f" };
+        double[] v = [1, 0, 0, 1, 0, 0];
+        for (var i = 0; i < names.Length; i++)
+        {
+            var value = realm.GetProperty(matrix, names[i]);
+            if (!value.IsUndefined && !value.IsMissing) v[i] = realm.ToNumber(value);
+        }
+
+        return v;
+    }
+
     private static void InstallTransforms(IJsRealm realm, JsValue ctx, CanvasRenderingContext2D state)
     {
         realm.DefineMethod(ctx, "getTransform", 0, (in call) =>
@@ -24,16 +38,7 @@ internal static partial class CanvasBinding
         {
             double[] v;
             if (call.Length == 0) v = [1, 0, 0, 1, 0, 0];
-            else if (call.Length == 1 && call[0].IsObject)
-            {
-                var names = new[] { "a", "b", "c", "d", "e", "f" };
-                v = [1, 0, 0, 1, 0, 0];
-                for (var i = 0; i < names.Length; i++)
-                {
-                    var value = call.Realm.GetProperty(call[0], names[i]);
-                    if (!value.IsUndefined && !value.IsMissing) v[i] = call.Realm.ToNumber(value);
-                }
-            }
+            else if (call.Length == 1 && call[0].IsObject) v = MatrixOf(call.Realm, call[0]);
             else v = Numbers(in call, 6);
             if (v.All(double.IsFinite)) state.Transform = new(v[0], v[1], v[2], v[3], v[4], v[5]);
             return JsValue.Undefined;

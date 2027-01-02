@@ -612,17 +612,28 @@ public sealed partial class DomBridge
             extraction.AsyncScripts.Count == 0 &&
             extraction.DeferredScripts.Count == 0 &&
             extraction.ModuleRoots.Count == 0)
+        {
+            InstallFrameBodyLoadHandler(containerElement, frameDocument);
             return;
+        }
 
         // Non-null: the early return above established it, and the loops below run inside a lambda
         // that would otherwise re-test a field it cannot see change.
         var realm = Realm;
 
+        // The descriptors are of every script element that is executable, in document order, and have no text for one
+        // that is in no bucket.
+        var inHead = extraction.Descriptors
+            .Take(ScriptsBeforeBody(frameDocument, static script => ScriptMimeType.IsExecutable(script.GetAttribute("type"))))
+            .Count(static script => script is { IsModule: false, IsDefer: false, IsAsync: false, Content.Length: > 0 });
+
         RunAsFramesScripts(containerElement, frameDocument, [.. extraction.Scripts, .. extraction.AsyncScripts, .. extraction.DeferredScripts], subWindow =>
         {
             // The three buckets run in three passes rather than in document order, and each pass
             // numbers its own scripts from zero -- see RunSubDocumentScripts for what the label says.
-            RunSubDocumentScripts(realm, containerElement, frameDocument, extraction.Scripts, "subdocument:");
+            RunSubDocumentScripts(realm, containerElement, frameDocument, extraction.Scripts.Take(inHead), "subdocument:");
+            InstallFrameBodyLoadHandler(containerElement, frameDocument);
+            RunSubDocumentScripts(realm, containerElement, frameDocument, extraction.Scripts.Skip(inHead), "subdocument:", ordinal: inHead);
             RunSubDocumentScripts(realm, containerElement, frameDocument, extraction.AsyncScripts, "subdocument:async:");
             RunSubDocumentScripts(realm, containerElement, frameDocument,
                 extraction.DeferredScripts, "subdocument:defer:", "Sub-document deferred script error");
@@ -724,8 +735,17 @@ public sealed partial class DomBridge
         });
     }
 
+    /// <summary>How many of the script elements that <paramref name="counts"/> come before the body of <paramref name="document"/>.</summary>
+    private static int ScriptsBeforeBody(DomDocument document, Func<DomElement, bool> counts)
+    {
+        var body = document.Body;
+        return document.Descendants().OfType<DomElement>()
+            .TakeWhile(element => !ReferenceEquals(element, body))
+            .Count(element => string.Equals(element.TagName, "script", StringComparison.OrdinalIgnoreCase) && counts(element));
+    }
+
     /// <summary>
-    /// Evaluates one bucket of a sub-document's classic scripts, numbering the bucket from zero.
+    /// Evaluates one bucket of a sub-document's classic scripts, or a part of one, numbering them from <paramref name="ordinal"/>.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -743,10 +763,9 @@ public sealed partial class DomBridge
         DomDocument frameDocument,
         IEnumerable<string> scripts,
         string labelPrefix,
-        string errorMessage = "Sub-document script error")
+        string errorMessage = "Sub-document script error",
+        int ordinal = 0)
     {
-        var ordinal = 0;
-
         foreach (var script in scripts)
         {
             if (HasFrameDocumentLoadEnded(containerElement, frameDocument))

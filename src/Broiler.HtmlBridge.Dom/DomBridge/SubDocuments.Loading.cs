@@ -245,12 +245,22 @@ public sealed partial class DomBridge
         // when a policy refused one, which is the moment a reader is most likely to be
         // reading these labels. Refusing before the shared loop sees the script is what keeps that
         // true: the counter only ever advances for a script that runs.
-        var admitted = scripts.Where(scriptCode => policies.AllowsInlineScript(scriptText: scriptCode)).ToList();
-        if (admitted.Count > 0)
+        var admitted = scripts.Where(Admits).ToList();
+        if (admitted.Count == 0)
         {
-            RunAsFramesScripts(containerElement, frameDocument, admitted,
-                _ => RunSubDocumentScripts(Realm, containerElement, frameDocument, admitted, "subdocument:xml:"));
+            InstallFrameBodyLoadHandler(containerElement, frameDocument);
+            return;
         }
+
+        var inHead = scripts.Take(ScriptsBeforeBody(frameDocument, static script => !string.IsNullOrWhiteSpace(script.TextContent))).Count(Admits);
+        RunAsFramesScripts(containerElement, frameDocument, admitted, _ =>
+        {
+            RunSubDocumentScripts(Realm, containerElement, frameDocument, admitted.Take(inHead), "subdocument:xml:");
+            InstallFrameBodyLoadHandler(containerElement, frameDocument);
+            RunSubDocumentScripts(Realm, containerElement, frameDocument, admitted.Skip(inHead), "subdocument:xml:", ordinal: inHead);
+        });
+
+        bool Admits(string scriptCode) => policies.AllowsInlineScript(scriptText: scriptCode);
     }
 }
 
