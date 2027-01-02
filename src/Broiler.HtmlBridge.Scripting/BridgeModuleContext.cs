@@ -63,6 +63,10 @@ internal sealed class BridgeModuleContext : JSModuleContext, IPageModules
     [ThreadStatic]
     private static ClassicImport? _classicImport;
 
+    // The module this context is compiling on this thread; see CompileModuleAsync.
+    [ThreadStatic]
+    private static JSModule? _compiling;
+
     /// <summary>
     /// The document a module is fetched for (null: the attached top document, with the page's policy)
     /// and its root's <c>crossorigin</c>.
@@ -472,12 +476,46 @@ internal sealed class BridgeModuleContext : JSModuleContext, IPageModules
         return base.GetModuleUrl(moduleKey);
     }
 
+    /// <summary>Compiles a module, which is the one thing <see cref="ReadModuleSourceAsync"/> reads for.</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Two kinds of module come to the reader without this, and a page is given neither.</b> Whose request a
+    /// module is stands in the requester map under its key, which is right only while a key is fetched once.
+    /// </para>
+    /// <para>
+    /// A <c>ShadowRealm</c> has a context and a module map of its own, and asks this one to resolve and to read.
+    /// Its <c>importValue</c>, and an <c>import()</c> in it, name no document: they were requested as the page,
+    /// with the page's cookies, for a cross-site frame that made the ShadowRealm, and its module map fetched
+    /// again what the page had loaded. A module imported as text (<c>with { type: 'text' }</c>) has an entry of
+    /// its own beside the script of the same URL, and gave a frame the source of the page's module.
+    /// </para>
+    /// <para>
+    /// The engine reads the source inside this call, before anything is awaited, so the mark is of this thread.
+    /// </para>
+    /// </remarks>
+    protected override Task CompileModuleAsync(JSModule module)
+    {
+        var previous = _compiling;
+        _compiling = module;
+        try
+        {
+            return base.CompileModuleAsync(module);
+        }
+        finally
+        {
+            _compiling = previous;
+        }
+    }
+
     // Read a resolved module's source through the bridge's CSP-gated fetch. `module.filePath` is the key
     // produced by Resolve: a data: URL or an absolute file/http URL. The policy is the requesting
     // document's: the page's, or a frame's own for a module a frame asked for.
     protected override Task<string> ReadModuleSourceAsync(JSModule module)
     {
         var key = module.filePath;
+
+        if (!ReferenceEquals(_compiling, module))
+            throw new InvalidOperationException($"a page loads no module as text, and none into a ShadowRealm: {key}");
 
         // A root's own text, already fetched and authorised with its document's scripts.
         if (_rootSources.TryRemove(key, out var rootSource))
