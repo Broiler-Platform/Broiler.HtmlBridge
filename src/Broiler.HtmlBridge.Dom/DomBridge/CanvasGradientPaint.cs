@@ -1,12 +1,10 @@
 using Broiler.Graphics.Color;
-using Broiler.JSeal;
 
 namespace Broiler.HtmlBridge;
 
 // Canvas gradients interpolate between two circles, not a CSS elliptical gradient tile.
-internal sealed class CanvasGradientPaint(double x0, double y0, double r0, double x1, double y1, double r1, bool radial)
+internal sealed class CanvasGradientPaint(double x0, double y0, double r0, double x1, double y1, double r1, bool radial) : CanvasPaint
 {
-    internal JsValue Handle { get; set; }
     private readonly List<(double Offset, BColor Color)> _stops = [];
 
     internal void Add(double offset, BColor color)
@@ -15,7 +13,7 @@ internal sealed class CanvasGradientPaint(double x0, double y0, double r0, doubl
         if (index < 0) _stops.Add((offset, color)); else _stops.Insert(index, (offset, color));
     }
 
-    internal BColor Sample(double x, double y)
+    internal override BColor Sample(double x, double y)
     {
         if (_stops.Count == 0) return BColor.Transparent;
         var dx = x1 - x0; var dy = y1 - y0;

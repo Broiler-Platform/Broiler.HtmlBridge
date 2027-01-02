@@ -172,12 +172,12 @@ internal static partial class CanvasBinding
 
         // fillStyle (get/set)
         realm.DefineAccessor(ctx, "fillStyle",
-            (in _) => context2d.FillGradient?.Handle ?? JsValue.String(context2d.FillStyle),
+            (in _) => context2d.FillPaint?.Handle ?? JsValue.String(context2d.FillStyle),
             (in call) => SetPaint(context2d, false, in call));
 
         // strokeStyle (get/set)
         realm.DefineAccessor(ctx, "strokeStyle",
-            (in _) => context2d.StrokeGradient?.Handle ?? JsValue.String(context2d.StrokeStyle),
+            (in _) => context2d.StrokePaint?.Handle ?? JsValue.String(context2d.StrokeStyle),
             (in call) => SetPaint(context2d, true, in call));
 
         // lineWidth (get/set)
@@ -224,9 +224,15 @@ internal static partial class CanvasBinding
         realm.DefineMethod(ctx, "arc", 5, (in call) => Arc(context2d, in call));
         InstallPaths(realm, ctx, context2d);
         InstallTransforms(realm, ctx, context2d);
+        InstallLines(realm, ctx, context2d);
+        realm.DefineMethod(ctx, "createPattern", 2, (in call) => CreatePattern(host, in call));
         realm.DefineMethod(ctx, "rect", 4, (in call) => Rect(context2d, in call));
         VoidMethod("closePath", static c => c.ClosePath());
-        VoidMethod("fill", static c => c.Fill());
+        realm.DefineMethod(ctx, "fill", (in call) =>
+        {
+            context2d.Fill(FillRule(in call, 0));
+            return JsValue.Undefined;
+        });
         VoidMethod("stroke", static c => c.Stroke());
         realm.DefineMethod(ctx, "fillText", 3, (in call) => FillText(context2d, in call));
         realm.DefineMethod(ctx, "strokeText", 3, (in call) => StrokeText(context2d, in call));
@@ -247,7 +253,7 @@ internal static partial class CanvasBinding
         return new CanvasContext(ctx, context2d);
 
         // An operation that takes no arguments and answers undefined. The arity is left to NewMethod's
-        // own default of zero, which is what each of these six was registered with.
+        // own default of zero, which is what each of these five was registered with.
         void VoidMethod(string name, Action<CanvasRenderingContext2D> draw) =>
             realm.DefineMethod(ctx, name, (in _) =>
             {
@@ -395,8 +401,8 @@ internal static partial class CanvasBinding
 
     internal static CanvasImageSource ImageSource(DomElement canvas) =>
         Contexts.TryGetValue(canvas, out var context)
-            ? new(context.State.Bitmap, context.State.OriginClean)
-            : new(null, true);
+            ? new(context.State.Bitmap, context.State.OriginClean, (context.State.Width, context.State.Height))
+            : new(null, true, (Dimension(canvas, "width", DefaultWidth), Dimension(canvas, "height", DefaultHeight)));
 
     private static JsValue DrawImage(CanvasRenderingContext2D context, ICanvasHost host, in JsCall call)
     {

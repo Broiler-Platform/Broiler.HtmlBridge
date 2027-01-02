@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Broiler.Dom;
 using Broiler.HtmlBridge.Dom.Runtime;
+using Broiler.HtmlBridge.Logging;
 using Broiler.JavaScript.Modules;
 using Broiler.JSeal;
 
@@ -40,12 +41,13 @@ internal sealed class BridgeModuleContext : JSModuleContext, IPageModules
     // Numbers the frame documents whose roots are registered, for keys and bases of their own.
     private int _documentSerial;
 
-    // A frame root's text, by its document-unique key, until the loader reads it (ReadModuleSourceAsync):
-    // it was fetched, and authorised against the frame's policy, when the frame's scripts were extracted.
+    // A root's text, by its key -- a frame root's is unique to its document -- until the loader reads it
+    // (ReadModuleSourceAsync): it was fetched, and authorised against its document's policy, when the
+    // document's scripts were extracted.
     private readonly ConcurrentDictionary<string, string> _rootSources = new(StringComparer.Ordinal);
 
-    // The base a frame root's own imports resolve against, by its key (GetModuleDirectory): the root's
-    // document URL -- or its own URL, for an external root -- with the document's fragment.
+    // The base a root's own imports resolve against, by its key (GetModuleDirectory): the root's
+    // document URL -- or its own URL, for an external root -- and for a frame's, the document's fragment.
     private readonly ConcurrentDictionary<string, string> _rootBases = new(StringComparer.Ordinal);
 
     // Who asked for each module: keyed by module key, and by a root's base URL (the directory its
@@ -78,11 +80,21 @@ internal sealed class BridgeModuleContext : JSModuleContext, IPageModules
         public bool Resolved { get; set; }
     }
 
+    /// <param name="csp">The page's policy, which every module the page loads is checked against.</param>
+    /// <param name="pageUrl">The page's URL.</param>
+    /// <param name="roots">The page's module roots.</param>
+    /// <param name="jobs">
+    /// Where a promise reaction goes that is queued while no script runs, such as one a timer's callback
+    /// queues: for a page, its microtask queue (<see cref="MicroTaskSynchronizationContext"/>), which is
+    /// what a page without modules runs on. The default hands it to the thread pool, which runs it beside
+    /// the thread that drives the page: a window that settles the page has taken the document by then.
+    /// </param>
     public BridgeModuleContext(
         ContentSecurityPolicy? csp = null,
         string? pageUrl = null,
-        IReadOnlyList<Broiler.HtmlBridge.Scripting.ModuleRoot>? roots = null)
-        : base(new SynchronizationContext())
+        IReadOnlyList<Broiler.HtmlBridge.Scripting.ModuleRoot>? roots = null,
+        SynchronizationContext? jobs = null)
+        : base(jobs ?? new SynchronizationContext())
     {
         _sources = new ModuleSourceReader(csp, pageUrl);
         if (RootUrls(roots) is { } urls)
@@ -209,6 +221,62 @@ internal sealed class BridgeModuleContext : JSModuleContext, IPageModules
             return LoadModuleAsync(root.BaseUrl ?? string.Empty, root.Key);
     }
 
+    /// <summary>
+    /// Runs a root of the page's own on the calling thread, and throws what it threw. One that waits for a
+    /// timer or an event, in a top-level <c>await</c>, goes on when that comes, and nothing waits for it.
+    /// </summary>
+    /// <remarks>
+    /// <b>Why not <see cref="JSModuleContext.RunScriptAsync"/>.</b> It runs the module on a job pump of its
+    /// own, which ends with the run. A promise keeps the pump it was created on for its reactions, so what
+    /// the module had waiting by then -- an <c>await</c> of a timer, a <c>then</c> on a promise an event
+    /// settles -- was posted to a pump that had ended, and never ran. And a root whose top-level
+    /// <c>await</c> waits for a timer kept the run, and with it the page's load, waiting for good: nothing
+    /// fires a timer while the thread that does is blocked.
+    /// </remarks>
+    /// <param name="root">The root, with its text.</param>
+    /// <param name="pageUrl">The base of one that carries none.</param>
+    /// <param name="checkpoint">Runs the page's microtasks, where the load goes on and the module's jobs are.</param>
+    public void RunPageRoot(Broiler.HtmlBridge.Scripting.ModuleRoot root, string? pageUrl, Action checkpoint)
+    {
+        var baseUrl = root.BaseUrl ?? pageUrl ?? string.Empty;
+
+        // What a classic script's import() resolves against from now on (see Resolve).
+        CurrentPath = baseUrl;
+        _rootBases[root.Key] = baseUrl;
+        _rootSources[root.Key] = root.Source ?? string.Empty;
+
+        Task run;
+        try
+        {
+            using (EnterExecution())
+                run = LoadModuleAsync(baseUrl, root.Key);
+        }
+        finally
+        {
+            // Read by now, unless a root before it had imported it already.
+            _rootSources.TryRemove(root.Key, out _);
+        }
+
+        checkpoint();
+
+        if (run.IsCompleted)
+            run.GetAwaiter().GetResult();
+        else
+            LogLateFailure(run, root.Key);
+    }
+
+    private static void LogLateFailure(Task run, string key) =>
+        run.ContinueWith(
+            failed => RenderLogger.LogError(LogCategory.JavaScript, "BridgeModuleContext.RunPageRoot",
+                $"Module root {key} failed: {failed.Exception!.GetBaseException().Message}", failed.Exception),
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+
+    // A root is a module script, whatever its URL ends in.
+    protected override bool IsCommonJsModule(string moduleKey) =>
+        !_rootSources.ContainsKey(moduleKey) && base.IsCommonJsModule(moduleKey);
+
     private void Register(Broiler.HtmlBridge.Scripting.ModuleRoot root, ModuleClient? client)
     {
         var requester = new ModuleRequester(client, root.CrossOrigin);
@@ -263,7 +331,7 @@ internal sealed class BridgeModuleContext : JSModuleContext, IPageModules
     // frame's document instead (ImportForClassicScript).
     protected override string? Resolve(string dirPath, string relativePath)
     {
-        // A frame root started by its key (StartDocumentRoot) names itself; its key is not a URL.
+        // A root started by its key (StartDocumentRoot, RunPageRoot) names itself; its key may not be a URL.
         if (_rootSources.ContainsKey(relativePath))
             return relativePath;
 
@@ -374,7 +442,7 @@ internal sealed class BridgeModuleContext : JSModuleContext, IPageModules
     private static string? ResolveKey(string dirPath, string relativePath) => ModuleSourceReader.Resolve(relativePath, dirPath);
 
     // A resolved module's own relative imports resolve against its full URL (URL relative-reference
-    // semantics), not a filesystem directory; a frame root's against the base it was registered with.
+    // semantics), not a filesystem directory; a root's against the base it was registered or run with.
     protected override string GetModuleDirectory(string fullPath) =>
         _rootBases.TryGetValue(fullPath, out var rootBase) ? rootBase : fullPath;
 
@@ -390,7 +458,7 @@ internal sealed class BridgeModuleContext : JSModuleContext, IPageModules
     /// </para>
     /// <para>
     /// <b>Only the URL depends on this; resolution does not.</b> The base a specifier resolves
-    /// against arrives separately, as <c>RunScriptAsync</c>'s second argument, and for an inline root
+    /// against arrives separately, in <see cref="RunPageRoot"/>, and for an inline root
     /// that is the page's URL — which is why a wrong <c>import.meta.url</c> leaves
     /// <c>import('./sibling.js')</c> resolving correctly, and why nothing else catches a regression
     /// here.
@@ -411,7 +479,7 @@ internal sealed class BridgeModuleContext : JSModuleContext, IPageModules
     {
         var key = module.filePath;
 
-        // A frame root's own text, already fetched and authorised with its document's scripts.
+        // A root's own text, already fetched and authorised with its document's scripts.
         if (_rootSources.TryRemove(key, out var rootSource))
             return Task.FromResult(rootSource);
 
