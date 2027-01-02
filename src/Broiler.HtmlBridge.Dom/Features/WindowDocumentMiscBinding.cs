@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using Broiler.JSeal;
+using Broiler.HtmlBridge.Dom.Runtime;
 using Broiler.HtmlBridge.Logging;
 
 namespace Broiler.HtmlBridge.Dom.Features;
@@ -48,12 +49,11 @@ internal static class WindowDocumentMiscBinding
     /// increasing and not subject to system clock adjustments"). Measuring a
     /// <see cref="Stopwatch"/> from the timestamp captured at the time origin is monotonic and
     /// carries the clock's real resolution. (Privacy coarsening of that resolution is a separate
-    /// decision.) The
-    /// <paramref name="monotonicOriginTimestamp"/> is a <see cref="Stopwatch.GetTimestamp"/> value
-    /// taken at the same instant as the wall-clock <c>timeOrigin</c>.
+    /// decision.) The origin of <paramref name="clock"/> is
+    /// taken at the same instant as the wall-clock <c>timeOrigin</c>. Where nobody watches the page, the
+    /// clock is ahead of the real one by the waits that the event loop has skipped (<see cref="PageClock"/>).
     /// </remarks>
-    public static JsValue PerformanceNow(long monotonicOriginTimestamp, in JsCall call)
-        => JsValue.Number(Stopwatch.GetElapsedTime(monotonicOriginTimestamp).TotalMilliseconds);
+    public static JsValue PerformanceNow(PageClock clock, in JsCall call) => JsValue.Number(clock.Now);
 
     /// <summary>
     /// <c>document.domain</c> — the document's origin's effective domain (HTML §3.2.6), which for a

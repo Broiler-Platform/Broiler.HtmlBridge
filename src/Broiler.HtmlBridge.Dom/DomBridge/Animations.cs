@@ -28,6 +28,8 @@ public sealed partial class DomBridge
     {
         if (DocumentElement is not { } root) return;
 
+        FollowStyles();
+
         // 1. Collect @keyframes definitions from <style> elements.
         var keyframesMap = new Dictionary<string, List<KeyframeEntry>>(StringComparer.Ordinal);
         CollectKeyframes(root, keyframesMap);
@@ -100,7 +102,7 @@ public sealed partial class DomBridge
             }
         }
 
-        if (hasAnimation || hasName)
+        if ((hasAnimation || hasName) && !DrawSeenAnimations(element, keyframesMap))
         {
             TryResolveAnimation(element, keyframesMap,
                 animValue, delayValue, nameValue);
@@ -283,16 +285,48 @@ public sealed partial class DomBridge
 
         BakedInlineStyle(element).Remove("animation");
         BakedInlineStyle(element).Remove("animation-delay");
-
-        // A renderer draws the animation of a style sheet by itself, by the time since the page was shown. Where a script has
-        // looked at the time there is another one that only the bridge knows, and it must not be drawn again.
-        if (AnimationStateFor(element).IsSeenByScript)
-            BakedInlineStyle(element)["animation-name"] = "none";
-        else
-            BakedInlineStyle(element).Remove("animation-name");
-
+        BakedInlineStyle(element).Remove("animation-name");
         BakedInlineStyle(element).Remove("animation-duration");
         BakedInlineStyle(element).Remove("animation-timing-function");
+    }
+
+    /// <summary>
+    /// Draws the animations of <paramref name="element"/> where they are on the page's clock, if a script has looked at one of them, moved
+    /// it or heard its end. Answers whether it was so.
+    /// </summary>
+    /// <remarks>
+    /// A renderer draws the animation of a style sheet by itself, by the time since the page was shown. Here there is another time that
+    /// only the bridge knows, and the animation must not be drawn again.
+    /// </remarks>
+    private bool DrawSeenAnimations(DomElement element, Dictionary<string, List<KeyframeEntry>> keyframesMap)
+    {
+        if (!_shownStyles.TryGetValue((element, null), out var shown) || !shown.Animations.Exists(static animation => animation.IsSeenByScript))
+            return false;
+
+        var now = _eventLoop.AnimationNowMs;
+        foreach (var animation in shown.Animations)
+        {
+            if (animation.ProgressAt(now) is not { } progress || !keyframesMap.TryGetValue(animation.Name, out var keyframes))
+                continue;
+            foreach (var kv in ResolveKeyframeProperties(element, keyframes, (float)progress, animation.Timing.Easing))
+                BakedInlineStyle(element)[kv.Key] = kv.Value;
+        }
+
+        BakedInlineStyle(element).Remove("animation");
+        BakedInlineStyle(element).Remove("animation-delay");
+        BakedInlineStyle(element)["animation-name"] = "none";
+        BakedInlineStyle(element).Remove("animation-duration");
+        BakedInlineStyle(element).Remove("animation-timing-function");
+        return true;
+    }
+
+    /// <summary>The <c>@keyframes</c> of <paramref name="name"/> in the page's style sheets, or none.</summary>
+    private IReadOnlyList<KeyframeEntry> KeyframesNamed(string name)
+    {
+        var keyframes = new Dictionary<string, List<KeyframeEntry>>(StringComparer.Ordinal);
+        if (DocumentElement is { } root)
+            CollectKeyframes(root, keyframes);
+        return keyframes.GetValueOrDefault(name) ?? [];
     }
 
     private Dictionary<string, string> ResolveKeyframeProperties(DomElement element,
@@ -451,13 +485,11 @@ public sealed partial class DomBridge
 }
 
 /// <summary>
-/// Web Animations API — <c>element.animate(keyframes, options)</c>. The render is a single
-/// snapshot, so this evaluates the animation's effect at the snapshot time (the animation has
+/// Web Animations API — <c>element.animate(keyframes, options)</c>. A frame is a single
+/// snapshot, so this evaluates the animation's effect where it is on the page's clock (at first it has
 /// just started; a negative <c>delay</c> pre-advances it — the pattern WPT interpolation tests
 /// and <c>interpolation-testcommon.js</c> use to sample a mid-point instantly) and bakes the
-/// interpolated property values into the element's render style. Previously
-/// <c>element.animate</c> was a no-op stub, so animation-driven property values never rendered
-/// (a scaled/faded/animated element drew at its base value).
+/// interpolated property values into the element's render style, until the animation is over.
 /// </summary>
 /// <remarks>
 /// <b>This file speaks JSEAL end to end.</b> <c>Animatable.animate()</c> is installed by
@@ -465,50 +497,48 @@ public sealed partial class DomBridge
 /// <see cref="ElementAnimate"/> receives a <see cref="JsCall"/>, and
 /// <see cref="ParseAnimationKeyframes"/>, <see cref="DomBridgeUtils.ParseAnimationTiming"/> and
 /// <see cref="DomBridgeUtils.ParseAnimationPseudoElement"/> read the keyframes and the options object through the
-/// realm. The Animation it hands back is built through the realm by <c>BuildAnimation</c>
-/// (<c>DomBridge/Registration/Window.cs</c>) and returned as built.
+/// realm. The Animation it hands back is that of <c>AnimationObjectBinding</c>, the one that <c>getAnimations()</c> lists.
 /// </remarks>
 public sealed partial class DomBridge
 {
     /// <summary>
-    /// <c>element.animate(keyframes, options)</c> — bakes the animation's snapshot-time value and
-    /// returns a minimal Animation object. Never throws into the caller: a malformed keyframe or
-    /// option leaves the element unbaked rather than aborting the script.
+    /// <c>element.animate(keyframes, options)</c>: starts the animation on the page's clock, draws where it is, and answers its
+    /// <c>Animation</c>. A keyframe or an option that is wrong leaves the element as it is rather than abort the script.
     /// </summary>
     private JsValue ElementAnimate(DomElement element, in JsCall call)
     {
+        var options = call.Length > 1 ? call[1] : JsValue.Undefined;
+        var keyframes = new List<KeyframeEntry>();
+        var timing = new AnimationTiming(DurationMs: 0, DelayMs: 0, "linear", "none", Iterations: 1, IterationStart: 0);
+        string? pseudoElement = null;
+        var id = string.Empty;
         try
         {
-            var keyframes = ParseAnimationKeyframes(Realm, call.Length > 0 ? call[0] : JsValue.Undefined);
-            var options = call.Length > 1 ? call[1] : JsValue.Undefined;
-            var timing = ParseAnimationTiming(Realm, options);
-            if (keyframes.Count >= 1 && timing.DurationMs > 0 &&
-                TryComputeSnapshotProgress(timing, out var progress))
-            {
-                var resolved = ResolveKeyframeProperties(element, keyframes, progress, timing.Easing);
-                var pseudoElement = ParseAnimationPseudoElement(Realm, options);
-                if (pseudoElement is null)
-                {
-                    foreach (var kv in resolved)
-                        BakedInlineStyle(element)[kv.Key] = kv.Value;
-                }
-                else
-                {
-                    var target = AnimatedPseudoStyleFor(element, pseudoElement);
-                    foreach (var kv in resolved)
-                        target[kv.Key] = kv.Value;
-                }
-                InvalidateStyleScope(element);
-            }
+            keyframes = ParseAnimationKeyframes(Realm, call.Length > 0 ? call[0] : JsValue.Undefined);
+            timing = ParseAnimationTiming(Realm, options);
+            pseudoElement = ParseAnimationPseudoElement(Realm, options);
+            if (options.IsObject && Realm.GetProperty(options, "id") is { IsNullish: false } name)
+                id = Realm.ToJsString(name);
         }
         catch
         {
             // Web Animations must not break the page: a bad animate() call is inert.
         }
 
-        // Realm-built and returned as built: the Animation a page gets from animate() and the one it
-        // finds in getAnimations() are the same object.
-        return BuildAnimation(element);
+        var animation = new Dom.Runtime.PageAnimation(element, pseudoElement, Dom.Runtime.AnimationSource.Script, id, timing) { Keyframes = keyframes };
+        animation.Play(_eventLoop.AnimationNowMs);
+        KeepScriptAnimation(animation);
+        _pageAnimations.Add(animation);
+        try
+        {
+            DrawScriptAnimations(element, pseudoElement);
+        }
+        catch
+        {
+            // As above.
+        }
+
+        return _animationObjects.ObjectOf(animation, id);
     }
 
     // ------------------------------------------------------------------

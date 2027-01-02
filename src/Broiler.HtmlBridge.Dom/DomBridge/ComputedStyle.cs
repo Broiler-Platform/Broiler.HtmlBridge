@@ -122,6 +122,7 @@ public sealed partial class DomBridge
                 Owner = styleEl,
             });
 
+        scope.KeepSheets([.. sources.Select(static source => source.CssText)]);
         var engine = scope.ScopeBuilder.Sync(sources, new CssEnvironment(vpWidth, vpHeight));
 
         // Taken after the sync, which can move the epoch itself -- parsing a sheet's rules, storing a

@@ -30,7 +30,8 @@ public class NonFiniteKeyframeInterpolationTests
     /// <summary>
     /// The <c>style</c> attribute <c>#t</c> is serialized with after an <c>animate()</c> from
     /// <c>translateX(0px)</c> to <paramref name="toTransform"/>, sampled at
-    /// <paramref name="delayMs"/> (a negative delay lands the snapshot mid-animation).
+    /// <paramref name="delayMs"/> of its 100 ms (a negative delay lands the snapshot mid-animation). It is
+    /// played ten thousand times slower: one of 100 ms would be over when the page is serialized.
     /// </summary>
     private static string BakedStyleOf(string toTransform, int delayMs)
     {
@@ -39,7 +40,7 @@ public class NonFiniteKeyframeInterpolationTests
                 "document.getElementById('t').animate(" +
                 "[{ transform: 'translateX(0px)' }, { transform: '" +
                 toTransform.Replace("<overflow>", OverflowingDigits) + "' }], " +
-                "{ duration: 100, delay: " + delayMs.ToString(CultureInfo.InvariantCulture) +
+                "{ duration: 1000000, delay: " + (delayMs * 10000).ToString(CultureInfo.InvariantCulture) +
                 ", fill: 'both' });",
             ],
             "<!DOCTYPE html><html><head><title>t</title></head><body>" +

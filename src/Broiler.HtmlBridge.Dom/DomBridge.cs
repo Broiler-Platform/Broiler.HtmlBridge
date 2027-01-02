@@ -284,6 +284,13 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
     /// <summary>The event loop's virtual clock: ms from document start, as far as its timers have run.</summary>
     internal double VirtualNowMs => _eventLoop.VirtualNowMs;
 
+    /// <summary>Whether somebody sees the frames of the page as they are drawn (<see cref="Dom.Runtime.PageClock"/>). Nobody does unless a host says so.</summary>
+    internal bool IsWatched
+    {
+        get => _eventLoop.Clock.IsWatched;
+        set => _eventLoop.Clock.IsWatched = value;
+    }
+
     // Changes to what this page renders that its DOM does not record -- a form control's state, a
     // style sheet's rules, where a box is scrolled to -- and how deep the bridge is in building a render
     // projection, whose copies of that state are not changes.
@@ -404,6 +411,9 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
         // Null until Attach adopts one, and null again after teardown — states in which no page
         // callback can be queued, because only script queues one and script needs that realm.
         _eventLoop = new Dom.Runtime.BrowserEventLoop(() => _realm);
+        _pageAnimations = new Dom.Runtime.PageAnimations(this, () => _eventLoop.AnimationNowMs);
+        _eventLoop.Animations = _pageAnimations;
+        _animationObjects = new Dom.Features.AnimationObjectBinding(this);
         _selectorMatcher = new CssSelectorMatcher(new BridgeSelectorStateProvider(this));
         _traversal = new Dom.Features.TraversalBinding(this);
         _mutations = new Dom.Features.MutationObserverBinding(this);
@@ -446,6 +456,7 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
         _document.Mutated += OnElementStateMutation;
         // What is assigned to a slot of a component (DomBridge/Slots.cs).
         _document.Mutated += OnSlotMutation;
+        _document.Mutated += OnMotionMutation;
         // A focused element about to leave the document is blurred first (DomBridge/Focus.cs).
         _document.Removing += OnRemoving;
         _parsedRoot = CreateBridgeElement("html");
@@ -578,6 +589,7 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
         ListenForSheetChanges(document);
         document.Mutated += OnElementStateMutation;
         document.Mutated += OnSlotMutation;
+        document.Mutated += OnMotionMutation;
         document.Removing += OnRemoving;
         // Custom element reactions are dispatched off each document's mutation stream, and adoption
         // publishes on the document a node moves *to* — so a document that can receive one has to be
@@ -591,6 +603,9 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
 
     private Dictionary<string, JsValue> GetInlineEventHandlers(DomNode element) =>
         InlineStyleStateFor(element).InlineEventHandlers;
+
+    private bool HasInlineEventHandlerFor(DomNode node, string[] types) =>
+        GetInlineEventHandlers(node) is { Count: > 0 } handlers && Array.Exists(types, handlers.ContainsKey);
 
     internal bool TryGetStoredScrollOffset(DomElement element, bool vertical, out double offset)
     {
@@ -733,6 +748,11 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
         get
         {
             ThrowIfDisposed();
+            if (_eventLoop.HasPendingWork)
+                return true;
+
+            // With nothing else to do a frame is drawn, and that can start an animation that a script waits for.
+            FollowStyles();
             return _eventLoop.HasPendingWork;
         }
     }
@@ -749,6 +769,10 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
     public bool HasPendingTimersDueBy(double virtualHorizonMs)
     {
         ThrowIfDisposed();
+        if (_eventLoop.HasWorkDueBy(virtualHorizonMs))
+            return true;
+
+        FollowStyles();
         return _eventLoop.HasWorkDueBy(virtualHorizonMs);
     }
 

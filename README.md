@@ -18,7 +18,7 @@ about *being a browser*. The browser is now one embedder among the possible ones
 ## Status
 
 **Preview.** The bridge is real and heavily exercised — the same suite runs on either JavaScript
-engine, with 5,819 passing tests at `Release`, on Broiler.JS, and 5,619 at `Release-VM`, on Broiler.VM
+engine, with 5,963 passing tests at `Release`, on Broiler.JS, and 5,764 at `Release-VM`, on Broiler.VM
 (20 skipped in each, both measured on 2027-01-01) — but the *named control surface* described in
 [docs/html-control.md](https://github.com/Broiler-Platform/Broiler.HtmlBridge/blob/main/docs/html-control.md) is not written yet. Today a host composes
 `DomBridge`, `ScriptEngine` and a layout view itself, which is what

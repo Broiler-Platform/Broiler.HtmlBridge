@@ -90,8 +90,11 @@ public sealed partial class DomBridge
         realm.DefineMethod(document, "elementFromPoint", 2, (in c) => Dom.Features.HitTestBinding.ElementFromPoint(this, _document, in c));
         realm.DefineMethod(document, "elementsFromPoint", 2, (in c) => Dom.Features.HitTestBinding.ElementsFromPoint(this, _document, in c));
 
-        // document.getAnimations() — minimal Web Animations API support used by WPT.
-        realm.DefineMethod(document, "getAnimations", 0, (in _) => BuildAnimationList(null));
+        // document.getAnimations() and document.timeline — Web Animations (DomBridge/AnimationEvents.cs).
+        realm.DefineMethod(document, "getAnimations", 0, (in _) => BuildAnimationList(null, withSubtree: true));
+        var timeline = realm.NewObject();
+        realm.DefineAccessor(timeline, "currentTime", (in _) => JsValue.Number(TimelineTime), null);
+        realm.DefineValue(document, "timeline", timeline);
 
         // document node factories — createElement/createTextNode/createAttribute/createDocumentFragment,
         // co-located in the DocumentFactoryBinding feature module. No script context travels with a

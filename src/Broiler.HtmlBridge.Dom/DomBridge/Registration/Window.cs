@@ -256,21 +256,22 @@ public sealed partial class DomBridge
         // exactly why an unmeasured network phase can only report 0 rather than a negative number.
         var fetchTiming = DocumentFetchTiming;
         var performanceTimeOrigin = fetchTiming?.UnixTimeOriginMs ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var performanceMonotonicOrigin = fetchTiming?.MonotonicOrigin ?? System.Diagnostics.Stopwatch.GetTimestamp();
+        var clock = _eventLoop.Clock;
+        clock.Start(fetchTiming?.MonotonicOrigin ?? System.Diagnostics.Stopwatch.GetTimestamp());
 
         // Performance is an EventTarget: resourcetimingbufferfull is fired at it, and a page listens with
         // addEventListener as often as with the handler (DomBridge/ResourceTimings.cs).
         var eventTarget = realm.GetProperty(realm.Global, "EventTarget");
         var performanceObj = eventTarget.IsFunction ? realm.Construct(eventTarget) : realm.NewObject();
         realm.DefineValue(performanceObj, "timeOrigin", JsValue.Number(performanceTimeOrigin));
-        realm.DefineMethod(performanceObj, "now", 0, (in c) => Dom.Features.WindowDocumentMiscBinding.PerformanceNow(performanceMonotonicOrigin, in c));
+        realm.DefineMethod(performanceObj, "now", 0, (in c) => Dom.Features.WindowDocumentMiscBinding.PerformanceNow(clock, in c));
 
         // The document's PerformanceNavigationTiming entry. Its document-lifecycle marks are stamped by
         // the load sequence, which runs after this, so the entry reads them through this holder rather
-        // than holding values. It shares the monotonic origin with performance.now() above, so a mark
+        // than holding values. It shares the clock with performance.now() above, so a mark
         // and a now() reading are two points on one timeline. See NavigationTimingBinding for what the
         // entry does and does not carry.
-        _navigationTiming = new Dom.Features.NavigationTimingState(performanceMonotonicOrigin);
+        _navigationTiming = new Dom.Features.NavigationTimingState(clock);
         var navigationEntry = Dom.Features.NavigationTimingBinding.BuildEntry(
             realm, _pageUrl, _pageProtocol, _navigationTiming, fetchTiming);
 
@@ -304,7 +305,7 @@ public sealed partial class DomBridge
         // first-contentful-paint pixel opens with `performance.getEntriesByName('first-contentful-paint')`
         // on exactly that guard; no entry has that name here, so it still finds nothing and installs
         // its observer.
-        InstallPerformanceTimeline(performanceObj, navigationEntry, performanceMonotonicOrigin);
+        InstallPerformanceTimeline(performanceObj, navigationEntry);
     }
 
     /// <summary>
@@ -496,120 +497,24 @@ public sealed partial class DomBridge
 
 public sealed partial class DomBridge
 {
-    // The per-element Web Animations timeline (currentTime) lives in a per-bridge instance table
+    // The time that an animation nobody has looked at is drawn at lives in a per-bridge instance table
     // owned by the session's bridge. It is an element-keyed ConditionalWeakTable, so it GCs with the
-    // element and the cloneNode copy (see CloneDomElement) is preserved. The AnimationObjectBinding
-    // currentTime get/set feature callbacks are threaded the resolved AnimationRuntimeState by
-    // BuildAnimation.
+    // element and the cloneNode copy (see CloneDomElement) is preserved.
     private readonly ConditionalWeakTable<DomElement, AnimationRuntimeState> _animationRuntimeStates = [];
 
     private AnimationRuntimeState AnimationStateFor(DomElement element) =>
         _animationRuntimeStates.GetValue(element, static _ => new AnimationRuntimeState());
 
-    private JsValue BuildAnimationList(DomElement? target)
-    {
-        var animations = new List<JsValue>();
-        foreach (var element in Elements)
-        {
-            if (IsText(element) || IsComment(element))
-                continue;
-            if (target != null && !ReferenceEquals(element, target))
-                continue;
-
-            if (!TryGetAnimationProperties(element, out var animationShorthand, out var animationDelay))
-                continue;
-
-            EnsureAnimationCurrentTime(element, animationShorthand, animationDelay);
-            animations.Add(BuildAnimation(element));
-        }
-
-        // The list's own storage, not a copy of it: NewArray takes a span and materialises the array
-        // from it, which is the same one pass the engine's list constructor made.
-        return Realm.NewArray(CollectionsMarshal.AsSpan(animations));
-    }
-
-    private bool TryGetAnimationProperties(
-        DomElement element,
-        out string? animationShorthand,
-        out string? animationDelay)
-    {
-        animationShorthand = null;
-        animationDelay = null;
-
-        if (InlineStyle(element).TryGetValue("animation", out animationShorthand))
-        {
-            InlineStyle(element).TryGetValue("animation-delay", out animationDelay);
-            return true;
-        }
-
-        var stylesheetProps = CollectStylesheetAnimationProperties(element);
-        if (stylesheetProps == null)
-            return false;
-
-        var hasAnimation = stylesheetProps.TryGetValue("animation", out animationShorthand);
-        stylesheetProps.TryGetValue("animation-delay", out animationDelay);
-        return hasAnimation || stylesheetProps.ContainsKey("animation-name");
-    }
-
-    private void EnsureAnimationCurrentTime(
-        DomElement element,
-        string? animationShorthand,
-        string? animationDelay)
+    /// <summary>
+    /// Gives an animation that a script has asked for and not looked at a time to be drawn at: past its delay, as the page mostly waits for
+    /// it to have started.
+    /// </summary>
+    private void EnsureAnimationCurrentTime(DomElement element, double delayMs)
     {
         if (AnimationStateFor(element).CurrentTimeMilliseconds.IsSet)
             return;
 
-        double delaySec = 0;
-        if (!string.IsNullOrWhiteSpace(animationDelay) &&
-            CssAnimation.TryParseTime(animationDelay, out var delayOverride))
-        {
-            delaySec = delayOverride;
-        }
-        else if (!string.IsNullOrWhiteSpace(animationShorthand))
-        {
-            var durations = new List<double>();
-            foreach (var part in CssAnimation.TokenizeShorthand(animationShorthand))
-            {
-                if (CssAnimation.TryParseTime(part, out var seconds))
-                    durations.Add(seconds);
-            }
-
-            if (durations.Count >= 2)
-                delaySec = durations[1];
-        }
-
-        var currentTimeMs = delaySec > 0 ? (delaySec * 1000.0) + 1.0 : Math.Abs(delaySec) * 1000.0;
+        var currentTimeMs = delayMs > 0 ? delayMs + 1.0 : Math.Abs(delayMs);
         AnimationStateFor(element).CurrentTimeMilliseconds.Set(currentTimeMs);
-    }
-
-    /// <summary>
-    /// One <c>Animation</c> object for <paramref name="element"/>: its <c>currentTime</c> accessor
-    /// pair and the <c>ready</c> thenable.
-    /// </summary>
-    /// <remarks>
-    /// The surface is the co-located AnimationObjectBinding feature module, written against
-    /// JSEAL — so the object, its accessor pair and the two ready-promise methods are minted by the
-    /// realm, which names the accessors "get/set currentTime" and makes every function
-    /// non-constructable exactly as the bridge's own native-callable type did. currentTime reads and writes
-    /// the element's per-bridge animation timeline; it is resolved once here (a stable
-    /// ConditionalWeakTable identity for this element and bridge) and handed to the callbacks.
-    /// </remarks>
-    private JsValue BuildAnimation(DomElement element)
-    {
-        var realm = Realm;
-        var animation = realm.NewObject();
-        var animationState = AnimationStateFor(element);
-        realm.DefineAccessor(
-            animation,
-            "currentTime",
-            (in c) => Dom.Features.AnimationObjectBinding.GetCurrentTime(animationState, in c),
-            (in c) => Dom.Features.AnimationObjectBinding.SetCurrentTime(animationState, in c));
-
-        var ready = realm.NewObject();
-        realm.DefineMethod(ready, "then", 1, (in c) => Dom.Features.AnimationObjectBinding.Then(ready, in c));
-        realm.DefineMethod(ready, "catch", 1, (in _) => ready);
-
-        realm.DefineValue(animation, "ready", ready);
-        return animation;
     }
 }

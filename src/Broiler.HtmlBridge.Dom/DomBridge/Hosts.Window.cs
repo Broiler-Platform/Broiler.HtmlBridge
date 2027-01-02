@@ -912,7 +912,11 @@ public sealed partial class DomBridge : IEventDispatchHost
     }
 
     JsValue IEventDispatchHost.WindowEventHandler(JsValue window, string attribute) =>
-        window == WindowHandle ? PageWindowHandler(attribute) : Realm.GetProperty(window, attribute);
+        window == WindowHandle ? PageWindowHandler(WindowAttribute(attribute)) : Realm.GetProperty(window, WindowAttribute(attribute));
+
+    /// <summary>The handler of <c>webkitAnimationEnd</c> is <c>onwebkitanimationend</c>.</summary>
+    private static string WindowAttribute(string attribute) =>
+        attribute.StartsWith("onwebkit", StringComparison.Ordinal) ? attribute.ToLowerInvariant() : attribute;
 }
 
 // Explicit IEventTargetHost implementation for the EventTargetBinding feature module: the bridge

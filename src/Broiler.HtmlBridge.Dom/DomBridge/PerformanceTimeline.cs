@@ -36,17 +36,15 @@ public sealed partial class DomBridge
     private readonly ConditionalWeakTable<Broiler.Net.Http.DocumentRequestContext, StrongBox<JsValue>> _frameNavigationEntries = new();
 
     private JsValue _pageNavigationEntry;
-    private long _performanceMonotonicOrigin;
 
     /// <summary>
     /// Installs the timeline on <paramref name="performance"/> and its interface objects on the global,
     /// with <paramref name="pageNavigationEntry"/> as the page's navigation entry.
     /// </summary>
-    private void InstallPerformanceTimeline(JsValue performance, JsValue pageNavigationEntry, long monotonicOrigin)
+    private void InstallPerformanceTimeline(JsValue performance, JsValue pageNavigationEntry)
     {
         var realm = Realm;
         _pageNavigationEntry = pageNavigationEntry;
-        _performanceMonotonicOrigin = monotonicOrigin;
 
         var hooks = realm.NewObject();
         realm.DefineValue(hooks, "performance", performance);
@@ -101,7 +99,7 @@ public sealed partial class DomBridge
             var href = realm.ToJsString(realm.GetProperty(realm.GetProperty(frameWindow, "location"), "href"));
             var protocol = Uri.TryCreate(href, UriKind.Absolute, out var url) ? url.Scheme + ":" : string.Empty;
             return new StrongBox<JsValue>(Dom.Features.NavigationTimingBinding.BuildEntry(
-                realm, href, protocol, new Dom.Features.NavigationTimingState(_performanceMonotonicOrigin), fetchTiming: null));
+                realm, href, protocol, new Dom.Features.NavigationTimingState(_eventLoop.Clock), fetchTiming: null));
         });
         return box.Value;
     }

@@ -183,7 +183,7 @@ public sealed partial class DomBridge
             var attrName = $"on{eventName}";
             if (TryGetNsAttribute(element, null, attrName, out _, out var code) &&
                 !string.IsNullOrEmpty(code) &&
-                !GetInlineEventHandlers(element).ContainsKey(eventName))
+                !GetInlineEventHandlers(element).ContainsKey(EventOfAttribute(eventName)))
             {
                 CompileInlineEventAttribute(element, attrName, code);
             }
@@ -233,6 +233,7 @@ public sealed partial class DomBridge
         var eventName = AsciiToLower(attrName[2..]);
         var windowsHandler = IsWindowReflectingBodyHandler(element, eventName);
         if (!IsEventHandlerName(eventName)) return;
+        eventName = EventOfAttribute(eventName);
         if (!AllowsInlineEventHandler(element, windowsHandler, code) || RunsNoScript(element))
         {
             if (!windowsHandler)
@@ -349,7 +350,7 @@ public sealed partial class DomBridge
     /// </remarks>
     private static bool IsEventHandlerName(string eventName) =>
         InlineEventAttributeNames.Contains(eventName) ||
-        GlobalEventHandlerNames.Contains("on" + eventName) ||
+        GlobalEventHandlerNames.Contains("on" + eventName) && !TransitionEventNamesWithoutAttribute.Contains(eventName) ||
         OtherEventHandlerNames.Contains(eventName);
 
     /// <summary>

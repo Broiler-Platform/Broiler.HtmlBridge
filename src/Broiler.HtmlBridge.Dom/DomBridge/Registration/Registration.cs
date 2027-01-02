@@ -561,6 +561,7 @@ public sealed partial class DomBridge
                     });
                 })();
             ", "polyfill:event-constructors");
+        _animationObjects.RegisterInterfaces();
         // MutationObserver (constructor/prototype + host bridge functions) is installed by the
         // MutationObserverBinding feature module.
         _mutations.RegisterDocumentApis();

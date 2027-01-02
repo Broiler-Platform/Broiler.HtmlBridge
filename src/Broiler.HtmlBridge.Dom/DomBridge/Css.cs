@@ -390,6 +390,9 @@ public sealed partial class DomBridge
     // and both host contracts that reach this (IComputedStyleHost, ISubWindowHost) name it that way.
     private JsValue BuildComputedStyleObject(DomElement? element, string? pseudoElement = null)
     {
+        // A style that a script asks for is one that a transition can start from.
+        FollowStyles();
+
         // getComputedStyle(e, null) asks for the style of the element itself, and comes here with the text "null".
         pseudoElement = CssStyleEngine.NormalizePseudoElement(pseudoElement);
         var map = BuildComputedStyleMap(element, pseudoElement);
@@ -446,13 +449,20 @@ public sealed partial class DomBridge
     /// </summary>
     private string GetStyleElementSourceText(DomElement styleEl)
     {
-        var cssText = new StringBuilder();
+        // Most have one piece of text, which is handed out as it is: the sheets are compared after every change of a style, and a large one
+        // that is the same object is the same at a glance.
+        var cssText = string.Empty;
+        StringBuilder? pieces = null;
         // Iterate raw ChildNodes — the <style> text is a
         // canonical DomText child, which ChildElements (OfType) would skip.
         foreach (var child in styleEl.ChildNodes)
         {
-            if (IsText(child))
-                cssText.Append(BridgeText(child));
+            if (!IsText(child))
+                continue;
+            if (cssText.Length == 0)
+                cssText = BridgeText(child);
+            else
+                (pieces ??= new StringBuilder(cssText)).Append(BridgeText(child));
         }
 
         if (string.Equals(styleEl.TagName, "link", StringComparison.OrdinalIgnoreCase) &&
@@ -461,7 +471,7 @@ public sealed partial class DomBridge
             !string.IsNullOrEmpty(href))
             return LinkedStyleSheetText(styleEl, href, StyleSheetStateFor(styleEl));
 
-        return cssText.ToString();
+        return pieces?.ToString() ?? cssText;
     }
 
     /// <summary>

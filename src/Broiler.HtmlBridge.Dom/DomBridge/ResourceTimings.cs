@@ -169,8 +169,7 @@ public sealed partial class DomBridge
     }
 
     /// <summary>A <see cref="System.Diagnostics.Stopwatch"/> timestamp as milliseconds since the time origin, not before it.</summary>
-    private double RelativeToTimeOrigin(long timestamp) =>
-        Math.Max(0, System.Diagnostics.Stopwatch.GetElapsedTime(_performanceMonotonicOrigin, timestamp).TotalMilliseconds);
+    private double RelativeToTimeOrigin(long timestamp) => _eventLoop.Clock.At(timestamp);
 
     /// <summary>
     /// The request a frame's document is fetched with, as <paramref name="container"/>'s document's

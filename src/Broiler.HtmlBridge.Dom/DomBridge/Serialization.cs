@@ -94,12 +94,14 @@ public sealed partial class DomBridge
     /// observe the same state. Uses the node-model <see cref="DomBridgeUtils.SetAttr"/> (not
     /// the JS <c>setAttribute</c> binding), so there is no reparse loop back into the dict.
     /// </summary>
-    private void SyncStyleAttributeFromInlineStyle(DomElement element)
+    /// <param name="withBaked">
+    /// Whether the baked overlay is merged in. At serialize time (ReflectRenderState) the style= attribute must
+    /// reflect the resolved bakes, exactly as it did when bakes lived in the inline-style dict. At script time
+    /// it must not: the overlay has what a script's <c>animate()</c> draws just now, and that is no declaration.
+    /// </param>
+    private void SyncStyleAttributeFromInlineStyle(DomElement element, bool withBaked)
     {
-        // Merge the baked overlay in: at serialize time (ReflectRenderState) the style= attribute must
-        // reflect the resolved bakes, exactly as it did when bakes lived in the inline-style dict. At
-        // script time the overlay is empty, so this equals the base dict (byte-identical write-through).
-        var style = EffectiveInlineStyle(element);
+        var style = withBaked ? EffectiveInlineStyle(element) : InlineStyleForRead(element);
         if (style.Count == 0)
         {
             if (TryGetAttribute(element, "style", out var declared) && declared.Length > 0)
@@ -123,7 +125,7 @@ public sealed partial class DomBridge
     {
         if (!IsText(element) && !element.TagName.StartsWith('#'))
         {
-            SyncStyleAttributeFromInlineStyle(element);
+            SyncStyleAttributeFromInlineStyle(element, withBaked: true);
 
             ReflectFormControlValue(element);
             StampUserActionState(element);

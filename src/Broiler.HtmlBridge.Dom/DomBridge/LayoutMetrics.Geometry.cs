@@ -215,6 +215,9 @@ public sealed partial class DomBridge
         if (_retainedGeometry is { } retained && retained.Key == CurrentLayoutSnapshotKey())
             return retained.Snapshot;
 
+        // So is one that it asks for with a layout: offsetWidth between two changes is what shows the first of them.
+        FollowStyles();
+
         var (snapshot, placed) = BuildSharedGeometrySnapshot();
         _retainedGeometry = new RetainedGeometry(CurrentLayoutSnapshotKey(), snapshot, placed);
         return snapshot;

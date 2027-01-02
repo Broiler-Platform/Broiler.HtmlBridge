@@ -83,6 +83,7 @@ public sealed partial class DomBridge : Dom.Runtime.ITaskMonitor, ITaskClock
         if (_taskDepth++ != 0)
             return;
 
+        _timelineTime = null;
         lock (_taskGate)
         {
             _taskSegments.Clear();

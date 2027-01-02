@@ -119,6 +119,31 @@ public class VmPageTests
         Assert.NotNull(session.CurrentDocument().DocumentElement);
     }
 
+    /// <summary>So does one that hears the end of an animation: no other event comes after it, and no frame.</summary>
+    [Fact]
+    public void AnAnimationEventThatDoesNotEndStopsThePagesScripts()
+    {
+        using var session = new VmScriptEngine().ExecuteInteractive(
+            [
+                """
+                document.getElementById('a').onanimationend = function () { this.className = 'ended'; for (;;); };
+                document.getElementById('b').onanimationend = function () { this.className = 'later'; };
+                document.getElementById('a').getAnimations()[0].onfinish = function () { document.body.className = 'later'; };
+                """,
+            ],
+            [], "<style>@keyframes k { from { opacity: 0 } } p { animation: k .1s }</style><body><p id=\"a\"></p><p id=\"b\"></p></body>", Url)!;
+        Assert.True(session.HasPendingWork);
+
+        var html = session.SettleLoadWindow();
+
+        Assert.True(session.ScriptsStopped);
+        Assert.Contains("class=\"ended\"", html);
+        Assert.DoesNotContain("later", html);
+        Assert.False(session.HasPendingWork);
+        Assert.False(session.HasWorkDueInLoadWindow);
+        Assert.Null(session.Step());
+    }
+
     /// <summary>
     /// So does a module, and the document keeps the style sheets it had adopted, though the list of them is the script's.
     /// </summary>

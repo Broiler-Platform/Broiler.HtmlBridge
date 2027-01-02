@@ -529,6 +529,10 @@ public sealed class InteractiveSession : IDisposable
     /// the current state.  Returns <c>null</c> if no callbacks were
     /// pending (nothing to do).
     /// </summary>
+    /// <remarks>
+    /// A host that takes the page step by step shows it on its way, so the time that the page reads is the real one: an animation
+    /// that goes by the time of its frames takes as long as it says.
+    /// </remarks>
     public string? Step()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -559,6 +563,10 @@ public sealed class InteractiveSession : IDisposable
     /// step; a host stepping them from its UI thread pays each callback batch there, and one batch of
     /// a heavy page is measured in seconds.
     /// </para>
+    /// <para>
+    /// Nobody sees the page on its way, so nothing is waited for, neither a timer nor the next frame. The time that the page reads goes
+    /// on by what is skipped (<c>performance.now()</c>, a frame's time), so that an animation that goes by it comes to its end.
+    /// </para>
     /// </remarks>
     public string SettleLoadWindow(CancellationToken cancellationToken = default) =>
         SettleLoadWindow(onIntermediateDocument: null, cancellationToken);
@@ -578,7 +586,8 @@ public sealed class InteractiveSession : IDisposable
     /// <param name="cancellationToken">Stops the settle; the caller's Stop, in a browser.</param>
     /// <remarks>
     /// The callback runs on the settling thread, between batches, so it must not run the page's
-    /// script or touch the DOM — read the document it is handed and return.
+    /// script or touch the DOM — read the document it is handed and return. With one the page is seen on
+    /// its way, and the time that it reads is the real one, as in <see cref="Step"/>.
     /// </remarks>
     public string SettleLoadWindow(Action<Func<string>>? onIntermediateDocument, CancellationToken cancellationToken = default)
     {
@@ -588,6 +597,7 @@ public sealed class InteractiveSession : IDisposable
             ? () => onIntermediateDocument(_bridge.SerializeToHtml)
             : null;
 
+        SetWatched(batchAction is not null);
         AsyncDrainLimitExhausted = _page.Do(
             () => AsyncDrainOperations.DrainUntilSettled(
                 _page,
@@ -613,14 +623,18 @@ public sealed class InteractiveSession : IDisposable
 
     // Runs the tasks that are due next, and the checkpoint after them. Answers whether there were any: they may have ended the
     // page's scripts, and changed the document before that.
-    private bool RunTasks() => _page.Do(() =>
+    private bool RunTasks()
     {
-        if (!_bridge.FlushTimerStep())
-            return false;
+        SetWatched(true);
+        return _page.Do(() =>
+        {
+            if (!_bridge.FlushTimerStep())
+                return false;
 
-        _page.Drain();
-        return true;
-    }, otherwise: !_page.HasEnded);
+            _page.Drain();
+            return true;
+        }, otherwise: !_page.HasEnded);
+    }
 
     /// <summary>
     /// Serialises the current DOM state without executing any callbacks. Where boxes and frames are scrolled
@@ -639,6 +653,13 @@ public sealed class InteractiveSession : IDisposable
         return _bridge.GetRenderDocument();
     }
 
+    // A host that takes the page step by step shows each one. The time of such a page is the real time; for the others the waits are skipped.
+    private void SetWatched(bool isWatched)
+    {
+        if (_bridge is DomBridge bridge)
+            bridge.IsWatched = isWatched;
+    }
+
     /// <summary>
     /// Flushes all remaining timers (like the non-interactive path) and
     /// returns the final serialised HTML.
@@ -646,6 +667,7 @@ public sealed class InteractiveSession : IDisposable
     public string Complete()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        SetWatched(false);
         AsyncDrainLimitExhausted = _page.Do(
             () => AsyncDrainOperations.DrainUntilSettled(
                 _page, _bridge, callerName: "InteractiveSession.Complete",

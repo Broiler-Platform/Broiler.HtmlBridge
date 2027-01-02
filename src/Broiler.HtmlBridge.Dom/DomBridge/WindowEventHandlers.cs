@@ -46,7 +46,7 @@ public sealed partial class DomBridge
         "onsecuritypolicyviolation", "onseeked", "onseeking", "onselect", "onselectionchange",
         "onselectstart", "onslotchange", "onstalled", "onsubmit", "onsuspend", "ontimeupdate", "ontoggle",
         "ontransitioncancel", "ontransitionend", "ontransitionrun", "ontransitionstart", "onvolumechange",
-        "onwaiting", "onwheel",
+        "onwaiting", "onwebkitanimationend", "onwebkitanimationiteration", "onwebkitanimationstart", "onwebkittransitionend", "onwheel",
     ];
 
     /// <summary>The window event-handler attributes the global object answers for the running window.</summary>

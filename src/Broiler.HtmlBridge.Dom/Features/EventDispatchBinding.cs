@@ -109,7 +109,7 @@ internal sealed class EventDispatchBinding(IEventDispatchHost host)
         var prevented = realm.GetProperty(evt, "defaultPrevented").AsBoolean;
         var currentListenerPassive = false;
         var legacyCancelBubble = false;
-        var isUsersWheel = eventType == "wheel" && realm.GetProperty(evt, "isTrusted").AsBoolean;
+        var legacyType = LegacyTypeOf(eventType) is { } old && realm.GetProperty(evt, "isTrusted").AsBoolean ? old : null;
 
         // Where the event is on its path, and what it names there; nowhere once it is over.
         var current = -1;
@@ -186,9 +186,10 @@ internal sealed class EventDispatchBinding(IEventDispatchHost host)
             realm.SetProperty(evt, "eventPhase", JsValue.Number(stop.IsAtTarget ? 2 : capturePhase ? 1 : 3));
             realm.SetProperty(evt, "currentTarget", Wrap(stop.Node));
 
-            // What has a listener for mousewheel and none for wheel hears the user's wheel by that name (measured).
-            var type = isUsersWheel && !HasListenerFor(stop.Node, window, eventType) && HasListenerFor(stop.Node, window, LegacyWheelType)
-                ? LegacyWheelType
+            // What has a listener for mousewheel and none for wheel hears the user's wheel by that name (measured). So it is with
+            // webkitAnimationEnd and the others that had a prefix.
+            var type = legacyType is not null && !HasListenerFor(stop.Node, window, eventType) && HasListenerFor(stop.Node, window, legacyType)
+                ? legacyType
                 : eventType;
             if (type != eventType)
                 realm.SetProperty(evt, "type", JsValue.String(type));
@@ -266,6 +267,17 @@ internal sealed class EventDispatchBinding(IEventDispatchHost host)
 
     /// <summary>What <c>wheel</c> was called before it had a standard. Chromium has it still.</summary>
     internal const string LegacyWheelType = "mousewheel";
+
+    /// <summary>What an event of <paramref name="type"/> was called before it had a standard, if Chromium has that name still.</summary>
+    internal static string? LegacyTypeOf(string type) => type switch
+    {
+        "wheel" => LegacyWheelType,
+        "animationstart" => "webkitAnimationStart",
+        "animationiteration" => "webkitAnimationIteration",
+        "animationend" => "webkitAnimationEnd",
+        "transitionend" => "webkitTransitionEnd",
+        _ => null,
+    };
 
     /// <summary>Whether there is a listener or a handler for <paramref name="type"/> at <paramref name="node"/>, or at <paramref name="window"/> when that is null.</summary>
     private bool HasListenerFor(DomNode? node, JsValue window, string type) => node is null
