@@ -280,12 +280,14 @@ public class ShadowTreeStyleTests
             return [d.querySelector('p'), d.querySelector('i')].map(e => getComputedStyle(e).display).join(' ');
             """));
 
-    /// <summary>Out of any document a component is styled by its own sheets alone.</summary>
+    /// <summary>A component has no style before it is in the page, though its own sheets come with it.</summary>
     [Fact]
-    public void AComponentOutOfTheDocumentIsStyledByItself() =>
-        Assert.Equal("green blue", Run("<style>div { color: red }</style>", """
+    public void AComponentIsStyledInThePage() =>
+        Assert.Equal("[][] green blue", Run("<style>b { color: red }</style>", """
             const [h, r] = component('b { color: rgb(0, 128, 0) } :host { color: rgb(0, 0, 255) }', '<b>x</b>');
-            return c(r.querySelector('b')) + ' ' + c(h);
+            const b = r.querySelector('b'), before = '[' + c(b) + '][' + c(h) + ']';
+            document.body.append(h);
+            return before + ' ' + c(b) + ' ' + c(h);
             """));
 
     /// <summary>A slot has no box of its own, in a component or out of one, unless a rule gives it one.</summary>

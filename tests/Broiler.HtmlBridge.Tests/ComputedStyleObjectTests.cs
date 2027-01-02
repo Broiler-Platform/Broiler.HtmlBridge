@@ -8,6 +8,7 @@ namespace Broiler.HtmlBridge.Tests;
 /// <para>
 /// <b>It looks a property up when a script reads it, and installs all of them when it does anything else.</b> So most
 /// tests ask twice, an object that has only been read and one that has been listed before, and the two have to agree.
+/// That it answers with the style of the moment either way is the subject of <see cref="LiveComputedStyleTests"/>.
 /// </para>
 /// <para>
 /// Every expectation but those of <see cref="AChangeOfTheObject"/> was measured in Chromium 159 over the same page.

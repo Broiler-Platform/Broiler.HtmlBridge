@@ -139,7 +139,7 @@ public sealed partial class DomBridge
         docRoot.ParentNode is DomDocument document
             ? new StyleSourcesStamp(
                 SheetVersionOf(document),
-                BridgeRuntimeStateEpoch.Current,
+                BridgeRuntimeStateEpoch.CurrentOfSheets,
                 _styleSheetRuleEdits,
                 viewportWidth,
                 viewportHeight)
@@ -219,15 +219,17 @@ public sealed partial class DomBridge
     /// shared <see cref="CssStyleEngine"/>, scoped to the
     /// element's document root. The map is new, and the caller's to change.
     /// </summary>
-    private Dictionary<string, string> BuildComputedStyleMapViaEngine(DomElement element, string? pseudoElement)
-    {
-        var computed = GetSyncedScopedEngine(element).GetComputedStyle(element, pseudoElement: pseudoElement);
+    private Dictionary<string, string> BuildComputedStyleMapViaEngine(DomElement element, string? pseudoElement) =>
+        MapOf(GetSyncedScopedEngine(element).GetComputedStyle(element, pseudoElement: pseudoElement));
 
+    /// <summary>A new map of the properties of <paramref name="computed"/>.</summary>
+    private Dictionary<string, string> MapOf(CssComputedStyle computed)
+    {
         var map = new Dictionary<string, string>(_computedPropertyCount, StringComparer.OrdinalIgnoreCase);
         foreach (var pair in computed.Properties)
             map[pair.Key] = pair.Value;
 
-        // With room for the one that BuildComputedStyleObject adds.
+        // With room for one that LiveComputedStyle adds.
         _computedPropertyCount = map.Count + 1;
         return map;
     }
@@ -270,7 +272,7 @@ public sealed partial class DomBridge
         // write is deliberately conservative — a caller that only reads costs a rebuild, a caller
         // that writes can never go unnoticed. Read-only consumers on the geometry path call
         // InlineStyleForRead instead; see CurrentLayoutSnapshotKey.
-        BridgeRuntimeStateEpoch.Bump();
+        BridgeRuntimeStateEpoch.BumpForInlineStyle();
         return InlineStyleForRead(element);
     }
 

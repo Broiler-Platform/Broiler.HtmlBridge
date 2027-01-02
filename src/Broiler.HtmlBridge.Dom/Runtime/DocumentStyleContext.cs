@@ -320,7 +320,7 @@ internal sealed record StyleSheetCandidateSnapshot(ulong Version, List<DomElemen
 /// <summary>
 /// Everything a scope's sheets are read from. The document's <c>DomBridge.SheetVersionOf</c> covers
 /// its tree: which elements are sheets, their text, <c>media</c> and <c>href</c>, a <c>&lt;base&gt;</c>.
-/// <see cref="BridgeRuntimeStateEpoch"/> covers what the DOM does not record: a CSSOM edit, a sheet
+/// <see cref="BridgeRuntimeStateEpoch.CurrentOfSheets"/> covers what the DOM does not record: a CSSOM edit, a sheet
 /// disabled from script, a linked sheet's text arriving. The CSSOM edit count is the page's own record of
 /// the first, and the viewport is what each sheet's <c>media</c> is matched against.
 /// </summary>

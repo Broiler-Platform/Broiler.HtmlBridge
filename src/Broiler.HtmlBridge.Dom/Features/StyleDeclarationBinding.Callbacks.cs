@@ -284,13 +284,15 @@ internal static partial class StyleDeclarationBinding
         return JsValue.String(string.Empty);
     }
 
-    // -------- getComputedStyle (read-only, engine-produced map) --------
+    // -------- getComputedStyle (read-only, the style of the moment) --------
 
-    private static JsValue ComputedGetPropertyValue(Dictionary<string, string> computed, in JsCall call)
+    private static JsValue ComputedGetPropertyValue(Func<ComputedStyleValues> read, in JsCall call)
     {
         if (call.Length > 0)
         {
+            // An object as the name runs its own toString, which can change the style.
             var name = call.Realm.ToJsString(call[0]);
+            var computed = read().Properties;
             if (computed.TryGetValue(name, out var val))
                 return JsValue.String(CssPriority.Strip(val));
 
@@ -308,10 +310,11 @@ internal static partial class StyleDeclarationBinding
         return JsValue.String(string.Empty);
     }
 
-    private static JsValue ComputedItem(List<string> propertyNames, in JsCall call)
+    private static JsValue ComputedItem(Func<ComputedStyleValues> read, in JsCall call)
     {
         if (call.Length > 0 && int.TryParse(call.Realm.ToJsString(call[0]), out var index))
         {
+            var propertyNames = read().Names;
             if (index >= 0 && index < propertyNames.Count)
                 return JsValue.String(propertyNames[index]);
         }

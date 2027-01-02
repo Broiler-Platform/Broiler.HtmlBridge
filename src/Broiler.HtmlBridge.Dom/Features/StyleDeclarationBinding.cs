@@ -11,7 +11,7 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// (backed by the element's inline-style map), the writable rule declaration (<c>rule.style</c>, backed
 /// by a <see cref="RuleDeclarationStore"/> — the rule in its sheet for a style rule, a plain property map for
 /// the declaration blocks that are not written through) and the read-only <c>getComputedStyle</c> result
-/// (built from an engine-produced computed map). Each exposes cssText/setProperty/getPropertyValue/removeProperty/
+/// (over the computed style that the bridge has at the time). Each exposes cssText/setProperty/getPropertyValue/removeProperty/
 /// cssFloat/length/item/getPropertyPriority/parentRule plus camelCase↔kebab-case bracket access.
 /// <para>
 /// It is the cleanest kind of slice: pure CSSOM-IDL logic over an inline-style dictionary and the
@@ -19,7 +19,7 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// — like <see cref="ClassListBinding"/> — it is an <b>internal static class with no host contract</b>
 /// beyond <see cref="IInlineStyleHost"/>. The map <em>production</em> (the inline-style store, the
 /// engine cascade for computed style) and the invalidation side effects stay in the bridge: callers pass
-/// the computed map, an <c>onMutation</c> callback and (for inline declarations) an
+/// a way to read the computed style, an <c>onMutation</c> callback and (for inline declarations) an
 /// <c>onPositionAreaInvalidate</c> callback that clears the bridge-instance position-area memo, and the
 /// module reaches the shared inline-style store and the "set via JS" bookkeeping through
 /// <see cref="IInlineStyleHost"/> (<c>InlineStyle</c>, <c>MarkInlineStylePropSetByJs</c> and its
@@ -200,29 +200,25 @@ internal static partial class StyleDeclarationBinding
         return style;
     }
 
-    /// <summary>Builds the read-only <c>getComputedStyle</c> declaration from an engine-produced
-    /// <paramref name="computed"/> map (the bridge still produces the map). Was the object-construction
-    /// half of <c>DomBridge.BuildComputedStyleObject</c>.</summary>
-    /// <remarks>
-    /// The declaration is a snapshot, and <see cref="ComputedDeclaration"/> looks its properties up in the map,
-    /// so nothing may change that afterwards.
-    /// </remarks>
+    /// <summary>Builds the read-only <c>getComputedStyle</c> declaration, which asks <paramref name="read"/> for the style
+    /// each time that a script reads something of it (<see cref="ComputedDeclaration"/>). The bridge still produces the
+    /// style (<c>DomBridge.LiveComputedStyle</c>).</summary>
     internal static JsValue BuildComputedDeclaration(
-        IJsRealm realm, ProxyBuiltIns builtIns, Dictionary<string, string> computed) =>
-        new ComputedDeclaration(realm, builtIns, computed).Build();
+        IJsRealm realm, ProxyBuiltIns builtIns, Func<ComputedStyleValues> read) =>
+        new ComputedDeclaration(realm, builtIns, read).Build();
 
     /// <summary>Defines on <paramref name="obj"/> what a computed declaration has beside its properties.</summary>
-    private static void DefineComputedMembers(IJsRealm realm, JsValue obj, Dictionary<string, string> computed)
+    private static void DefineComputedMembers(IJsRealm realm, JsValue obj, Func<ComputedStyleValues> read)
     {
-        var propertyNames = computed.Keys.ToList();
-
         // getPropertyValue method (supports both kebab-case and camelCase lookups)
-        realm.DefineMethod(obj, "getPropertyValue", 1, (in call) => ComputedGetPropertyValue(computed, in call));
-        realm.DefineAccessor(obj, "length", (in _) => JsValue.Number(propertyNames.Count), null);
+        realm.DefineMethod(obj, "getPropertyValue", 1, (in call) => ComputedGetPropertyValue(read, in call));
+        realm.DefineAccessor(obj, "length", (in _) => JsValue.Number(read().Names.Count), null);
 
-        realm.DefineMethod(obj, "item", 1, (in call) => ComputedItem(propertyNames, in call));
+        realm.DefineMethod(obj, "item", 1, (in call) => ComputedItem(read, in call));
         realm.DefineMethod(obj, "getPropertyPriority", 1, (in _) => JsValue.String(string.Empty));
 
+        // The text of a computed style is always empty (CSSOM, and Chromium, measured).
+        realm.DefineAccessor(obj, "cssText", (in _) => JsValue.String(string.Empty), null);
         realm.DefineAccessor(obj, "parentRule", (in _) => JsValue.Null, null);
     }
 

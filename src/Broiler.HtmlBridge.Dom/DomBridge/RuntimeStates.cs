@@ -306,10 +306,16 @@ internal sealed class AnimationRuntimeState
 /// instead (<c>DomBridge.NoteRenderStateChange</c>), where it used to be caught only by the
 /// serialization that followed it.
 /// </para>
+/// <para>
+/// <b><see cref="CurrentOfSheets"/> is the same without the writes of inline styles</b>, for what is made of the style
+/// sheets (<see cref="StyleSourcesStamp"/>): no sheet depends on one. A script that wrote a style and read another, in turns,
+/// had the text of every sheet read again each time.
+/// </para>
 /// </remarks>
 internal static class BridgeRuntimeStateEpoch
 {
     private static long _value;
+    private static long _valueOfSheets;
 
     // How many render projections this thread is building, one inside another.
     [ThreadStatic]
@@ -317,7 +323,17 @@ internal static class BridgeRuntimeStateEpoch
 
     public static long Current => Interlocked.Read(ref _value);
 
+    public static long CurrentOfSheets => Interlocked.Read(ref _valueOfSheets);
+
     public static void Bump()
+    {
+        if (_projectionDepth == 0)
+            Interlocked.Increment(ref _valueOfSheets);
+        BumpForInlineStyle();
+    }
+
+    /// <summary>As <see cref="Bump"/>, for a write of an inline style.</summary>
+    public static void BumpForInlineStyle()
     {
         if (_projectionDepth == 0)
             Interlocked.Increment(ref _value);
