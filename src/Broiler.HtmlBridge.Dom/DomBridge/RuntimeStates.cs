@@ -41,11 +41,9 @@ internal sealed class InlineStyleRuntimeState
     // happened. It is per-bridge now, as the note at the end of this class records, and this comment used
     // to call it process-global in the present tense.)
     //
-    // The handlers are JSEAL handles. Every read and write of this map goes through
-    // DomBridge.GetInlineEventHandlers, and every caller of that is in three files: DomBridge/Events.cs
-    // compiles an on* attribute into it, DomBridge/Hosts.Window.cs fires from it, and
-    // DomBridge/Hosts.Window.cs reflects it as element.onclick. All three already
-    // held a handle on their own side and converted only at this map. EventListenerRegistration, above,
+    // The handlers are JSEAL handles. DomBridge/Events.cs compiles an on* attribute into this map, and
+    // DomBridge/Hosts.Window.cs fires from it and reflects it as element.onclick, both through
+    // DomBridge.InlineEventHandlerOf, which may refuse one at its first use. EventListenerRegistration, above,
     // is a different declaration in the same file; this map's type never depended on it.
     public Dictionary<string, JsValue> InlineEventHandlers { get; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -54,6 +52,12 @@ internal sealed class InlineStyleRuntimeState
     /// a listener would have been (<c>EventListenerBinding.IsPassiveByDefault</c>).
     /// </summary>
     public HashSet<string>? PassiveEventHandlers { get; set; }
+
+    /// <summary>
+    /// The text of each handler above that an <c>on…</c> attribute gave and nothing has used yet, by its event, or null for
+    /// none: its first use judges it again (<c>DomBridge.InlineEventHandlerOf</c>).
+    /// </summary>
+    public Dictionary<string, string>? UnusedEventHandlers { get; set; }
 
     /// <summary>
     /// Inline-style property names last written through the JS <c>element.style</c> /

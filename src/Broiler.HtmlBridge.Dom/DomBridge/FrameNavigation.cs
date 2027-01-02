@@ -46,8 +46,8 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// Where a frame was navigated to, by which document's script, with what body when it was a <c>post</c>,
-    /// and with what document when a <c>javascript:</c> URL's script answered one (<see cref="Html"/>) -- which is
-    /// bound by the policies of the document it replaced (<see cref="Policies"/>).
+    /// and with what document when a <c>javascript:</c> URL's script answered one (<see cref="Html"/>). <see cref="Policies"/>
+    /// bind that one, or one without a response of its own: those of the document it replaced, or of the initiator's.
     /// </summary>
     private sealed record FrameNavigationTarget(
         string Url, DocumentRequestContext Initiator, FrameRequestBody? Body = null, string? Html = null,
@@ -96,7 +96,7 @@ public sealed partial class DomBridge
     private string? FrameNavigationDocument(DomElement container) =>
         _frameNavigations.TryGetValue(container, out var navigation) ? navigation.Html : null;
 
-    /// <summary>The policies of the document a <c>javascript:</c> URL's string replaced in <paramref name="container"/>'s frame.</summary>
+    /// <summary>The policies that what <paramref name="container"/>'s frame was navigated to inherits (<see cref="FrameNavigationTarget.Policies"/>).</summary>
     private Scripting.ContentSecurityPolicySet? FrameNavigationPolicies(DomElement container) =>
         _frameNavigations.TryGetValue(container, out var navigation) ? navigation.Policies : null;
 
@@ -180,6 +180,13 @@ public sealed partial class DomBridge
         {
             _frameSelfReloads.Remove(container);
         }
+
+        // A document without a response has the policies of the one whose script sent the frame there, which may be the
+        // frame's own (Chromium, measured). A reload shows the same document again, with those it had.
+        if (request.Kind == NavigationKind.Reload)
+            policies = FrameNavigationPolicies(container);
+        else if (history is null)
+            policies ??= PoliciesOf(CurrentScriptDomDocument());
 
         var target = new FrameNavigationTarget(url, CurrentScriptDocumentContext(), body, html, handling, policies);
         _pendingFrameNavigations[container] = target;

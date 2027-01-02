@@ -50,8 +50,8 @@ public sealed partial class DomBridge
     // Contexts whose document is sandboxed without allow-scripts, and so runs none; nor do the frames in it.
     private readonly HashSet<DocumentRequestContext> _scriptlessDocumentContexts = new(ReferenceEqualityComparer.Instance);
 
-    // Frame document → the Content-Security-Policies its scripts were checked against when it loaded,
-    // for the module scripts it asks for later (a classic script's import()).
+    // Frame document → the Content-Security-Policies that bind it: for its scripts, the module scripts it
+    // asks for later (a classic script's import()), and the event handlers in its attributes.
     private readonly Dictionary<DomDocument, Scripting.ContentSecurityPolicySet> _frameScriptPolicies = [];
 
     private static readonly Uri AboutBlank = new("about:blank");
@@ -216,21 +216,12 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// The document of the frame <paramref name="container"/> holds, as its module scripts are requested
-    /// for: its request context, the policies its scripts were checked against when it loaded, and its
-    /// base URL.
+    /// for: its request context, the policies that bind it (<see cref="PoliciesOf"/>), and its base URL.
     /// </summary>
-    /// <remarks>
-    /// A frame document whose policies were never recorded (it had no script of its own to extract) is
-    /// held to the page's, which is what it inherits when it has a local scheme and the stricter answer
-    /// otherwise.
-    /// </remarks>
     private Scripting.ModuleClient FrameModuleClient(DomElement container)
     {
         var frameDocument = GetContentDocument(container);
-        var policies = frameDocument is not null && _frameScriptPolicies.TryGetValue(frameDocument, out var recorded)
-            ? recorded
-            : new Scripting.ContentSecurityPolicySet(Csp);
-        return new Scripting.ModuleClient(FrameDocumentContext(container), policies, BaseUrlOf((DomNode?)frameDocument ?? container));
+        return new Scripting.ModuleClient(FrameDocumentContext(container), PoliciesOf(frameDocument), BaseUrlOf((DomNode?)frameDocument ?? container));
     }
 
     /// <summary>
@@ -246,10 +237,7 @@ public sealed partial class DomBridge
         if (!_frameDocumentContexts.TryGetValue(responsible, out var context))
             return false;
 
-        var policies = _frameScriptPolicies.TryGetValue(responsible, out var recorded)
-            ? recorded
-            : new Scripting.ContentSecurityPolicySet(Csp);
-        client = new Scripting.ModuleClient(context, policies, BaseUrlOf(responsible));
+        client = new Scripting.ModuleClient(context, PoliciesOf(responsible), BaseUrlOf(responsible));
         return true;
     }
 
@@ -270,8 +258,21 @@ public sealed partial class DomBridge
     }
 
     /// <summary>
-    /// Records the Content-Security-Policies a frame document's scripts are checked against: what its
-    /// response delivered or it inherited, and what its own markup declares.
+    /// The Content-Security-Policies that bind <paramref name="document"/>: the page's own, those recorded of a frame's, or
+    /// for a document that a script made those of the one it goes by (<see cref="ResponsibleDocumentOf"/>).
+    /// </summary>
+    /// <remarks>
+    /// A frame's document that has none recorded is held to the page's. That is one which has not been loaded, or is gone:
+    /// each that loads has them recorded before anything can reach it, those without a script too.
+    /// </remarks>
+    private Scripting.ContentSecurityPolicySet PoliciesOf(DomDocument? document) =>
+        document is not null && _frameScriptPolicies.TryGetValue(ResponsibleDocumentOf(document), out var recorded)
+            ? recorded
+            : new Scripting.ContentSecurityPolicySet(Csp);
+
+    /// <summary>
+    /// Records the Content-Security-Policies that bind a frame document: what its response delivered or it
+    /// inherited, and what its own markup declares.
     /// </summary>
     private void SetFrameScriptPolicies(DomDocument frameDocument, Scripting.ContentSecurityPolicySet policies) =>
         _frameScriptPolicies[frameDocument] = policies;

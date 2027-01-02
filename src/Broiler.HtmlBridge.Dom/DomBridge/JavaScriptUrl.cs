@@ -65,12 +65,7 @@ public sealed partial class DomBridge
             if (_realm is null || frame is not null && (!frame.IsConnected || !ReferenceEquals(GetContentDocument(frame), document)))
                 return;
 
-            var allowed = frame is null
-                ? Csp is null || Csp.AllowsInlineScript()
-                : document is not null && _frameScriptPolicies.TryGetValue(document, out var policies)
-                    ? policies.AllowsInlineScript()
-                    : Csp is null || Csp.AllowsInlineScript();
-            if (!allowed)
+            if (!PoliciesOf(document).AllowsInlineScript())
             {
                 RenderLogger.LogDebug(LogCategory.JavaScript, "DomBridge.javascript-url",
                     "A javascript: URL is not run: the document's Content-Security-Policy does not allow inline script");
@@ -126,10 +121,7 @@ public sealed partial class DomBridge
         }
 
         var url = _browsingContexts.TryGetLocation(frame, out var location) ? location : "about:blank";
-        var policies = GetContentDocument(frame) is { } replaced && _frameScriptPolicies.TryGetValue(replaced, out var recorded)
-            ? recorded
-            : new Scripting.ContentSecurityPolicySet(Csp);
-        RequestFrameNavigation(frame, new NavigationRequest(url, NavigationKind.Replace), html: html, policies: policies);
+        RequestFrameNavigation(frame, new NavigationRequest(url, NavigationKind.Replace), html: html, policies: PoliciesOf(GetContentDocument(frame)));
     }
 
     private static string ScriptOf(string url)

@@ -871,9 +871,7 @@ public sealed partial class DomBridge : IEventDispatchHost
     // writers (CompileInlineEventAttribute, and the reflector's setter through its one caller) store
     // only a handle that has answered IsFunction.
     JsValue IEventDispatchHost.InlineEventHandler(DomNode node, string eventType) =>
-        GetInlineEventHandlers(node).TryGetValue(eventType, out var handler) && handler.IsFunction
-            ? handler
-            : JsValue.Missing;
+        InlineEventHandlerOf(node, eventType) is { IsFunction: true } handler ? handler : JsValue.Missing;
 
     bool IEventDispatchHost.IsInlineEventHandlerPassive(DomNode node, string eventType) =>
         InlineStyleStateFor(node).PassiveEventHandlers?.Contains(eventType) == true;
@@ -967,9 +965,7 @@ public sealed partial class DomBridge : Dom.Features.IEventHandlerReflectorHost
         // wrapped, and the two attribute-write paths in Features/AttributesBinding.cs. So the object
         // test is what turns nothing stored into the IDL attribute's null, and the stored handle is
         // returned as it is.
-        return GetInlineEventHandlers(node).TryGetValue(eventName, out var handler) && handler.IsObject
-            ? handler
-            : JsValue.Null;
+        return InlineEventHandlerOf(node, eventName) is { IsObject: true } handler ? handler : JsValue.Null;
     }
 
     void Dom.Features.IEventHandlerReflectorHost.SetInlineEventHandler(DomNode node, string eventName, JsValue handler)
