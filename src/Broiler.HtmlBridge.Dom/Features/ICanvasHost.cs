@@ -30,8 +30,14 @@ internal interface ICanvasHost
     /// </summary>
     JsValue Window { get; }
 
-    /// <summary>Decoded pixels and their origin-clean flag; null pixels mean an image still loading.</summary>
+    /// <summary>
+    /// Decoded pixels and their origin-clean flag; null pixels mean an image still loading, or a canvas that has none yet.
+    /// </summary>
     CanvasImageSource ImageSource(JsValue value);
 }
 
-internal readonly record struct CanvasImageSource(Broiler.Graphics.Imaging.BBitmap? Bitmap, bool OriginClean);
+/// <param name="Bitmap">The pixels, if there are any.</param>
+/// <param name="OriginClean">Whether a script may read a canvas that they are drawn on.</param>
+/// <param name="CanvasSize">The size of the canvas it is; null for an image.</param>
+internal readonly record struct CanvasImageSource(
+    Broiler.Graphics.Imaging.BBitmap? Bitmap, bool OriginClean, (int Width, int Height)? CanvasSize = null);

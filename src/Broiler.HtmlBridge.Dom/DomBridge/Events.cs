@@ -174,9 +174,9 @@ public sealed partial class DomBridge
     {
         foreach (var eventName in InlineEventAttributeNames)
         {
-            // The window's handler, which the attach compiles once (InstallWindowReflectingBodyHandlers):
-            // the element's map is not where it is kept, so compiling it here would replace whatever the
-            // page has since set on the window.
+            // The window's handler, which is compiled once, when the page is attached (InstallWindowReflectingBodyHandlers)
+            // or a frame's document gets to its body (InstallFrameBodyLoadHandler): the element's map is not where it is
+            // kept, so compiling it here would replace whatever a script has since set on the window.
             if (IsWindowReflectingBodyHandler(element, eventName))
                 continue;
 
@@ -264,7 +264,7 @@ public sealed partial class DomBridge
             var fn = NewHandler(
                 realm, code, $"(function(event) {{ {svgEventAlias}{code}\n}})", LabelOf(element.OwnerDocument, "inline-event-handler"));
             if (fn.IsFunction && windowsHandler)
-                SetPageWindowHandler("on" + eventName, fn);
+                SetWindowReflectedHandler(element, eventName, fn);
             else if (fn.IsFunction)
             {
                 SetInlineEventHandler(element, eventName, fn, passive: false);
@@ -418,24 +418,53 @@ public sealed partial class DomBridge
 
     /// <summary>
     /// Whether <paramref name="node"/>'s <c>on<paramref name="eventName"/></c> is the window's: a body
-    /// element of the page's document reflects the window's <c>onscroll</c> (HTML, "determining the target
-    /// of an event handler"), as content attribute and as property.
+    /// element of the page's document reflects the window's <c>onscroll</c>, and one of a frame's document that
+    /// window's <c>onload</c> (HTML, "determining the target of an event handler"), as content attribute and as property.
     /// </summary>
     /// <remarks>
     /// A viewport scroll is fired at the document and bubbles to the window, so it never reaches the body,
     /// and <c>&lt;body onscroll&gt;</c> compiled as the body's own handler never ran. Measured in Chromium:
     /// the attribute, <c>document.body.onscroll</c> and the same on a body a script created all set
     /// <c>window.onscroll</c>, and each reads it back. Only <c>onscroll</c> is taken here, the handler a
-    /// viewport scroll needs; the set's other members stay the body's own, and <c>&lt;body onload&gt;</c>
-    /// has the load sequence's path. A body in another document -- a template's, or a parsed one -- keeps
-    /// its own too.
+    /// viewport scroll needs; the set's other members stay the body's own, and the page's <c>&lt;body onload&gt;</c>
+    /// has the load sequence's path. Of a frame's it is <c>onload</c> alone, which goes to the frame's window and
+    /// never to its body (DomBridge/FrameLoad.cs). A body in another document -- a template's, or a parsed one --
+    /// keeps its own too.
     /// </remarks>
     private bool IsWindowReflectingBodyHandler(DomNode node, string eventName) =>
-        string.Equals(eventName, "scroll", StringComparison.Ordinal) &&
+        eventName is "scroll" or "load" &&
         node is DomElement element &&
         string.Equals(element.TagName, "body", StringComparison.OrdinalIgnoreCase) &&
         IsHtmlNamespace(element) &&
-        ReferenceEquals(element.OwnerDocument, _document);
+        (eventName == "scroll"
+            ? ReferenceEquals(element.OwnerDocument, _document)
+            : GetFrameForContentDocument(element.OwnerDocument) is not null);
+
+    /// <summary>The window's handler that <paramref name="body"/> reflects (<see cref="IsWindowReflectingBodyHandler"/>), or <c>null</c>.</summary>
+    private JsValue WindowReflectedHandler(DomNode body, string eventName)
+    {
+        if (GetFrameForContentDocument(body.OwnerDocument) is not { } frame)
+            return PageWindowHandler("on" + eventName);
+
+        return _browsingContexts.TryGetSubWindow(frame, out var window) ? FrameWindowHandler(window, "on" + eventName) : JsValue.Null;
+    }
+
+    /// <summary>Sets the window's handler that <paramref name="body"/> reflects; anything but an object clears it.</summary>
+    private void SetWindowReflectedHandler(DomNode body, string eventName, JsValue handler)
+    {
+        if (GetFrameForContentDocument(body.OwnerDocument) is not { } frame)
+        {
+            SetPageWindowHandler("on" + eventName, handler);
+            return;
+        }
+
+        var window = _subWindows.GetOrCreate(frame);
+        SetFrameWindowHandler(window, "on" + eventName, handler);
+
+        // One that is set after this is after the listeners there are by then.
+        if (!handler.IsObject && _eventTargets.TryGetTargetListeners(window, out var byType) && byType.TryGetValue(eventName, out var listeners))
+            listeners.RemoveAll(static registration => registration.IsHandlerPlace);
+    }
 
     /// <summary>
     /// Compiles the page's <c>&lt;body onscroll&gt;</c> into the window's handler, once, when the page is
