@@ -348,22 +348,22 @@ public sealed partial class DomBridge
         var executeHtmlScripts = false;
         string? htmlToExecute = null;
 
-        // An XML document's scripts, if it is one, and every policy they are checked against.
+        // An XML document's scripts, if it is one.
         IReadOnlyList<string>? xmlScripts = null;
-        ContentSecurityPolicySet xmlPolicies = default;
 
-        // The policy this frame is bound by IN ADDITION to any it declares in its own markup.
+        // Every policy this document is bound by: those it did not write, and ALONGSIDE them -- never
+        // instead of one -- any it declares in its own markup.
         //
         // A document with a local scheme -- about:srcdoc, about:blank, data:, blob: -- has no
-        // response of its own to carry a policy, so it INHERITS ITS EMBEDDER'S, which is this
-        // bridge's own Csp. A document fetched over the network does not inherit; it is bound by
-        // what its own response delivered, which TryFetchSubResource now answers alongside the
-        // content. Either way this is a policy the document did not write, enforced ALONGSIDE any
-        // it did -- never instead of one.
-        ContentSecurityPolicy? deliveredPolicy = null;
-
-        // A javascript: URL's document has neither: it is bound by every policy of the document it replaced.
-        ContentSecurityPolicySet? inheritedPolicies = null;
+        // response of its own to carry a policy, so it INHERITS ITS EMBEDDER'S: all that bind the document
+        // around the frame, which is the page or a frame's in turn. A document fetched over the network
+        // does not inherit; it is bound by what its own response delivered, which TryFetchSubResource
+        // answers alongside the content. A javascript: URL's document has neither: it is bound by every
+        // policy of the document it replaced.
+        //
+        // Null for a document that was linked already, which keeps what it was given, and for one that is
+        // left empty: the embedder's.
+        ContentSecurityPolicySet? policies = null;
 
         // The frame document's request context (Network.cs): from the container document's, the URL
         // the document actually came from, and the container's sandbox attribute. Recorded against the
@@ -376,6 +376,8 @@ public sealed partial class DomBridge
         DomDocument? docRoot = GetContentDocument(containerElement);
         if (docRoot == null)
         {
+            var embedderPolicies = PoliciesOf(GetOwningDocument(containerElement));
+
             // A frame its location navigated loads that URL, in place of its src or srcdoc, which a
             // navigation leaves as they were.
             var navigated = TryGetFrameNavigation(containerElement, out var navigatedUrl);
@@ -393,7 +395,8 @@ public sealed partial class DomBridge
                 // none for a network one, which let a frame's javascript: URL shed the policy its document
                 // had been delivered. And at any URL but a network one it took the origin, the storage and the
                 // base URL of the document around the frame: a data: frame's, which has an opaque origin.
-                inheritedPolicies = FrameNavigationPolicies(containerElement) ?? new ContentSecurityPolicySet(Csp);
+                policies = ContentSecurityPolicySet.Inheriting(
+                    FrameNavigationPolicies(containerElement) ?? embedderPolicies, ContentSecurityPolicy.FromHtml(replacement));
                 SetFrameUrl(containerElement, navigatedUrl);
                 docRoot = BuildSubDocumentFromHtml(replacement, containerElement);
                 frameContext = CreateFrameDocumentContext(containerElement, navigatedUrl);
@@ -406,7 +409,7 @@ public sealed partial class DomBridge
                 string.Equals(containerElement.TagName, "iframe", StringComparison.OrdinalIgnoreCase) &&
                 TryGetAttribute(containerElement, "srcdoc", out var srcDoc))
             {
-                deliveredPolicy = Csp;
+                policies = ContentSecurityPolicySet.Inheriting(embedderPolicies, ContentSecurityPolicy.FromHtml(srcDoc));
                 SetFrameUrl(containerElement, navigated ? navigatedUrl : "about:srcdoc");
                 docRoot = BuildSubDocumentFromHtml(srcDoc, containerElement);
                 // A srcdoc document is its creator's: its cookie URL and origin are the container
@@ -422,9 +425,6 @@ public sealed partial class DomBridge
                 var containerBaseUrl = BaseUrlOf(containerElement);
                 var resolvedUrl = ResolveSubResourceUrl(resourceUrl, containerBaseUrl);
                 SetFrameUrl(containerElement, resolvedUrl);
-
-                var localScheme = IsLocalSchemeSubResource(resourceUrl);
-                deliveredPolicy = localScheme ? Csp : null;
 
                 var (fetchedContent, contentType, responsePolicy, documentUrl) =
                     TryFetchSubResource(resourceUrl, containerBaseUrl, containerElement,
@@ -448,15 +448,15 @@ public sealed partial class DomBridge
 
                 // A network document does not inherit, and is bound by what its response delivered.
                 // A local-scheme one has no response, so a policy from one would be a contradiction.
-                if (!localScheme)
-                    deliveredPolicy = responsePolicy;
+                var notItsOwn = IsLocalSchemeSubResource(resourceUrl) ? embedderPolicies : new ContentSecurityPolicySet(responsePolicy);
+                policies = notItsOwn;
 
                 if (!string.IsNullOrEmpty(fetchedContent) &&
                     IsXmlContentType(contentType))
                 {
                     // XML/SVG/XHTML content → parse with XML parser
                     docRoot = BuildSubDocumentFromXml(fetchedContent, contentType, containerElement, out xmlScripts, out var declaredPolicy);
-                    xmlPolicies = new ContentSecurityPolicySet(deliveredPolicy, declaredPolicy);
+                    policies = ContentSecurityPolicySet.Inheriting(notItsOwn, declaredPolicy);
                 }
                 else if (!string.IsNullOrEmpty(fetchedContent) &&
                     (contentType.Contains("html", StringComparison.OrdinalIgnoreCase) ||
@@ -464,6 +464,7 @@ public sealed partial class DomBridge
                 {
                     // HTML content → parse with HTML parser
                     docRoot = BuildSubDocumentFromHtml(fetchedContent, containerElement);
+                    policies = ContentSecurityPolicySet.Inheriting(notItsOwn, ContentSecurityPolicy.FromHtml(fetchedContent));
                     htmlToExecute = fetchedContent;
                     executeHtmlScripts = true;
                 }
@@ -496,6 +497,7 @@ public sealed partial class DomBridge
             {
                 SetFrameUrl(containerElement, "about:blank");
                 frameContext = CreateFrameDocumentContext(containerElement, documentUrl: null);
+                policies = null;
             }
         }
 
@@ -503,6 +505,9 @@ public sealed partial class DomBridge
         // context it was given then, or is its creator's initial about:blank document.
         if (frameContext is not null || !_frameDocumentContexts.ContainsKey(docRoot))
             SetFrameDocumentContext(docRoot, frameContext ?? CreateFrameDocumentContext(containerElement, documentUrl: null));
+
+        // Before anything has a wrapper made of its elements, which compiles their event handlers.
+        SetFrameScriptPolicies(docRoot, RunsNoScript(docRoot) ? NoScripts : policies ?? PoliciesOf(docRoot));
 
         // Its scripts run with the document loading, and it loads once they have (DomBridge/FrameLoad.cs);
         // the element its URL names is its :target from the start (DomBridge/ElementStates.cs).
@@ -516,12 +521,13 @@ public sealed partial class DomBridge
         // at each access, so a document the frame has since replaced is cookie-averse.
         DefineDocumentCookie(doc, () => _frameDocumentContexts.TryGetValue(docRoot, out var context) ? context : null);
         _browsingContexts.SetSubDocument(containerElement, doc);
-        if (RunsNoScript(docRoot))
-            SetFrameScriptPolicies(docRoot, NoScripts);
-        else if (executeHtmlScripts && !string.IsNullOrEmpty(htmlToExecute))
-            ExecuteSubDocumentScripts(containerElement, htmlToExecute, deliveredPolicy, inheritedPolicies);
-        else if (xmlScripts is not null)
-            ExecuteXmlSubDocumentScripts(containerElement, xmlScripts, xmlPolicies);
+        if (!RunsNoScript(docRoot))
+        {
+            if (executeHtmlScripts && !string.IsNullOrEmpty(htmlToExecute))
+                ExecuteSubDocumentScripts(containerElement, htmlToExecute);
+            else if (xmlScripts is not null)
+                ExecuteXmlSubDocumentScripts(containerElement, xmlScripts);
+        }
 
         CompleteFrameDocumentLoad(containerElement, docRoot);
         return doc;
@@ -563,29 +569,15 @@ public sealed partial class DomBridge
         return policy;
     }
 
-    /// <param name="deliveredPolicy">
-    /// A Content-Security-Policy this frame is bound by that its own markup did not declare: the
-    /// embedder's, when the frame has a local scheme and inherits it, or the one its response
-    /// header carried. It is enforced ALONGSIDE any policy the frame's markup declares, so a
-    /// permissive <c>&lt;meta&gt;</c> inside a <c>srcdoc</c> cannot widen what the page allowed.
-    /// </param>
-    /// <param name="inheritedPolicies">
-    /// For a <c>javascript:</c> URL's document, the policies of the document it replaced, which it is bound
-    /// by in place of a delivered one, besides any its markup declares.
-    /// </param>
-    private void ExecuteSubDocumentScripts(
-        DomElement containerElement,
-        string html,
-        ContentSecurityPolicy? deliveredPolicy = null,
-        ContentSecurityPolicySet? inheritedPolicies = null)
+    /// <summary>Runs the scripts of a frame's document, <paramref name="html"/>, that its policies admit (<see cref="PoliciesOf"/>).</summary>
+    private void ExecuteSubDocumentScripts(DomElement containerElement, string html)
     {
         if (_realm is null || string.IsNullOrWhiteSpace(html))
             return;
 
         // The scripts below are CLASSIC SCRIPTS -- a sub-document's script elements -- so they go
         // through IJsSource.EvaluateClassicScript. Their script-src decision was already taken, by
-        // ScriptExtractionService against the policy set it builds: the deliveredPolicy argument,
-        // when there is one, and the first policy the frame's own markup declares.
+        // ScriptExtractionService against the policies the document was given when it was made.
         //
         // 'unsafe-eval' does not govern a script element, and a realm narrowed by a policy that
         // forbids evaluation must still run these -- which is what the classic member exists to
@@ -593,21 +585,12 @@ public sealed partial class DomBridge
         if (GetContentDocument(containerElement) is not { } frameDocument)
             return;
 
-        var declaredPolicy = ContentSecurityPolicy.FromHtml(html);
-        var policies = inheritedPolicies is { } inherited
-            ? ContentSecurityPolicySet.Inheriting(inherited, declaredPolicy)
-            : new ContentSecurityPolicySet(deliveredPolicy, declaredPolicy);
-
         // The frame's scripts are fetched as the frame document's, through the profile transport when
         // the bridge has one: from where its base URL puts them, and checked with the document's own URL
         // as 'self', which its <base> does not move.
         var frameContext = FrameDocumentContext(containerElement);
         var extraction = ScriptExtractionService.ExtractAll(
-            html, frameContext.DocumentUrl.AbsoluteUri, BaseUrlOf(frameDocument), policies, ScriptFetchFor(frameContext));
-
-        // The same policy set ExtractAll checked the frame's scripts against, kept for the modules the
-        // frame asks for once they run: its module roots' imports and its classic scripts' import().
-        SetFrameScriptPolicies(frameDocument, policies);
+            html, frameContext.DocumentUrl.AbsoluteUri, BaseUrlOf(frameDocument), PoliciesOf(frameDocument), ScriptFetchFor(frameContext));
         if (extraction.Scripts.Count == 0 &&
             extraction.AsyncScripts.Count == 0 &&
             extraction.DeferredScripts.Count == 0 &&

@@ -233,12 +233,17 @@ public sealed partial class DomBridge
         var eventName = AsciiToLower(attrName[2..]);
         var windowsHandler = IsWindowReflectingBodyHandler(element, eventName);
         if (!IsEventHandlerName(eventName)) return;
-        if (!AllowsInlineEventHandler(element, windowsHandler, code) || RunsNoScript(element))
+        if (RunsNoScript(element))
         {
             if (!windowsHandler)
                 GetInlineEventHandlers(element).Remove(eventName);
             return;
         }
+
+        // The policies are those of the document the element is in, a frame's or the page's. One that they refuse leaves
+        // the handler there was, as in Chromium (measured): the attribute's before it, or what a script had set.
+        if (!PoliciesOf(GetOwningDocument(element)).AllowsInlineEventHandler(code))
+            return;
 
         try
         {
@@ -365,19 +370,6 @@ public sealed partial class DomBridge
             (state.PassiveEventHandlers ??= new(StringComparer.OrdinalIgnoreCase)).Add(eventName);
         else
             state.PassiveEventHandlers?.Remove(eventName);
-    }
-
-    /// <summary>
-    /// Whether the policies that bind <paramref name="element"/> admit <paramref name="code"/> as its handler. What is
-    /// the handler of a frame's window goes by all that its document is bound by, as the scripts there do; any other
-    /// goes by the page's policy.
-    /// </summary>
-    private bool AllowsInlineEventHandler(DomElement element, bool windowsHandler, string code)
-    {
-        if (windowsHandler && element.OwnerDocument is { } document && _frameScriptPolicies.TryGetValue(document, out var policies))
-            return policies.Policies.All(policy => policy.AllowsInlineEventHandler(code));
-
-        return Csp is null || Csp.AllowsInlineEventHandler(code);
     }
 
     /// <summary>
