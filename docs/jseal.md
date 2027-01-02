@@ -243,7 +243,9 @@ leaves to run after the document's bridge is torn down is not guaranteed the ref
 [capabilities](#capabilities)). Whichever engine loads them, `ModuleSourceReader` reads each under the
 policy of the document that asks for it, with `AllowsExternalScript` (`script-src-elem`, then
 `script-src`, then `default-src`). On Broiler.JS a page without module roots runs in a plain context,
-where `import()` rejects. Separating the members is what
+where `import()` rejects. `BridgeModuleContext` reads only what it compiles itself, so a page there loads
+no module as text (`with { type: 'text' }`), and none into a `ShadowRealm`: neither says which document
+asks, and a cross-site frame got the page's modules, fetched with the page's cookies. Separating the members is what
 lets an engine declare each on its own: `HostScriptSource` can be met by compiling the bridge's own
 JavaScript when the engine is built, `ClassicScriptSource` needs a compiler over text nobody saw
 then, and `GuestEval` is a permission a realm may be built without.

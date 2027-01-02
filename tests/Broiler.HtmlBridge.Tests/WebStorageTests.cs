@@ -167,6 +167,23 @@ public class WebStorageTests
     }
 
     [Fact]
+    public void ACopyOfAnAreaHasItsItems()
+    {
+        // What a page does to save its area or to send it. On Broiler.JS each of these was empty: an engine
+        // that copies an object's own property storage finds none of the items there.
+        Assert.Equal(
+            """{"alpha":"1","beta":"2"} {"alpha":"1","beta":"2"} {"beta":"2"}""",
+            PageProbe.RunAgainst(PageHtml, PageUrl, """
+                (function () {
+                  localStorage.setItem('alpha', '1');
+                  localStorage.beta = '2';
+                  var { alpha, ...rest } = localStorage;
+                  return [localStorage, { ...localStorage }, rest].map(function (copy) { return JSON.stringify(copy); }).join(' ');
+                })()
+                """, decode: true));
+    }
+
+    [Fact]
     public void AKeyNamedLikeAnInterfaceMemberDoesNotCostThePageTheMember()
     {
         // Storage has no [LegacyOverrideBuiltIns], so a key colliding with a member is stored and

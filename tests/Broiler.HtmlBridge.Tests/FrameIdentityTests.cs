@@ -320,12 +320,16 @@ public class FrameIdentityTests
     [InlineData("a custom element's callback", "var C = class extends HTMLElement {}; C.prototype.connectedCallback = eval.bind(null, CODE); customElements.define('x-2', C); document.body.append(document.createElement('x-2'));")]
     [InlineData("a promise's method", "window.addEventListener('load', Promise.prototype.then.bind(Promise.resolve(CODE), eval));")]
     [InlineData("a function of another kind", "window.addEventListener('load', Reflect.apply.bind(null, eval, null, [CODE]));")]
+    [InlineData("a ShadowRealm's importValue", "new ShadowRealm().importValue(PRIVATE, 'secret').then(give, function () {});")]
+    [InlineData("an import() in a ShadowRealm", "new ShadowRealm().evaluate('(u, give) => { import(u).then(m => { give(m.secret); }, () => {}); }')(PRIVATE, give);")]
+    [InlineData("a reaction in a ShadowRealm", "new ShadowRealm().evaluate('(u, give) => { Promise.resolve(u).then(v => import(v)).then(m => { give(m.secret); }, () => {}); }')(PRIVATE, give);")]
+    [InlineData("a ShadowRealm in a ShadowRealm", "new ShadowRealm().evaluate('(u, give) => { new ShadowRealm().importValue(u, `secret`).then(give, () => {}); }')(PRIVATE, give);")]
     public void ACrossSiteFrameDoesNotImportAsThePage(string way, string script)
     {
         using var site = CrossSiteSetup();
         var (server, profile) = (site.Server, site.Profile);
         var code = $"import('{server.LocalhostUrl("/private.js")}').then(function (m) {{ fetch('/stolen?' + m.secret); }}, function () {{}})";
-        server.Map("/frames/f", new Reply(Body: $"<html><body><script>const CODE = {System.Text.Json.JsonSerializer.Serialize(code)}; {script}</script></body></html>"))
+        server.Map("/frames/f", new Reply(Body: $"<html><body><script>const CODE = {System.Text.Json.JsonSerializer.Serialize(code)}, PRIVATE = '{server.LocalhostUrl("/private.js")}', give = function (s) {{ fetch('/stolen?' + s); }}; {script}</script></body></html>"))
             .Map("/code", new Reply(ContentType: "text/plain", Body: code))
             .Map("/stolen", new Reply(ContentType: "text/plain", Body: "x"))
             .Map("/private.js", new Reply(ContentType: Script, Body: "export const secret = 'of-the-page';"));
@@ -342,6 +346,38 @@ public class FrameIdentityTests
         Settle(session);
 
         Assert.True(server.RequestsFor("/stolen").Length == 0, $"{way} gave the frame the page's module");
+        Assert.All(server.RequestsFor("/private.js").Skip(1), request => Assert.Null(request.Cookie));
+    }
+
+    /// <summary>
+    /// A module the page has loaded is not fetched again, with the page's cookies, for a cross-site frame that asks for it in a
+    /// way that has a module map, or an entry in one, of its own.
+    /// </summary>
+    [Theory]
+    [InlineData("as text", "import(PRIVATE, { with: { type: 'text' } }).then(function (m) { give(m.default); }, refused);")]
+    [InlineData("as bytes", "import(PRIVATE, { with: { type: 'bytes' } }).then(function (m) { give(m.default.length); }, refused);")]
+    [InlineData("in a ShadowRealm", "new ShadowRealm().importValue(PRIVATE, 'secret').then(give, refused);")]
+    [InlineData("in a ShadowRealm's script", "new ShadowRealm().evaluate('(u, give, refused) => { import(u).then(m => { give(m.secret); }, () => { refused(); }); }')(PRIVATE, give, refused);")]
+    public void WhatThePageHasLoadedIsNotFetchedAgainForACrossSiteFrame(string way, string script)
+    {
+        using var site = CrossSiteSetup();
+        var (server, profile) = (site.Server, site.Profile);
+        var text = new Reply(ContentType: "text/plain", Body: "x");
+        server.Map("/frames/f", new Reply(Body:
+                $"<html><body><script>const PRIVATE = '{server.LocalhostUrl("/private.js")}', give = function (s) {{ fetch('/stolen?' + s); }}, refused = function () {{ fetch('/refused'); }};" +
+                $"try {{ {script} }} catch (e) {{ refused(); }}</script></body></html>"))
+            .Map("/stolen", text).Map("/refused", text)
+            .Map("/private.js", new Reply(ContentType: Script, Body: "export const secret = 'of-the-page';"));
+
+        var pageUrl = server.LocalhostUrl("/page");
+        var html = "<!DOCTYPE html><html><body><div id=\"out\"></div><script type=\"module\">import { secret } from '/private.js'; window.mine = secret;" +
+                   $"var f = document.createElement('iframe'); f.src = '{server.Url("/frames/f")}'; document.body.appendChild(f);</script></body></html>";
+        using var session = EngineFor(profile).ExecuteInteractive(
+            ["var z = 1;"], [], html, pageUrl, ScriptExtractionService.ExtractAll(html, pageUrl).ModuleRoots);
+        Settle(session);
+
+        Assert.True(server.RequestsFor("/stolen").Length == 0, $"{way} gave the frame the page's module");
+        Assert.Single(server.RequestsFor("/refused"));
         Assert.All(server.RequestsFor("/private.js").Skip(1), request => Assert.Null(request.Cookie));
     }
 
