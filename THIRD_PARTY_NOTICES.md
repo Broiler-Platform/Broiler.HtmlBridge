@@ -53,6 +53,14 @@ Broiler.Unicode contains generated tables based on Unicode and CLDR data. Those 
 files remain subject to the [Unicode Terms of Use](https://www.unicode.org/terms_of_use.html),
 as identified in that component's documentation and notices.
 
+## Chart.js
+
+The test suite draws charts with [Chart.js](https://www.chartjs.org) 4.4.6 by the Chart.js
+Contributors, licensed under the MIT License. `dist/chart.umd.js` of the npm package is retained
+unchanged, with its licence, in
+[`tests/Broiler.HtmlBridge.Tests/ThirdParty/chart.js`](tests/Broiler.HtmlBridge.Tests/ThirdParty/chart.js).
+It is test-only material and in none of the packages.
+
 ## Jint
 
 The Octane benchmark harness runs one of its reference engines on

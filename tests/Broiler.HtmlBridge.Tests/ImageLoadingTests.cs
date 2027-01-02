@@ -177,6 +177,28 @@ public class ImageLoadingTests
             """, options: new() { Network = profile, ImageDecoder = Decode }, url: server.Url("/page")));
     }
 
+    /// <summary>A pattern of an image keeps the canvas it is set on from being read as the image does, painted with or not.</summary>
+    [Theory]
+    [InlineData(false, "readable|SecurityError|SecurityError")]
+    [InlineData(true, "readable|readable|readable")]
+    public void CrossOriginPatternReadbackRequiresCors(bool cors, string expected)
+    {
+        using var server = new LoopbackCookieServer().Map("/pixel", new Reply(ContentType: "image/test", BodyBytes: [1],
+            Headers: [("Access-Control-Allow-Origin", "*")]));
+        using var profile = new BrowserNetworkSession(new BrowserNetworkSessionOptions());
+        Assert.Equal(expected, Run($$"""
+            var i=new Image(); {{(cors ? "i.crossOrigin='anonymous';" : "")}}
+            i.onload=function(){
+                var ctx=document.createElement('canvas').getContext('2d'), values=[];
+                function read() { try { ctx.getImageData(0,0,1,1);values.push('readable'); }catch(e){values.push(e.name);} }
+                var pattern=ctx.createPattern(i,'repeat'); read();
+                ctx.strokeStyle=pattern; read();
+                ctx.fillStyle=pattern; ctx.fillRect(0,0,9,9); read();
+                document.getElementById('out').textContent=values.join('|');
+            }; i.src='{{server.LocalhostUrl("/pixel")}}';
+            """, options: new() { Network = profile, ImageDecoder = Decode }, url: server.Url("/page")));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
