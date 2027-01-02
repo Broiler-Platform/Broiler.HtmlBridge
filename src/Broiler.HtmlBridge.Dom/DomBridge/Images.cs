@@ -189,7 +189,7 @@ public sealed partial class DomBridge
     Dom.Features.CanvasImageSource Dom.Features.ICanvasHost.ImageSource(JsValue value)
     {
         if (!value.IsObject || !_jsObjects.TryGetNode(value, out var node) || node is not DomElement element)
-            throw Realm.Error(JsErrorKind.TypeError, "drawImage requires an image or canvas element.");
+            throw Realm.Error(JsErrorKind.TypeError, "The source must be an image or canvas element.");
         if (IsImageElement(element))
         {
             var state = ImageStateFor(element);
@@ -198,6 +198,6 @@ public sealed partial class DomBridge
         }
         if (IsHtmlNamespace(element) && element.TagName.Equals("canvas", StringComparison.OrdinalIgnoreCase))
             return Dom.Features.CanvasBinding.ImageSource(element);
-        throw Realm.Error(JsErrorKind.TypeError, "Unsupported drawImage source.");
+        throw Realm.Error(JsErrorKind.TypeError, "Unsupported image source.");
     }
 }

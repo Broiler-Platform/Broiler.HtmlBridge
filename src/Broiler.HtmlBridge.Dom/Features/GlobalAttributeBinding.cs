@@ -31,7 +31,7 @@ internal static class GlobalAttributeBinding
     public static void InstallElementMembers(IGlobalAttributeHost host, IJsRealm realm, JsValue target, JsElementSource element)
     {
         realm.DefineAccessor(target, "id",
-            (in call) => element(in call, "id") is { Id: { } id } ? JsValue.String(id) : JsValue.Null,
+            (in call) => JsValue.String(element(in call, "id").Id ?? string.Empty),
             (in call) => SetId(host, element(in call, "id"), in call));
 
         // className (read/write) — reflects the 'class' content attribute
