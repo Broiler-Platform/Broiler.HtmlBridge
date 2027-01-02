@@ -6,6 +6,7 @@ using System.Text.Json;
 
 using Broiler.Dom;
 using Broiler.HtmlBridge.Dom.Runtime;
+using Broiler.HtmlBridge.Logging;
 using Broiler.HtmlBridge.Scripting;
 using Broiler.JSeal;
 
@@ -152,10 +153,10 @@ internal sealed class RealmModules : IPageModules, IJsModuleHost
 
     /// <summary>
     /// Runs a root of the page's own, and throws what it threw. One that waits for a timer or an event, in a top-level
-    /// <c>await</c>, goes on when that comes: the task completes when it is over, and faults with what it threw after that.
+    /// <c>await</c>, goes on when that comes, and nothing waits for it. What it throws then is logged.
     /// </summary>
     /// <param name="checkpoint">Runs the page's microtasks, the tasks here included.</param>
-    public Task RunPageRoot(ModuleRoot root, string? pageUrl, Action checkpoint)
+    public void RunPageRoot(ModuleRoot root, string? pageUrl, Action checkpoint)
     {
         var loading = _map.LoadAsync(Register(root, pageUrl, mark: null, client: null), JsModuleReferrer.Host(null)).AsTask();
         checkpoint();
@@ -169,12 +170,20 @@ internal sealed class RealmModules : IPageModules, IJsModuleHost
         if (module.Status is JsModuleStatus.Errored)
             throw new InvalidOperationException(ErrorOf(module, window: null));
         if (module.Status is JsModuleStatus.Evaluated)
-            return Task.CompletedTask;
+            return;
 
         var done = new TaskCompletionSource();
         _running.Add((module, null, done));
-        return done.Task;
+        LogLateFailure(done.Task, root.Key);
     }
+
+    private static void LogLateFailure(Task run, string key) =>
+        run.ContinueWith(
+            failed => RenderLogger.LogError(LogCategory.JavaScript, "RealmModules.RunPageRoot",
+                $"Module root {key} failed: {failed.Exception!.GetBaseException().Message}", failed.Exception),
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
 
     /// <summary>Whether <see cref="RunTask"/> has anything to do.</summary>
     public bool HasTasks => !_tasks.IsEmpty || NextLoaded() >= 0;

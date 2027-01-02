@@ -949,14 +949,15 @@ public sealed partial class DomBridge : Dom.Features.IEventTargetHost
 // assembly: the declaration in DomBridge/RuntimeStates.cs, the accessor in DomBridge.cs, the dispatch
 // read in the IEventDispatchHost implementation, DomBridge/Events.cs and this implementation.
 //
-// A body of the page's document reflects the window's onscroll (IsWindowReflectingBodyHandler in
-// DomBridge/Events.cs), so `document.body.onscroll` reads and writes the window's handler and not the map.
+// A body of the page's document reflects the window's onscroll, and one of a frame's document that window's
+// onload (IsWindowReflectingBodyHandler in DomBridge/Events.cs), so `document.body.onscroll` reads and writes
+// the window's handler and not the map.
 public sealed partial class DomBridge : Dom.Features.IEventHandlerReflectorHost
 {
     JsValue Dom.Features.IEventHandlerReflectorHost.GetInlineEventHandler(DomNode node, string eventName)
     {
         if (IsWindowReflectingBodyHandler(node, eventName))
-            return PageWindowHandler("on" + eventName);
+            return WindowReflectedHandler(node, eventName);
 
         // Only functions are ever put in this map. It has two writers: CompileInlineEventAttribute in
         // DomBridge/Events.cs, which stores a compiled handler only when it answered IsFunction, and the
@@ -974,7 +975,7 @@ public sealed partial class DomBridge : Dom.Features.IEventHandlerReflectorHost
     void Dom.Features.IEventHandlerReflectorHost.SetInlineEventHandler(DomNode node, string eventName, JsValue handler)
     {
         if (IsWindowReflectingBodyHandler(node, eventName))
-            SetPageWindowHandler("on" + eventName, handler);
+            SetWindowReflectedHandler(node, eventName, handler);
         else
             SetInlineEventHandler(node, eventName, handler, Dom.Features.EventListenerBinding.IsPassiveByDefault(eventName, node));
     }
@@ -982,7 +983,7 @@ public sealed partial class DomBridge : Dom.Features.IEventHandlerReflectorHost
     void Dom.Features.IEventHandlerReflectorHost.RemoveInlineEventHandler(DomNode node, string eventName)
     {
         if (IsWindowReflectingBodyHandler(node, eventName))
-            SetPageWindowHandler("on" + eventName, JsValue.Null);
+            SetWindowReflectedHandler(node, eventName, JsValue.Null);
         else
             GetInlineEventHandlers(node).Remove(eventName);
     }

@@ -33,6 +33,44 @@ public class ElementIdTests
             $"<!DOCTYPE html><html {html}><head></head><body>{body}<div id=\"out\"></div></body></html>",
             PageUrl, Helpers, $"(function () {{ {script} }})()");
 
+    /// <summary>
+    /// An element without an id has the empty string for one, as it has for a class or a title. It was <c>null</c>, which
+    /// no script expects: <c>e.id.length</c> threw, and <c>'#' + e.id</c> named an element with the id <c>null</c>.
+    /// </summary>
+    [Theory]
+    [InlineData("p")]
+    [InlineData("document.documentElement")]
+    [InlineData("document.createElement('p')")]
+    [InlineData("document.createElementNS('http://www.w3.org/2000/svg', 'rect')")]
+    [InlineData("document.querySelector('svg g')")]
+    [InlineData("document.querySelector('template').content.firstChild")]
+    [InlineData("p.cloneNode(true)")]
+    [InlineData("(p.innerHTML = '<b>x</b>', p.firstChild)")]
+    [InlineData("document.querySelector('iframe').contentDocument.body")]
+    [InlineData("document.querySelector('iframe').contentDocument.createElement('p')")]
+    [InlineData("document.implementation.createDocument(null, 'made', null).documentElement")]
+    [InlineData("(p.id = 'a', p.removeAttribute('id'), p)")]
+    [InlineData("(p.setAttributeNS('urn:x', 'x:id', 'a'), p)")]
+    public void AnElementWithoutAnIdHasAnEmptyOne(string element) =>
+        Assert.Equal("string [] false null", Run(
+            $"var p = document.querySelector('p'), e = {element};" +
+            "return [typeof e.id, '[' + e.id + ']', e.hasAttribute('id'), String(e.getAttribute('id'))].join(' ');",
+            "<p>x</p><svg><g></g></svg><template><i></i></template><iframe srcdoc=\"<body>x</body>\"></iframe>"));
+
+    /// <summary>Setting it sets the attribute, to the string that the value is, and what goes by ids follows.</summary>
+    [Theory]
+    [InlineData("'a'", "a")]
+    [InlineData("''", "")]
+    [InlineData("7", "7")]
+    [InlineData("null", "null")]
+    [InlineData("undefined", "undefined")]
+    public void SettingTheIdSetsTheAttribute(string value, string expected) =>
+        Assert.Equal($"[{expected}] [{expected}] true {(expected.Length > 0 ? "true true" : "false false")}", Run(
+            $"var p = document.querySelector('p'); p.id = 'before'; p.id = {value};" +
+            "return ['[' + p.id + ']', '[' + p.getAttribute('id') + ']', p.hasAttribute('id')," +
+            " document.getElementById(p.id) === p, p.id !== '' && document.querySelector('[id=\"' + p.id + '\"]') === p].join(' ');",
+            "<p>x</p>"));
+
     /// <summary>The root is found by the id it has, whether the markup gave it that or a script.</summary>
     [Theory]
     [InlineData("id=\"root\"", "", "root", "true")]

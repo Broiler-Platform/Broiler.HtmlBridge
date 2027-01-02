@@ -49,31 +49,10 @@ internal abstract class PageRealm : IDisposable
     public abstract void RunScript(string source, string label);
 
     /// <summary>
-    /// Runs one of the document's module roots, where <see cref="IPageEngine.Modules"/> says that modules run, and the
-    /// microtask checkpoint after it, and throws what it threw. <paramref name="documentUrl"/> is the base of one that carries
-    /// none.
+    /// Runs one of the document's module roots, where <see cref="IPageEngine.Modules"/> says that modules run.
+    /// <paramref name="documentUrl"/> is the base of one that carries none.
     /// </summary>
-    /// <remarks>
-    /// One that waits for a timer or an event then, in a top-level <c>await</c>, goes on when that comes, as a microtask of the
-    /// page's. The page does not wait for it, as in HTML, and what it throws from there on is logged
-    /// (<see cref="LogLaterFailure"/>).
-    /// </remarks>
     public abstract void RunModule(ModuleRoot root, string? documentUrl);
-
-    /// <summary>
-    /// Has what <paramref name="root"/> throws logged, once <see cref="RunModule"/> has returned and can throw it no more.
-    /// </summary>
-    /// <param name="run">Completes when the root has been evaluated, and faults with what it threw.</param>
-    protected static void LogLaterFailure(ModuleRoot root, Task run) =>
-        run.ContinueWith(
-            failed =>
-            {
-                var error = failed.Exception!.GetBaseException();
-                RenderLogger.LogError(LogCategory.JavaScript, "PageRealm.RunModule", $"Module root {root.Key} failed: {error.Message}", error);
-            },
-            CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
 
     /// <summary>
     /// Queues a callback the page gave <c>queueMicrotask</c>: for the browsing context whose script called it, and behind the

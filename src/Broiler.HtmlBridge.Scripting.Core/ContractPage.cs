@@ -75,7 +75,7 @@ internal sealed class ContractPage : PageRealm, IPageEngine, IEngineJobQueue
         Run(() => _realm.EvaluateClassicScript(source, _modules.LabelScript(label, document: null)));
 
     public override void RunModule(ModuleRoot root, string? documentUrl) =>
-        Run(() => LogLaterFailure(root, _modules.RunPageRoot(root, documentUrl, Drain)));
+        Run(() => _modules.RunPageRoot(root, documentUrl, Drain));
 
     // One that ends the realm is told so as well as any other.
     private void Run(Action script)

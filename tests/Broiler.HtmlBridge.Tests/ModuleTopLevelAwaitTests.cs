@@ -4,9 +4,9 @@ using Broiler.HtmlBridge.Scripting;
 namespace Broiler.HtmlBridge.Tests;
 
 /// <summary>
-/// A page's own module that waits for the event loop, in a top-level <c>await</c> or a promise reaction. The page goes on
-/// without it, and it goes on when what it waits for comes, as one of the page's microtasks (HTML, "run a module script").
-/// The orders are Chromium's, measured.
+/// A page's own module that waits for a timer in a top-level <c>await</c>. The page goes on without it, and it goes on when the
+/// timer fires, as one of the page's microtasks (HTML, "run a module script"). The orders are Chromium's, measured.
+/// <see cref="ModulePageJobTests"/> has the load event and the reactions.
 /// </summary>
 public class ModuleTopLevelAwaitTests
 {
@@ -26,8 +26,6 @@ public class ModuleTopLevelAwaitTests
     [Theory]
     [InlineData("1, 2", "1, 2, 1b",
         $"<script type=\"module\">say('1'); await {Wait}; say('1b');</script><script type=\"module\">say('2');</script>")]
-    [InlineData("1, 2, load", "1, 2, load, 1b",
-        $"<script type=\"module\">addEventListener('load', function () {{ say('load'); }}); say('1'); await {Wait}; say('1b');</script><script type=\"module\">say('2');</script>")]
     [InlineData("1, 2", "1, 2, 1b, 1c",
         $"<script type=\"module\">say('1'); await {Wait}; say('1b'); await {Wait}; say('1c');</script><script type=\"module\">say('2');</script>")]
     [InlineData("1, 2", "1, 2, dep, 1b",
@@ -49,39 +47,13 @@ public class ModuleTopLevelAwaitTests
         Assert.Equal(settled, PageProbe.OutOf(new ScriptEngine().Execute(page.Scripts, page.DeferredScripts, html, Url, page.ModuleRoots)!));
     }
 
-    /// <summary>What waits for no timer and no event is over before the next module runs.</summary>
-    [Theory]
-    [InlineData("1, 1b, 2", "<script type=\"module\">say('1'); await null; say('1b');</script><script type=\"module\">say('2');</script>")]
-    [InlineData("1, job of 1, 2",
-        "<script type=\"module\">say('1'); Promise.resolve().then(function () { say('job of 1'); }); throw 1;</script><script type=\"module\">say('2');</script>")]
-    [InlineData("a, 1, 2",
-        "<script type=\"module\">import \"data:text/javascript,say('a');\"; say('1');</script><script type=\"module\" src=\"data:text/javascript,say('a');\"></script><script type=\"module\">say('2');</script>")]
-    public void AModuleThatWaitsForNothingElseIsOverBeforeTheNext(string expected, string markup)
-    {
-        using var session = Open(Page(markup));
-
-        Assert.Equal(expected, PageProbe.OutOf(session.CurrentHtml()));
-    }
-
-    /// <summary>The engine takes an address like this one for that of a CommonJS module, which a browser does not know.</summary>
+    /// <summary>Broiler.JS takes an address like this one for that of a CommonJS module, which a browser does not know.</summary>
     [Fact]
     public void ARootIsAModuleWhateverItsAddressEndsWith()
     {
         using var session = Open(Page("<script type=\"module\" src=\"data:text/javascript,say(typeof import.meta); export {}; //.cjs\"></script>"));
 
         Assert.Equal("object", PageProbe.OutOf(session.CurrentHtml()));
-    }
-
-    /// <summary>A reaction to what a timer does runs in that timer's task, in a page with modules as in any other.</summary>
-    [Theory]
-    [InlineData("1, 2, 1b", $"<script type=\"module\">say('1'); {Wait}.then(function () {{ say('1b'); }});</script><script type=\"module\">say('2');</script>")]
-    [InlineData("t1, job of t1, t2",
-        "<script type=\"module\">setTimeout(function () { say('t1'); Promise.resolve().then(function () { say('job of t1'); }); }, 10); setTimeout(function () { say('t2'); }, 10);</script>")]
-    public void AReactionToATimerRunsInItsTask(string expected, string markup)
-    {
-        using var session = Open(Page(markup));
-
-        Assert.Equal(expected, PageProbe.OutOf(session.SettleLoadWindow()));
     }
 
     [Fact]
