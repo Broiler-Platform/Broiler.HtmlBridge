@@ -79,6 +79,7 @@ public sealed partial class DomBridge
         // Every task the event loop runs is timed, and a long one reported (DomBridge/LongTasks.cs).
         _longTaskEnded = realm.GetProperty(hooks, "longTaskEnded");
         _eventLoop.TaskMonitor = this;
+        _eventLoop.FrameClock = () => RelativeToTimeOrigin(System.Diagnostics.Stopwatch.GetTimestamp());
         _windowContext.WindowEntered = TaskWindowEntered;
         _windowContext.WindowExited = TaskWindowExited;
     }

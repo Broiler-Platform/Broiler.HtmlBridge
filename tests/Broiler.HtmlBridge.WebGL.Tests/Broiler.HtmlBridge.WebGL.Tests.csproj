@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Broiler.HtmlBridge.WebGL.Tests</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
+    <NoWarn>$(NoWarn);xUnit1051</NoWarn>
+  </PropertyGroup>
+
+  <!-- Apart from Broiler.HtmlBridge.Tests for two reasons: these tests need a graphics driver, and they register the image
+       codecs for the whole process, which that suite must not. -->
+  <ItemGroup>
+    <PackageReference Include="Broiler.Media.Image.Managed" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Broiler.HtmlBridge.WebGL\Broiler.HtmlBridge.WebGL.csproj" />
+  </ItemGroup>
+
+  <!-- One engine or the other, as in Broiler.HtmlBridge.Tests. -->
+  <ItemGroup Condition="'$(BroilerJavaScriptEngine)' != 'Vm'">
+    <ProjectReference Include="..\..\src\Broiler.HtmlBridge.Scripting\Broiler.HtmlBridge.Scripting.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(BroilerJavaScriptEngine)' == 'Vm'">
+    <ProjectReference Include="..\..\src\Broiler.HtmlBridge.Scripting.Vm\Broiler.HtmlBridge.Scripting.Vm.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+</Project>

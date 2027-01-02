@@ -107,6 +107,15 @@ jobs:
           [ "$count" = "1" ] || { echo "::error::Release-VM defines RELEASE $count times ($constants); the mapping ran more than once."; status=1; }
           exit "$status"
 
+      # Mesa draws on the CPU. The Windows runner has no graphics driver that is new enough, and the tests of WebGL
+      # are skipped there. On Linux, they have to run.
+      - name: Install a graphics driver
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libegl1
+          printf '%s\n' LIBGL_ALWAYS_SOFTWARE=1 BROILER_REQUIRE_OPENGL=1 >> "$GITHUB_ENV"
+
       - name: Test
         shell: pwsh
         run: ./eng/run-tests.ps1 -Configuration ${{ matrix.configuration }}

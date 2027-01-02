@@ -23,4 +23,7 @@ internal interface ITaskMonitor
 
     /// <summary>The task <see cref="TaskStarted"/> started has ended.</summary>
     void TaskEnded();
+
+    /// <summary>The callbacks of an animation frame have run, each in a task of its own, and the page is shown as they left it.</summary>
+    void FrameEnded();
 }

@@ -93,6 +93,7 @@ public sealed partial class DomBridge : Dom.Runtime.ITaskMonitor, ITaskClock
         _clockBeforeTask = TaskClock.Current;
         _taskThread = Environment.CurrentManagedThreadId;
         TaskClock.Current = this;
+        _canvasContexts?.BeginTask();
     }
 
     void Dom.Runtime.ITaskMonitor.TaskEnded()
@@ -100,6 +101,8 @@ public sealed partial class DomBridge : Dom.Runtime.ITaskMonitor, ITaskClock
         if (_taskDepth == 0 || --_taskDepth != 0)
             return;
 
+        FinishCanvasPictures();
+        _canvasContexts?.EndTask();
         TaskClock.Current = _clockBeforeTask;
         _clockBeforeTask = null;
         lock (_taskGate)

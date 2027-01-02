@@ -24,7 +24,9 @@ public sealed partial class DomBridge
     /// Call this after JavaScript execution to obtain the modified page
     /// content for re-rendering.
     /// </summary>
-    public string SerializeToHtml()
+    public string SerializeToHtml() => HandOut(SerializeProjection);
+
+    private string SerializeProjection()
     {
         var projection = CreateRenderProjection();
         var root = projection.Document.DocumentElement;
@@ -81,7 +83,7 @@ public sealed partial class DomBridge
     /// Bridge-owned style and form-control state is reflected into the projection;
     /// the script-visible canonical <see cref="Document"/> is not changed.
     /// </summary>
-    public DomDocument GetRenderDocument() => CreateRenderProjection().Document;
+    public DomDocument GetRenderDocument() => HandOut(() => CreateRenderProjection().Document);
 
 
     /// <summary>
@@ -613,6 +615,7 @@ public sealed partial class DomBridge
             if (_stampUserActionInMarkup &&
                 (name.Equals(CssUserActionStateMarkup.AttributeName, StringComparison.OrdinalIgnoreCase) ||
                  name.Equals(CssElementStateMarkup.AttributeName, StringComparison.OrdinalIgnoreCase) ||
+                 name.Equals(CanvasSurfaceAttr, StringComparison.OrdinalIgnoreCase) ||
                  _drawnScrolls is not null &&
                  (name.Equals(ScrollTopAttr, StringComparison.OrdinalIgnoreCase) || name.Equals(ScrollLeftAttr, StringComparison.OrdinalIgnoreCase))))
                 continue;
@@ -637,6 +640,10 @@ public sealed partial class DomBridge
             yield return new(CssUserActionStateMarkup.AttributeName, userAction);
         if (_stampUserActionInMarkup && CssElementStateMarkup.Format(ElementStateOf(element)) is { } elementState)
             yield return new(CssElementStateMarkup.AttributeName, elementState);
+
+        // And what its canvases show.
+        if (_stampUserActionInMarkup && IsCanvas(element) && NameCanvasSurface(element) is { } surface)
+            yield return new(CanvasSurfaceAttr, surface);
 
         // And what a frame and the boxes in it are scrolled to, as the page's projection says it of its boxes.
         if (_stampUserActionInMarkup)

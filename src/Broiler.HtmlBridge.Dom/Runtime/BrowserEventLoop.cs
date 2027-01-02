@@ -85,6 +85,11 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
     /// </summary>
     public ITaskMonitor? TaskMonitor { get; set; }
 
+    /// <summary>
+    /// The page's <c>performance.now()</c>, which an animation frame takes its time from. <see langword="null"/> before the page has one.
+    /// </summary>
+    public Func<double>? FrameClock { get; set; }
+
     /// <summary>The virtual clock's current time, in ms from document start.</summary>
     public double VirtualNowMs => CurrentTime;
 
@@ -179,12 +184,20 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
     {
         var id = Interlocked.Increment(ref _rafIdCounter);
         if (callback.IsFunction)
+        {
             _rafCallbacks[id] = callback;
+            BeginAnimation();
+        }
+
         return id;
     }
 
     /// <summary>Cancels a pending animation-frame callback.</summary>
-    public void CancelAnimationFrame(int id) => _rafCallbacks.TryRemove(id, out _);
+    public void CancelAnimationFrame(int id)
+    {
+        _rafCallbacks.TryRemove(id, out _);
+        EndAnimationIfOver();
+    }
 
     /// <summary>Queues an internal frame action (e.g. a smooth-scroll continuation) for the next drain step.</summary>
     public void QueueFrameAction(Action action) =>
@@ -221,12 +234,12 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
     /// queued, so they count as due at any horizon.
     /// </para>
     /// </remarks>
-    public bool HasWorkDueBy(double horizonMs)
-    {
-        if (_stopped)
-            return false;
+    public bool HasWorkDueBy(double horizonMs) => !_stopped && (!_rafCallbacks.IsEmpty || HasTaskDueBy(horizonMs));
 
-        if (!_rafCallbacks.IsEmpty || !_frameActions.IsEmpty)
+    /// <summary>As <see cref="HasWorkDueBy"/>, without the animation frames.</summary>
+    private bool HasTaskDueBy(double horizonMs)
+    {
+        if (!_frameActions.IsEmpty)
             return true;
 
         foreach (var kv in _timers.ToArray())
@@ -243,26 +256,10 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
     /// clock -- an animation frame, a frame action, a timer already due -- rather than moving the clock
     /// on to a later timer.
     /// </summary>
-    public bool HasWorkDueNow
-    {
-        get
-        {
-            if (_stopped)
-                return false;
+    public bool HasWorkDueNow => HasWorkDueBy(CurrentTime);
 
-            var now = CurrentTime;
-            if (!_rafCallbacks.IsEmpty || !_frameActions.IsEmpty)
-                return true;
-
-            foreach (var kv in _timers.ToArray())
-            {
-                if (!_clearedTimerIds.ContainsKey(kv.Key) && kv.Value.Deadline <= now)
-                    return true;
-            }
-
-            return false;
-        }
-    }
+    /// <summary>Whether the next <see cref="DrainStep"/> runs nothing but frames of an animation that the host shows as it runs.</summary>
+    public bool HasOnlyLiveFrames => AnimatesInRealTime && !_stopped && !_rafCallbacks.IsEmpty && !HasTaskDueBy(CurrentTime);
 
     /// <summary>
     /// Runs pending work to a fixed point: repeatedly runs one batch (up to a safety cap) until no
@@ -334,7 +331,7 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
             // waits for it: it runs this step, at the current time, and a later timer the next. Moving
             // the clock first ran the timer before the message: a page that posts and gives up after a
             // timeout gave up on an answer that was already there.
-            if (earliest > _virtualNowMs && _frameActions.IsEmpty && !HasAsyncWork) _virtualNowMs = earliest;
+            if (earliest > _virtualNowMs && _frameActions.IsEmpty && !IsRealTime) _virtualNowMs = earliest;
             foreach (var kv in timerSnapshot)
             {
                 if (kv.Value.Deadline <= _virtualNowMs && !_clearedTimerIds.ContainsKey(kv.Key)
@@ -403,11 +400,14 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
                 if (entry.Period is double period && !_clearedTimerIds.ContainsKey(id))
                 {
                     var nextSeq = Interlocked.Increment(ref _timerSeqCounter);
-                    _timers[id] = entry with { Deadline = entry.Deadline + period, Seq = nextSeq };
+                    _timers[id] = entry with { Deadline = NextTick(entry.Deadline + period), Seq = nextSeq };
                 }
             }
 
-            // Execute rAF callbacks in registration order, removing immediately before invocation
+            // Execute rAF callbacks in registration order, removing immediately before invocation. All of them get the same
+            // time, that of their frame (HTML §8.11), and it is one of performance.now(): a page works out how far its
+            // animation has got by the one and the other. It was 0 for every frame, and such a page stood still.
+            var frameTime = JsValue.Number(rafIds.Count > 0 ? FrameClock?.Invoke() ?? 0 : 0);
             foreach (var id in rafIds)
             {
                 if (_stopped || !_rafCallbacks.TryRemove(id, out var fn))
@@ -418,7 +418,7 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
                 try
                 {
                     using var turn = JsEntryTrace.Enter(JsEntryKind.AnimationFrame, $"raf#{id}");
-                    _realm()?.Invoke(fn, JsValue.Undefined, [JsValue.Number(0)]);
+                    _realm()?.Invoke(fn, JsValue.Undefined, [frameTime]);
                 }
                 catch (Exception ex) { RenderLogger.LogError(LogCategory.JavaScript, "BrowserEventLoop.DrainStep", $"rAF callback error: {ex.Message}", ex); }
                 finally
@@ -427,6 +427,10 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
                     monitor?.TaskEnded();
                 }
             }
+
+            EndAnimationIfOver();
+            if (rafIds.Count > 0 && !_stopped)
+                TaskMonitor?.FrameEnded();
 
             foreach (var action in frameActionSnapshot)
             {
@@ -471,6 +475,7 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
         _stopped = true;
         ClearAsyncWork();
         _rafCallbacks.Clear();
+        EndAnimationIfOver();
         _frameActions.Clear();
     }
 
@@ -483,6 +488,7 @@ internal sealed partial class BrowserEventLoop(Func<IJsRealm?> realm)
         _clearedTimerIds.Clear();
         _inFlightTimerIds = null;
         _rafCallbacks.Clear();
+        EndAnimationIfOver();
         _frameActions.Clear();
         _timerIdCounter = 0;
         _hostTaskIdCounter = 0;

@@ -401,9 +401,10 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
         _disposal.Add(_resources);
         _documentContextFactory = sessionOptions?.DocumentContextFactory;
         _injectedCookieAccess = sessionOptions?.Cookies;
+        _canvasContextProvider = sessionOptions?.CanvasContexts;
         // Null until Attach adopts one, and null again after teardown — states in which no page
         // callback can be queued, because only script queues one and script needs that realm.
-        _eventLoop = new Dom.Runtime.BrowserEventLoop(() => _realm);
+        _eventLoop = new Dom.Runtime.BrowserEventLoop(() => _realm) { AnimatesInRealTime = sessionOptions?.AnimatesInRealTime == true };
         _selectorMatcher = new CssSelectorMatcher(new BridgeSelectorStateProvider(this));
         _traversal = new Dom.Features.TraversalBinding(this);
         _mutations = new Dom.Features.MutationObserverBinding(this);
@@ -768,6 +769,8 @@ public sealed partial class DomBridge : IDomBridgeRuntime, Dom.Runtime.IWorkInFl
     bool Dom.Runtime.IWorkInFlight.HasWorkInFlight => !_disposed && (_eventLoop.HasAsyncWork || _workers.HasWorkInFlight);
 
     bool Dom.Runtime.IWorkInFlight.HasWorkDueNow => !_disposed && _eventLoop.HasWorkDueNow;
+
+    bool Dom.Runtime.IWorkInFlight.HasOnlyLiveFrames => !_disposed && _eventLoop.HasOnlyLiveFrames;
 
     bool Dom.Runtime.IWorkInFlight.AwaitWorkInFlight(TimeSpan timeout) => _disposed ||
         (_eventLoop.HasAsyncWork ? _eventLoop.AwaitAsyncWork(timeout) : _workers.AwaitWorkInFlight(timeout));

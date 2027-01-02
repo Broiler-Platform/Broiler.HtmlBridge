@@ -53,17 +53,6 @@ public sealed class CanvasAndSvgCompatibilityTests
         => Assert.Equal("true", Run("var g=ctx.createLinearGradient(0,0,40,0);g.addColorStop(0,'blue');g.addColorStop(1,'blue');ctx.fillStyle=g;ctx.font='20px Arial';ctx.fillText('W',2,25);var d=ctx.getImageData(0,0,40,40).data,n=0;for(var i=0;i<d.length;i+=4)if(d[i+3]&&d[i+2]>200&&d[i]===0)n++;return n>20;"));
 
     [Fact]
-    public void RenderProjectionWithoutAHostCodecPreservesTheScriptVisibleDom()
-    {
-        var html = PageProbe.Render(["var c=document.getElementById('c'),x=c.getContext('2d');x.fillStyle='red';x.fillRect(0,0,4,4);" +
-            PageProbe.Probe("c.hasAttribute('data-broiler-canvas-bitmap')")],
-            "<html><body><canvas id='c' width='4' height='4'></canvas><div id='out'></div></body></html>",
-            "https://example.test/canvas-projection");
-        Assert.Equal("false", PageProbe.OutOf(html));
-        Assert.DoesNotContain("data-broiler-canvas-bitmap=", html);
-    }
-
-    [Fact]
     public void SvgCharacterIndexErrorsAreDomExceptions()
         => Assert.Equal("IndexSizeError", Run("try{document.getElementById('t').getExtentOfChar(2);}catch(e){return e.name;}"));
 

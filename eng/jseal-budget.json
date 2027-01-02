@@ -107,6 +107,12 @@
       "engineProjectRefs": 0,
       "guestEvalSites": 0,
       "note": "The Broiler.VM side. No direct engine package or project references; VM types arrive through Broiler.JSeal.Vm. Its closure has Broiler.VM in it and nothing of Broiler.JS, which EngineClosureTests holds."
+    },
+    "Broiler.HtmlBridge.WebGL": {
+      "engineReferences": 0,
+      "engineProjectRefs": 0,
+      "guestEvalSites": 0,
+      "note": "WebGL for canvases, on either engine: its binding, Broiler.Graphics.WebGL.JSeal, speaks JSEAL alone. Neutral, and EngineClosureTests holds it to that."
     }
   }
 }

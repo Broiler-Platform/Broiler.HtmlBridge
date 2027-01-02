@@ -68,4 +68,22 @@ public sealed class DomBridgeSessionOptions
     /// measuring a different page from the one on screen -- and a click hit-tested at the wrong place.
     /// </remarks>
     public Func<System.Drawing.Size?>? Viewport { get; init; }
+
+    /// <summary>
+    /// Whether the host shows the page's animation as it runs, as a window does, and not a picture of the page alone.
+    /// </summary>
+    /// <remarks>
+    /// The clock of a page goes to the next timer as soon as the page has nothing to do, so that nobody waits for it. But a page that
+    /// animates always has a frame to draw: each came with the next timer then, however far that was, and what should happen every second
+    /// happened sixty times in one. With this, the clock is the real one while the page asks for animation frames, and the page counts as
+    /// loaded (<c>InteractiveSession.SettleLoadWindow</c>) when nothing but its animation is left. The host goes on with that, a step for
+    /// each frame that it shows.
+    /// </remarks>
+    public bool AnimatesInRealTime { get; init; }
+
+    /// <summary>
+    /// Where canvases get their contexts from, for every kind but <c>2d</c>: WebGL, for example. Without one,
+    /// <c>getContext()</c> answers <see langword="null"/> for the other kinds. The bridge never disposes of it.
+    /// </summary>
+    public ICanvasContextProvider? CanvasContexts { get; init; }
 }

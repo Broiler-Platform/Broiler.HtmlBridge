@@ -18,8 +18,8 @@ about *being a browser*. The browser is now one embedder among the possible ones
 ## Status
 
 **Preview.** The bridge is real and heavily exercised — the same suite runs on either JavaScript
-engine, with 5,819 passing tests at `Release`, on Broiler.JS, and 5,619 at `Release-VM`, on Broiler.VM
-(20 skipped in each, both measured on 2027-01-01) — but the *named control surface* described in
+engine, with 6,050 passing tests at `Release`, on Broiler.JS, and 5,850 at `Release-VM`, on Broiler.VM
+(20 skipped in each, both measured on 2027-01-02) — but the *named control surface* described in
 [docs/html-control.md](https://github.com/Broiler-Platform/Broiler.HtmlBridge/blob/main/docs/html-control.md) is not written yet. Today a host composes
 `DomBridge`, `ScriptEngine` and a layout view itself, which is what
 `Broiler.Browser.Core` does. That document is the plan for closing the gap, feature by
@@ -35,6 +35,7 @@ feature, against what WebView2 and MSHTML actually offer.
 | `Broiler.HtmlBridge.Scripting.Core` | `IScriptEngine`, the interactive session, and the pipeline that runs a page's scripts and modules. Names no engine. |
 | `Broiler.HtmlBridge.Scripting` | `ScriptEngine`: pages on Broiler.JS. References `Broiler.JSeal.BroilerJs`. |
 | `Broiler.HtmlBridge.Scripting.Vm` | `VmScriptEngine`: pages on Broiler.VM, as machine code where the process can run it. References `Broiler.JSeal.Vm`. |
+| `Broiler.HtmlBridge.WebGL` | `WebGLCanvasContexts`: WebGL for the canvases of pages, on either engine. References `Broiler.Graphics.WebGL.JSeal`. Nothing else here knows of it. |
 
 A host takes the engine it wants, and has nothing of the other in its closure:
 
@@ -46,6 +47,33 @@ IScriptEngine engine = new VmScriptEngine(bridges);    // Broiler.HtmlBridge.Scr
 An application that is compiled by Native AOT needs the second: one that has Broiler.JS in it does not start.
 Broiler.VM also gives each of a page's tasks an end: a script that runs for ever stops the page's scripts
 (`InteractiveSession.ScriptsStopped`), and the document stays.
+
+What scripts draw on a `<canvas>` is not in the document that a session hands out. The document has a number for it
+(`data-broiler-surface`), and the session has the surfaces under these numbers. Whoever draws the document needs both:
+
+```csharp
+string html = session.CurrentHtml();
+container.CanvasSurfaces = session.CanvasSurfaces;     // Broiler.HTML's HtmlContainer; also a parameter of HtmlRender's methods
+container.SetHtmlWithStyleSet(html);
+```
+
+So an animation leaves the document as it is (`RenderVersion` stays), and a host only paints again when a surface has another
+`ContentVersion`. To draw a page after its session is closed, take `session.CopyCanvasPictures()` before that.
+
+A window that shows the page as it runs sets `DomBridgeSessionOptions.AnimatesInRealTime`, and runs the page with
+`session.RunStep()`, once for each frame that it shows. Then an animation does not keep the page from being loaded, and its timers
+come when it is time for them. Without the option, no page waits for a timer, which is what a picture of a page needs.
+
+A canvas has a context of two dimensions in every page. A host can supply the others, and
+`Broiler.HtmlBridge.WebGL` has one for `webgl` and `webgl2`:
+
+```csharp
+using var webgl = new WebGLCanvasContexts(new WebGLDeviceOptions { ShaderTrust = WebGLShaderTrust.UntrustedAtOwnRisk });
+var bridges = new DomBridgeFactory(new DomBridgeSessionOptions { CanvasContexts = webgl });
+```
+
+**WebGL is an early preview.** It does not conform to the specification yet, and nobody has reviewed it, so a host should
+have it only for somebody who has turned it on. Without `CanvasContexts`, `getContext('webgl')` answers `null`.
 
 External engine abstraction contracts and reference providers arrive via the [Broiler.JSeal](https://github.com/Broiler-Platform/Broiler.JSeal) NuGet packages (`Broiler.JSeal`, `Broiler.JSeal.BroilerJs`, `Broiler.JSeal.Vm`).
 
@@ -106,7 +134,10 @@ External Broiler components, including both JavaScript engines, are pinned NuGet
 dependencies restored from nuget.org, the only package source `NuGet.config` lists. A
 fresh clone restores anonymously; no feed credentials are needed.
 
-The solution builds all six shipping assemblies in every configuration, and
+The tests of WebGL need OpenGL ES 3.0 or OpenGL 4.3, for which Mesa on the CPU will do (`libegl1` on Ubuntu). Without a driver
+they are skipped, and with `BROILER_REQUIRE_OPENGL=1` they fail instead.
+
+The solution builds all seven shipping assemblies in every configuration, and
 `tests/Broiler.HtmlBridge.NativeAot`, an application with a page on Broiler.VM that CI compiles by
 Native AOT and runs. This repository has no submodules: every Broiler component outside
 it arrives as a NuGet package, so no external component checkout is required.
@@ -114,7 +145,7 @@ it arrives as a NuGet package, so no external component checkout is required.
 ## Packaging
 
 Every shipping project carries NuGet metadata and `eng/pack.ps1` builds and validates every
-packable project in the solution — six today, the two under `tests/` setting `IsPackable=false` —
+packable project in the solution — seven today, the three under `tests/` setting `IsPackable=false` —
 including symbols, metadata and internal dependency versions.
 
 CI follows Broiler.JS and Broiler.VM: .NET 10 and Node.js 24, `Release` and `Release-VM` builds and

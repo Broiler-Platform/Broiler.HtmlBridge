@@ -96,6 +96,8 @@ public sealed partial class DomBridge : IDisposable
     /// </remarks>
     private void ClearRuntimeSessionState()
     {
+        FinishCanvasPictures();
+        EndCanvasContexts();
         _eventLoop.Clear();
         _images.Clear();
         ResumeResourceTimingDelivery();

@@ -67,15 +67,25 @@ internal static partial class CanvasBinding
 
         realm.DefineMethod(obj, "getContext", 1, (in call) => GetContext(host, obj, element, in call));
 
-        realm.DefineMethod(obj, "toDataURL", 2, (in call) => ElementToDataUrl(host, obj, element, in call));
+        realm.DefineMethod(obj, "toDataURL", 2, (in call) => ElementToDataUrl(host, element, in call));
 
         // width/height are unsigned longs reflecting the content attributes, and assigning either
         // resets the bitmap. Without these the canvas kept whatever size it had when getContext was
         // first called, so a page that sized its canvas afterwards — or cleared it with the standard
         // `canvas.width = canvas.width` — drew into a bitmap of the wrong size and never cleared.
-        InstallDimension(realm, obj, element, "width", DefaultWidth);
-        InstallDimension(realm, obj, element, "height", DefaultHeight);
+        InstallDimension(realm, host, obj, element, "width", DefaultWidth);
+        InstallDimension(realm, host, obj, element, "height", DefaultHeight);
     }
+
+    /// <summary>Whether the canvas has a context of this binding. Then it can have none of another kind for life.</summary>
+    internal static bool HasContext(DomElement canvas) => Contexts.TryGetValue(canvas, out _);
+
+    /// <summary>What a canvas with a context of this binding shows.</summary>
+    internal static BBitmapSurface? SurfaceOf(DomElement canvas) => Contexts.TryGetValue(canvas, out var context) ? context.State.Surface : null;
+
+    /// <summary>The size of a canvas in its own pixels.</summary>
+    internal static (int Width, int Height) SizeOf(DomElement canvas) =>
+        (Dimension(canvas, "width", DefaultWidth), Dimension(canvas, "height", DefaultHeight));
 
     private const int DefaultWidth = 300;
     private const int DefaultHeight = 150;
@@ -83,41 +93,60 @@ internal static partial class CanvasBinding
     /// <summary>Largest rectangle <c>getImageData</c>/<c>createImageData</c> will allocate, in pixels.</summary>
     private const long MaxImageDataPixels = 64L * 1024 * 1024;
 
-    private static void InstallDimension(IJsRealm realm, JsValue obj, DomElement element, string name, int fallback)
+    private static void InstallDimension(IJsRealm realm, ICanvasHost host, JsValue obj, DomElement element, string name, int fallback)
     {
         // The realm mints both accessor functions and names them "get width"/"set width" itself.
         realm.DefineAccessor(obj, name,
             (in _) => JsValue.Number(Dimension(element, name, fallback)),
-            (in call) => SetDimension(element, name, in call));
+            (in call) => SetDimension(host, element, name, in call));
     }
 
-    private static int Dimension(DomElement element, string name, int fallback) =>
-        DomBridgeUtils.TryGetAttribute(element, name, out var raw)
-        && int.TryParse(raw, out var parsed)
-        && parsed >= 0
-            ? parsed
-            : fallback;
+    /// <summary>
+    /// HTML's rules for parsing non-negative integers: white space, a sign, and digits. Whatever follows them is ignored, so
+    /// <c>7.9px</c> is 7, and a number that is no <c>long</c> of Web IDL is none.
+    /// </summary>
+    private static int Dimension(DomElement element, string name, int fallback)
+    {
+        if (!DomBridgeUtils.TryGetAttribute(element, name, out var raw))
+            return fallback;
 
-    private static JsValue SetDimension(DomElement element, string name, in JsCall call)
+        var digits = raw.AsSpan().TrimStart(" \t\n\f\r");
+        var isNegative = digits is ['-', ..];
+        if (digits is ['-' or '+', ..])
+            digits = digits[1..];
+        if (digits.IndexOfAnyExceptInRange('0', '9') is >= 0 and var end)
+            digits = digits[..end];
+        return int.TryParse(digits, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var size) && (!isNegative || size == 0)
+            ? size
+            : fallback;
+    }
+
+    private static JsValue SetDimension(ICanvasHost host, DomElement element, string name, in JsCall call)
     {
         if (call.Length == 0)
             return JsValue.Undefined;
 
-        // A value that is not a valid non-negative integer reverts to the default, per the reflection
-        // rules for an unsigned long — it does not leave the previous value in place.
-        int value = ToInt(call.Realm, call[0]);
-        if (value < 0)
-            value = name == "width" ? DefaultWidth : DefaultHeight;
-        DomBridgeUtils.SetAttr(element, name, value.ToString(System.Globalization.CultureInfo.InvariantCulture));
-
-        if (Contexts.TryGetValue(element, out var context))
-        {
-            context.State.ResetSurface(
-                Dimension(element, "width", DefaultWidth),
-                Dimension(element, "height", DefaultHeight));
-        }
-
+        // An unsigned long, and the default for one that is greater than a long can be, as every negative number is. It does not
+        // leave the previous value in place. The attribute does the rest (OnSizeChanged).
+        var number = Math.Truncate(call.Realm.ToNumber(call[0])) % 4294967296;
+        var size = double.IsFinite(number) ? unchecked((int)(long)number) : 0;
+        if (size < 0)
+            size = name == "width" ? DefaultWidth : DefaultHeight;
+        host.WriteAttribute(element, name, size.ToString(System.Globalization.CultureInfo.InvariantCulture));
         return JsValue.Undefined;
+    }
+
+    /// <summary>
+    /// The <c>width</c> or the <c>height</c> attribute of a canvas was set, or taken away. Its context is as new after that, and its
+    /// bitmap empty, even if it was the value that it had: <c>canvas.width = canvas.width</c> is how pages clear a canvas.
+    /// </summary>
+    internal static void OnSizeChanged(DomElement canvas)
+    {
+        if (Contexts.TryGetValue(canvas, out var context))
+        {
+            var (width, height) = SizeOf(canvas);
+            context.State.ResetSurface(width, height);
+        }
     }
 
     // getContext(contextType) — returns the 2D context for a <canvas>, else null (only "2d" is supported).
@@ -125,10 +154,15 @@ internal static partial class CanvasBinding
     {
         if (call.Length == 0)
             return JsValue.Null;
-        // Any context type other than "2d" is one this engine does not implement, and null is what the
-        // spec says to answer for an unsupported type. ToJsString, not the handle's rendering: an
+        // Any context type other than "2d" is one this engine does not implement itself. A host can supply it, and
+        // null is what the spec says to answer for an unsupported type. ToJsString, not the handle's rendering: an
         // object argument must run its own toString, which is the coercion a page observes here.
-        if (!string.Equals(call.Realm.ToJsString(call[0]), "2d", StringComparison.OrdinalIgnoreCase))
+        var type = call.Realm.ToJsString(call[0]);
+        if (type != "2d")
+            return host.GetSuppliedContext(canvasObject, element, type, call[1])?.Object ?? JsValue.Null;
+
+        // A canvas has one kind of context for life.
+        if (host.SuppliedContextOf(element) is not null)
             return JsValue.Null;
 
         return GetOrCreateContext(call.Realm, host, canvasObject, element).JsObject;
@@ -142,7 +176,9 @@ internal static partial class CanvasBinding
         var created = BuildCanvas2DContext(realm, host, canvasObject, element);
         // GetValue rather than Add: two lookups racing on the same element must agree on one context,
         // because the loser's bitmap is the one a page would silently keep drawing into.
-        return Contexts.GetValue(element, _ => created);
+        var context = Contexts.GetValue(element, _ => created);
+        host.OnContextCreated(element);
+        return context;
     }
 
     /// <summary>
@@ -150,8 +186,11 @@ internal static partial class CanvasBinding
     /// asked for a context still has a bitmap to serialize (a transparent one), which is why this does
     /// not require <c>getContext</c> to have been called first.
     /// </summary>
-    private static JsValue ElementToDataUrl(ICanvasHost host, JsValue canvasObject, DomElement element, in JsCall call) =>
-        ToDataUrl(GetOrCreateContext(call.Realm, host, canvasObject, element).State, in call);
+    private static JsValue ElementToDataUrl(ICanvasHost host, DomElement element, in JsCall call)
+    {
+        var pixels = host.PixelsOf(element);
+        return ToDataUrl(pixels.Bitmap, pixels.OriginClean, in call);
+    }
 
     /// <summary>
     /// Builds the Canvas 2D rendering context: the drawing-state properties, the drawing methods that
@@ -160,9 +199,8 @@ internal static partial class CanvasBinding
     private static CanvasContext BuildCanvas2DContext(IJsRealm realm, ICanvasHost host, JsValue canvasObject, DomElement canvas)
     {
         var ctx = realm.NewObject();
-        var context2d = new CanvasRenderingContext2D(
-            Dimension(canvas, "width", DefaultWidth),
-            Dimension(canvas, "height", DefaultHeight));
+        var (width, height) = SizeOf(canvas);
+        var context2d = new CanvasRenderingContext2D(width, height) { DrawingBegan = host.OnDrawingBegan };
 
         // The three string-valued drawing-state setters share one body (SetString); only the target
         // differs. They are bound here, once per context, rather than inside the setter lambdas,
@@ -404,11 +442,20 @@ internal static partial class CanvasBinding
             ? new(context.State.Bitmap, context.State.OriginClean, (context.State.Width, context.State.Height))
             : new(null, true, (Dimension(canvas, "width", DefaultWidth), Dimension(canvas, "height", DefaultHeight)));
 
+    /// <summary>The image that a page wants to paint with. A canvas without an area is none, and that comes before everything else.</summary>
+    private static CanvasImageSource ReadImageSource(IJsRealm realm, ICanvasHost host, JsValue value)
+    {
+        var image = host.ImageSource(value);
+        if (image.CanvasSize is { Width: 0 } or { Height: 0 })
+            throw realm.DomError("InvalidStateError", "The canvas has no pixels.");
+        return image;
+    }
+
     private static JsValue DrawImage(CanvasRenderingContext2D context, ICanvasHost host, in JsCall call)
     {
         if (call.Length < 3 || call.Length is 4 or 6 or 7 or 8)
             throw call.Realm.Error(JsErrorKind.TypeError, "drawImage requires 3, 5 or 9 arguments.");
-        var image = host.ImageSource(call[0]);
+        var image = ReadImageSource(call.Realm, host, call[0]);
         if (image.Bitmap is not { } bitmap) return JsValue.Undefined;
         float sx = 0, sy = 0, sw = bitmap.Width, sh = bitmap.Height;
         float dx, dy, dw = sw, dh = sh;
@@ -562,6 +609,24 @@ internal static partial class CanvasBinding
     }
 
     /// <summary>
+    /// The pixels of an <c>ImageData</c>, or <see langword="null"/> if the value is none. An object that looks like one is one
+    /// here, as it is for <c>instanceof</c>.
+    /// </summary>
+    /// <param name="isView">The realm's own <c>ArrayBuffer.isView</c>.</param>
+    internal static BBitmap? ReadImageData(IJsRealm realm, JsValue value, JsValue isView)
+    {
+        var (width, height) = (realm.GetProperty(value, "width"), realm.GetProperty(value, "height"));
+        if (!width.IsNumber || !height.IsNumber || width.AsNumber is not (>= 1 and <= MaxImageDataPixels) ||
+            height.AsNumber is not (>= 1 and <= MaxImageDataPixels) || width.AsNumber * height.AsNumber > MaxImageDataPixels)
+            return null;
+
+        return BufferSources.TryGetBytes(realm, realm.GetProperty(value, "data"), isView, out var bytes) &&
+            bytes.Length == (long)width.AsNumber * (long)height.AsNumber * 4
+                ? new BBitmap((int)width.AsNumber, (int)height.AsNumber, bytes, takeOwnership: true)
+                : null;
+    }
+
+    /// <summary>
     /// Reads an <c>ImageData.data</c> back into bytes, whichever of the two shapes
     /// <see cref="BuildPixelArray"/> produced — and equally an <c>ImageData</c> the page built itself.
     /// </summary>
@@ -593,12 +658,12 @@ internal static partial class CanvasBinding
     /// was actually produced — which is exactly how a feature detector tells the difference. What is
     /// supported is whatever the registered codec catalog can encode (<see cref="ResolveEncodeFormat"/>).
     /// </summary>
-    private static JsValue ToDataUrl(CanvasRenderingContext2D context2d, in JsCall call)
+    private static JsValue ToDataUrl(BBitmap? bitmap, bool isOriginClean, in JsCall call)
     {
-        if (!context2d.OriginClean)
+        if (!isOriginClean)
             throw call.Realm.DomError("SecurityError", "The canvas contains cross-origin image pixels.");
         // "data:," is the spec's answer for a canvas with no pixels to serialize.
-        if (!context2d.HasBitmap || !BImageCodecs.IsRegistered)
+        if (bitmap is null || !BImageCodecs.IsRegistered)
             return JsValue.String("data:,");
 
         string requested = call.Length > 0 && !call[0].IsUndefined
@@ -610,7 +675,7 @@ internal static partial class CanvasBinding
         byte[] encoded;
         try
         {
-            encoded = context2d.Encode(format, quality);
+            encoded = bitmap.Encode(format, quality);
         }
         catch (Exception)
         {

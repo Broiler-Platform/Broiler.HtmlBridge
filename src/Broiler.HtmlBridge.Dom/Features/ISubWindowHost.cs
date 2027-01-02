@@ -30,6 +30,12 @@ internal interface ISubWindowHost : IRealmHost, ISubDocumentFactoryHost
     /// the sub-document is not itself nested), or a non-object when the bridge has no window.</summary>
     JsValue MainWindow { get; }
 
+    /// <summary>
+    /// The names that the host's contexts for canvases have put on the global object
+    /// (<see cref="DomBridgeSessionOptions.CanvasContexts"/>).
+    /// </summary>
+    IReadOnlyList<string> CanvasContextGlobals { get; }
+
     /// <summary>The top-level document object, which a view of the top window answers as its <c>document</c>.</summary>
     JsValue MainDocument { get; }
 

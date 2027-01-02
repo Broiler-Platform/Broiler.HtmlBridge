@@ -73,7 +73,41 @@ internal sealed partial class CanvasRenderingContext2D
     private const long MaxBitmapPixels = 64L * 1024 * 1024;
 
     private BBitmap? _bitmap;
+    private bool _isDrawing;
     internal BBitmap? Bitmap => _bitmap;
+
+    /// <summary>
+    /// What the canvas shows, for whoever paints the page. It has a new picture when <see cref="EndDrawing"/> says so, and not with
+    /// each drawing: nobody is to see half of a picture.
+    /// </summary>
+    internal BBitmapSurface Surface { get; } = new();
+
+    /// <summary>Called with the first drawing after <see cref="EndDrawing"/>. Whoever listens says when the picture is ready.</summary>
+    internal Action<CanvasRenderingContext2D>? DrawingBegan { get; init; }
+
+    /// <summary>The picture is ready, and can be shown.</summary>
+    internal void EndDrawing()
+    {
+        if (!_isDrawing)
+            return;
+
+        _isDrawing = false;
+        Surface.EndEdit();
+    }
+
+    /// <summary>The bitmap, for somebody who is going to change it.</summary>
+    private BBitmap? BeginDrawing()
+    {
+        if (!_isDrawing && DrawingBegan is { } began)
+        {
+            _isDrawing = true;
+            Surface.BeginEdit();
+            began(this);
+        }
+
+        return _bitmap;
+    }
+
     internal bool OriginClean { get; private set; } = true;
 
     /// <summary>Keeps scripts from reading the canvas from now on.</summary>
@@ -137,9 +171,6 @@ internal sealed partial class CanvasRenderingContext2D
     /// <summary>Current compositing/blending operator.</summary>
     public BCanvas.BlendMode GlobalCompositeOperation { get; set; } = BCanvas.BlendMode.normal;
 
-    /// <summary>True when this context has a bitmap to draw into and read back from.</summary>
-    public bool HasBitmap => _bitmap is not null;
-
     /// <summary>
     /// Reacts to <c>canvas.width</c>/<c>canvas.height</c> being assigned: HTML resets the bitmap to
     /// transparent black and the context to its default state on <em>every</em> assignment, even one
@@ -149,8 +180,10 @@ internal sealed partial class CanvasRenderingContext2D
     /// </summary>
     public void ResetSurface(int width, int height)
     {
-        _bitmap?.Dispose();
+        BeginDrawing();
+        var previous = _bitmap;
         Allocate(width, height);
+        previous?.Dispose();
 
         _stateStack.Clear();
         OriginClean = true;
@@ -192,6 +225,7 @@ internal sealed partial class CanvasRenderingContext2D
         _bitmap = Width > 0 && Height > 0 && (long)Width * Height <= MaxBitmapPixels
             ? new BBitmap(Width, Height)
             : null;
+        Surface.Show(_bitmap);
     }
 
     // ---- rectangles -------------------------------------------------------------------------------
@@ -226,7 +260,7 @@ internal sealed partial class CanvasRenderingContext2D
     /// </summary>
     public void ClearRect(float x, float y, float width, float height)
     {
-        if (_bitmap is null || width == 0 || height == 0)
+        if (width == 0 || height == 0 || BeginDrawing() is not { } bitmap)
             return;
 
         if (!Transform.IsIdentity)
@@ -235,7 +269,7 @@ internal sealed partial class CanvasRenderingContext2D
             using (var canvas = mask.OpenCanvas()) canvas.FillPolygon(RectPoints(x, y, width, height), BColor.White);
             for (var py = 0; py < Height; py++)
                 for (var px = 0; px < Width; px++)
-                    if (mask.GetPixel(px, py).A != 0) ClearPixel(_bitmap, px, py);
+                    if (mask.GetPixel(px, py).A != 0) ClearPixel(bitmap, px, py);
             return;
         }
 
@@ -248,7 +282,7 @@ internal sealed partial class CanvasRenderingContext2D
         for (int py = minY; py <= maxY; py++)
         {
             for (int px = minX; px <= maxX; px++)
-                ClearPixel(_bitmap, px, py);
+                ClearPixel(bitmap, px, py);
         }
     }
 
@@ -431,7 +465,7 @@ internal sealed partial class CanvasRenderingContext2D
     /// </summary>
     public void PutImageData(byte[] data, int dataWidth, int dataHeight, int dx, int dy)
     {
-        if (_bitmap is null)
+        if (BeginDrawing() is not { } bitmap)
             return;
 
         for (int row = 0; row < dataHeight; row++)
@@ -449,18 +483,11 @@ internal sealed partial class CanvasRenderingContext2D
                 if (offset + 3 >= data.Length)
                     return;
 
-                _bitmap.SetPixel(destX, destY, new BColor(
+                bitmap.SetPixel(destX, destY, new BColor(
                     data[offset], data[offset + 1], data[offset + 2], data[offset + 3]));
             }
         }
     }
-
-    /// <summary>
-    /// Encodes the bitmap in <paramref name="format"/>, or answers no bytes when there is no bitmap. The
-    /// caller decides the format, and with it the media type the data URL names.
-    /// </summary>
-    public byte[] Encode(ImageEncodeFormat format, int quality) =>
-        _bitmap is null ? [] : _bitmap.Encode(format, quality);
 
     // ---- state ------------------------------------------------------------------------------------
 
@@ -525,10 +552,10 @@ internal sealed partial class CanvasRenderingContext2D
     /// <summary>The same without the clip, but for the pixels of <paramref name="within"/> alone when there is one.</summary>
     private void Composite(Action<BCanvas> operation, Rectangle? within = null)
     {
-        if (_bitmap is null)
+        if (BeginDrawing() is not { } bitmap)
             return;
 
-        using BCanvas canvas = _bitmap.OpenCanvas();
+        using BCanvas canvas = bitmap.OpenCanvas();
         if (within is { } box)
             canvas.PushClip(box);
         BCanvas.BlendMode? blendMode = BlendModeFor(GlobalCompositeOperation);

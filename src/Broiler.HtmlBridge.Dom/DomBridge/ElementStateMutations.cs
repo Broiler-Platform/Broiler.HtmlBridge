@@ -16,7 +16,7 @@ namespace Broiler.HtmlBridge;
 /// out of a select, or their <c>selected</c> attribute, or the select's <c>multiple</c>, which change which of
 /// them are selected (DomBridge/SelectState.cs); and an attribute of a style sheet's element, which can turn the
 /// sheet on or off, or have it replaced by another one (DomBridge/StyleSheetSets.cs); and a link to a style sheet that comes
-/// into a document, which loads that (DomBridge/LinkLoads.cs).
+/// into a document, which loads that (DomBridge/LinkLoads.cs); and the size of a canvas, which empties it (DomBridge/CanvasContexts.cs).
 /// </summary>
 public sealed partial class DomBridge
 {
@@ -56,6 +56,8 @@ public sealed partial class DomBridge
                 if (IsImageElement(element) && (name.Equals("src", StringComparison.OrdinalIgnoreCase) ||
                     name.Equals("crossorigin", StringComparison.OrdinalIgnoreCase)))
                     UpdateImage(element);
+                if (record.AttributeNamespace is null && name is "width" or "height" && IsCanvas(element))
+                    OnCanvasSizeChanged(element);
                 if (IsDetails(element))
                     OnDetailsAttributeChanged(element, name, record.OldValue);
                 OnStyleSheetAttributeMutation(element, name);

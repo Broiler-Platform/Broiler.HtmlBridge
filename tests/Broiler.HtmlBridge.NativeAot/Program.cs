@@ -1,5 +1,6 @@
 using System.Net;
 using System.Runtime.CompilerServices;
+using Broiler.Graphics.WebGL;
 using Broiler.HtmlBridge;
 using Broiler.HtmlBridge.Logging;
 using Broiler.HtmlBridge.Scripting;
@@ -34,12 +35,32 @@ const string Script = """
     worker.onmessage = e => { note('worker ' + e.data); worker.terminate(); };
     worker.postMessage(21);
 
+    var gl = document.createElement('canvas').getContext('webgl'), pixel = new Uint8Array(4);
+    if (gl) {
+        var program = gl.createProgram();
+        [[gl.VERTEX_SHADER, 'void main() { gl_Position = vec4(0, 0, 0, 1); gl_PointSize = 8.; }'],
+         [gl.FRAGMENT_SHADER, 'void main() { gl_FragColor = vec4(0, 0, 1, 1); }']].forEach(([type, source]) => {
+            var shader = gl.createShader(type);
+            gl.shaderSource(shader, source);
+            gl.compileShader(shader);
+            gl.attachShader(program, shader);
+        });
+        gl.linkProgram(program);
+        gl.useProgram(program);
+        gl.drawArrays(gl.POINTS, 0, 1);
+        gl.readPixels(150, 75, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    }
+    note('webgl ' + (gl ? pixel : 'has no driver'));
+
     document.getElementById('p').onclick = () => { for (;;); };
     """;
+
+using var webgl = new WebGLCanvasContexts(new WebGLDeviceOptions { ShaderTrust = WebGLShaderTrust.UntrustedAtOwnRisk });
+var needsDriver = Environment.GetEnvironmentVariable("BROILER_REQUIRE_OPENGL") == "1";
 string[] expected =
 [
     "await", "eval 8", "event 1", "frame a frame", "import() 7", $"module 42 of {Url}", "style red", "text 1.234,5 2027",
-    "timer", "worker 42",
+    "timer", $"webgl {(needsDriver || webgl.HasDriver ? "0,0,255,255" : "has no driver")}", "worker 42",
 ];
 
 RenderLogger.EntryLogged += static entry =>
@@ -48,7 +69,7 @@ RenderLogger.EntryLogged += static entry =>
         Console.WriteLine($"[{entry.Level}] {entry.Context}: {entry.Message}");
 };
 
-using var session = new VmScriptEngine().ExecuteInteractive([Script], [], Page, Url, ScriptExtractionService.ExtractAll(Page, Url).ModuleRoots)!;
+using var session = new VmScriptEngine(new DomBridgeFactory(new() { CanvasContexts = webgl })).ExecuteInteractive([Script], [], Page, Url, ScriptExtractionService.ExtractAll(Page, Url).ModuleRoots)!;
 var html = session.SettleLoadWindow();
 var start = html.IndexOf("<div id=\"out\">", StringComparison.Ordinal) + "<div id=\"out\">".Length;
 var notes = WebUtility.HtmlDecode(html[start..html.IndexOf("</div>", start, StringComparison.Ordinal)]);

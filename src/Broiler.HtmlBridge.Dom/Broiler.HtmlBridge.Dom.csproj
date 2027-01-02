@@ -44,6 +44,9 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Live surfaces (ICanvasContext.Surface) are in the bridge's public surface, and came after the version that
+         Broiler.Layout brings. -->
+    <PackageReference Include="Broiler.Graphics" />
     <PackageReference Include="Broiler.JSeal" />
   </ItemGroup>
 

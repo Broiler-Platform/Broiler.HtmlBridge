@@ -39,6 +39,11 @@
     <ProjectReference Include="..\..\src\Broiler.HtmlBridge.Scripting.Vm\Broiler.HtmlBridge.Scripting.Vm.csproj" />
   </ItemGroup>
 
+  <!-- For its public surface and its closure. What it does is tested in Broiler.HtmlBridge.WebGL.Tests. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Broiler.HtmlBridge.WebGL\Broiler.HtmlBridge.WebGL.csproj" />
+  </ItemGroup>
+
   <!--
     The thread pool starts with a thread per core, and the test classes that run side by side take as many. It adds
     another only after a while, so whatever needs one, such as the end of an aborted request, waited for up to two

@@ -196,8 +196,8 @@ public sealed partial class DomBridge
             if (state.Broken) throw Realm.DomError("InvalidStateError", "The image is broken.");
             return new(state.Bitmap, state.OriginClean);
         }
-        if (IsHtmlNamespace(element) && element.TagName.Equals("canvas", StringComparison.OrdinalIgnoreCase))
-            return Dom.Features.CanvasBinding.ImageSource(element);
+        if (IsCanvas(element))
+            return PixelsOf(element);
         throw Realm.Error(JsErrorKind.TypeError, "Unsupported image source.");
     }
 }

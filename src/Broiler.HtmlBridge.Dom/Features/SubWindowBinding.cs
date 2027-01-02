@@ -311,6 +311,11 @@ internal sealed class SubWindowBinding(
                 realm.DefineValue(window, ctorName, ctor);
         }
 
+        // And what the host has for canvases: a page asks for window.WebGLRenderingContext before it asks a canvas. Read when
+        // somebody asks for it, because that is when the interface is made.
+        foreach (var name in _host.CanvasContextGlobals)
+            DefineReplaceable(realm, window, name, (in _) => _host.TryGetGlobal(name, out var value) ? value : JsValue.Undefined);
+
         // The frame's parent and the top window, as the script that asks may have them: the page's own
         // script gets the global object, which is the top window, and a frame's script a view of it
         // (TopWindowAsSeen). `parent` is [Replaceable], as on any window.

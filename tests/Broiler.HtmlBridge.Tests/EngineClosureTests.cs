@@ -21,6 +21,7 @@ public class EngineClosureTests
     [InlineData("Broiler.HtmlBridge.Dom")]
     [InlineData("Broiler.HtmlBridge.DomBridgeUtils")]
     [InlineData("Broiler.HtmlBridge.Scripting.Core")]
+    [InlineData("Broiler.HtmlBridge.WebGL")]
     public void WhatTheEnginesShareBringsNeither(string assembly)
     {
         Assert.DoesNotContain(
@@ -28,6 +29,16 @@ public class EngineClosureTests
             static name => name.StartsWith("Broiler.JavaScript", StringComparison.Ordinal) ||
                 name.StartsWith("Broiler.VM", StringComparison.Ordinal) ||
                 name.StartsWith("Broiler.JSeal.", StringComparison.Ordinal));
+    }
+
+    /// <summary>A host that does not want WebGL gets no graphics driver's bindings with its pages, and no front end for shaders.</summary>
+    [Fact]
+    public void WebGLComesOnlyWithItsOwnAssembly()
+    {
+        static bool IsOfWebGL(string name) => name.StartsWith("Broiler.Graphics.WebGL", StringComparison.Ordinal) || name.StartsWith("Broiler.Native", StringComparison.Ordinal);
+
+        Assert.DoesNotContain(Closure(typeof(ScriptEngine).Assembly), IsOfWebGL);
+        Assert.Contains(Closure(typeof(WebGLCanvasContexts).Assembly), IsOfWebGL);
     }
 
     /// <summary>The names of the assemblies <paramref name="root"/> references, and of those they do, and so on.</summary>

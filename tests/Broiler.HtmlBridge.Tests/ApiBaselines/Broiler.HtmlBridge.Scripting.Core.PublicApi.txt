@@ -23,6 +23,7 @@ TYPE Broiler.HtmlBridge.IScriptProfiling
 TYPE Broiler.HtmlBridge.ITypedScriptEngine : Broiler.HtmlBridge.IInteractiveScriptEngine, Broiler.HtmlBridge.IScriptEngine, Broiler.HtmlBridge.IScriptEventLoop, Broiler.HtmlBridge.IScriptExecutor, Broiler.HtmlBridge.IScriptProfiling
   method Broiler.Dom.DomDocument ExecuteToDocument(System.Collections.Generic.IReadOnlyList<System.String>, System.Collections.Generic.IReadOnlyList<System.String>, System.String, System.String)
 TYPE Broiler.HtmlBridge.InteractiveSession : System.IDisposable
+  event System.Action WorkArrived
   method Broiler.Dom.DomDocument CurrentDocument()
   method Broiler.Dom.DomDocument StepDocument()
   method Broiler.HtmlBridge.Dom.NavigationRequest TakePendingNavigation()
@@ -37,10 +38,12 @@ TYPE Broiler.HtmlBridge.InteractiveSession : System.IDisposable
   method System.Boolean CancelFilePickByUser(System.Int32)
   method System.Boolean NavigateToFragment(System.String)
   method System.Boolean RunJavaScriptUrl(System.String)
+  method System.Boolean RunStep()
   method System.Boolean SelectOptionByUser(System.Int32, System.Int32)
   method System.Boolean SelectOptionsByUser(System.Int32, System.Collections.Generic.IReadOnlyCollection<System.Int32>)
   method System.Boolean SetFilesByUser(System.Int32, System.Collections.Generic.IReadOnlyList<Broiler.HtmlBridge.ChosenFile>)
   method System.Boolean TraverseHistory(System.Int32)
+  method System.Collections.Generic.IReadOnlyDictionary<System.UInt64, Broiler.Graphics.Rendering.ILiveSurface> CopyCanvasPictures()
   method System.Collections.Generic.IReadOnlyList<Broiler.HtmlBridge.Dom.HistoryChange> TakeHistoryChanges()
   method System.String Complete()
   method System.String CurrentHtml()
@@ -55,7 +58,9 @@ TYPE Broiler.HtmlBridge.InteractiveSession : System.IDisposable
   property System.Boolean AsyncDrainLimitExhausted { get; }
   property System.Boolean HasPendingWork { get; }
   property System.Boolean HasWorkDueInLoadWindow { get; }
+  property System.Boolean IsOnlyAnimating { get; }
   property System.Boolean ScriptsStopped { get; }
+  property System.Collections.Generic.IReadOnlyDictionary<System.UInt64, Broiler.Graphics.Rendering.ILiveSurface> CanvasSurfaces { get; }
   property System.Int64 FieldVersion { get; }
   property System.Int64 FocusVersion { get; }
   property System.Int64 RenderContentVersion { get; }

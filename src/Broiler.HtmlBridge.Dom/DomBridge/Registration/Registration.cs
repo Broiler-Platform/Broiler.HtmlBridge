@@ -200,6 +200,8 @@ public sealed partial class DomBridge
             if (wrapper != document)
                 ApplyInterfacePrototype(wrapper, node);
         }
+        // What the host has for canvases. After everything of the document's own, for its interfaces derive from Event and others.
+        RegisterCanvasContexts();
         // Worker (multithreading item #18). Registered after the window globals so the constructor
         // lands on a fully-built window, and before the global mirror below so it is reachable
         // unqualified the way page scripts spell it.

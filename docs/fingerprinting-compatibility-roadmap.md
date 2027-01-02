@@ -112,6 +112,8 @@ and then reads missing workerScope fields. Its initial worker detection uses
   with font advances. Test shape bounds, group unions, CSS changes and index errors.
 - [x] Project canvas PNG snapshots into the renderer without changing the canonical
   script-visible DOM. A host without a registered image encoder still serializes safely.
+  (Since replaced: the document names a live surface of each canvas by a number, and the
+  session hands these out, so that drawing leaves the document as it is.)
 - [x] Validate both providers and verify the live CreepJS Canvas2D/SVG collectors.
   Browser's integration test checks an actual screenshot pixel, not just API presence.
 

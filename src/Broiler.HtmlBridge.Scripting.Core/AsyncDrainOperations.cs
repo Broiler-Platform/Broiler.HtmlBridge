@@ -21,6 +21,15 @@ internal static class AsyncDrainOperations
     private static readonly TimeSpan WorkInFlightWait = Dom.Features.WorkerBinding.InFlightAllowance;
 
     /// <summary>
+    /// After how many frames in a row with nothing else to do a page counts as settled, if its host goes on with its animation. Scripts
+    /// wait for the second frame after a change, or count some until they believe that the page is ready.
+    /// </summary>
+    private const int SettledFrames = 10;
+
+    /// <summary>The pace of an animation while its page still waits for a worker or the network.</summary>
+    private static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(16);
+
+    /// <summary>
     /// Drains queued microtasks and timer tasks in bounded iterations until the
     /// bridge-backed execution environment settles or the iteration limit is reached.
     /// </summary>
@@ -36,6 +45,7 @@ internal static class AsyncDrainOperations
         ArgumentNullException.ThrowIfNull(bridge);
 
         var inFlight = bridge as Dom.Runtime.IWorkInFlight;
+        var frames = 0;
 
         for (var iteration = 0; iteration < DomBridgeRuntimeLimits.AsyncDrainIterationLimit; iteration++)
         {
@@ -53,6 +63,13 @@ internal static class AsyncDrainOperations
             // waking for completion or a page timer; its clock advances with real time.
             if (inFlight is { HasWorkInFlight: true, HasWorkDueNow: false })
                 inFlight.AwaitWorkInFlight(WorkInFlightWait);
+
+            if (inFlight is not { HasOnlyLiveFrames: true })
+                frames = 0;
+            else if (inFlight.HasWorkInFlight)
+                inFlight.AwaitWorkInFlight(FrameInterval);
+            else if (frames++ == SettledFrames)
+                return AsyncDrainStatus.Settled;
 
             if (bridge.HasPendingTimersDueBy(virtualTimeBudgetMs) ||
                 inFlight is { HasWorkInFlight: true, HasWorkDueNow: true })

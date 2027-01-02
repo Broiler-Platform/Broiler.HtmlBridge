@@ -7,34 +7,83 @@ internal sealed partial class BrowserEventLoop
     private readonly object _asyncGate = new();
     private readonly Dictionary<CancellationTokenSource, Action?> _asyncRequests = [];
     private long _asyncGeneration;
-    private long _asyncClockStart;
-    private double _asyncClockBase;
+    private long _realClockStart;
+    private double _realClockBase;
+    private bool _isAnimating;
 
     internal bool HasAsyncWork
     {
         get { lock (_asyncGate) return _asyncRequests.Count != 0; }
     }
 
-    // Real I/O must race timers in real time. With no I/O, retain the deterministic
-    // virtual clock used by captures and animation tests.
+    /// <summary>
+    /// Whether the clock is the real one while the page asks for animation frames
+    /// (<see cref="DomBridgeSessionOptions.AnimatesInRealTime"/>).
+    /// </summary>
+    public bool AnimatesInRealTime { get; init; }
+
+    // Real I/O must race timers in real time, and so must an animation that somebody watches. Without
+    // these, retain the deterministic virtual clock used by captures and animation tests.
+    private bool IsRealTime
+    {
+        get { lock (_asyncGate) return _asyncRequests.Count != 0 || _isAnimating; }
+    }
+
     private double CurrentTime
     {
         get
         {
             lock (_asyncGate)
             {
-                UpdateAsyncClock();
+                UpdateRealClock();
                 return _virtualNowMs;
             }
         }
     }
 
-    private void UpdateAsyncClock()
+    private void UpdateRealClock()
     {
-        if (_asyncRequests.Count != 0)
+        if (IsRealTime)
             _virtualNowMs = Math.Max(_virtualNowMs,
-                _asyncClockBase + Stopwatch.GetElapsedTime(_asyncClockStart).TotalMilliseconds);
+                _realClockBase + Stopwatch.GetElapsedTime(_realClockStart).TotalMilliseconds);
     }
+
+    /// <summary>The clock begins to go by itself, unless it does already.</summary>
+    private void StartRealClock()
+    {
+        if (!IsRealTime)
+            (_realClockBase, _realClockStart) = (_virtualNowMs, Stopwatch.GetTimestamp());
+    }
+
+    /// <summary>The page has asked for a frame.</summary>
+    private void BeginAnimation()
+    {
+        if (!AnimatesInRealTime)
+            return;
+
+        lock (_asyncGate)
+        {
+            StartRealClock();
+            _isAnimating = true;
+        }
+    }
+
+    private void EndAnimationIfOver()
+    {
+        lock (_asyncGate)
+        {
+            if (!_rafCallbacks.IsEmpty)
+                return;
+
+            UpdateRealClock();
+            _isAnimating = false;
+        }
+    }
+
+    /// <summary>
+    /// When an interval ticks next. What it has missed during a long frame, or while nobody saw the page, it does not make up for.
+    /// </summary>
+    private double NextTick(double due) => _isAnimating ? Math.Max(due, CurrentTime) : due;
 
     /// <summary>Runs only CLR I/O off-thread; delivers its outcome on the owning event loop.
     /// Work must dispose transport resources before returning its result.</summary>
@@ -46,11 +95,7 @@ internal sealed partial class BrowserEventLoop
         lock (_asyncGate)
         {
             generation = _asyncGeneration;
-            if (_asyncRequests.Count == 0)
-            {
-                _asyncClockBase = _virtualNowMs;
-                _asyncClockStart = Stopwatch.GetTimestamp();
-            }
+            StartRealClock();
             _asyncRequests.Add(cancellation, abandoned);
         }
         _ = Run();
@@ -81,7 +126,7 @@ internal sealed partial class BrowserEventLoop
                                 (result as IDisposable)?.Dispose();
                                 return;
                             }
-                            UpdateAsyncClock();
+                            UpdateRealClock();
                             _asyncRequests.Remove(cancellation);
                         }
                         complete(result, error);
@@ -102,7 +147,7 @@ internal sealed partial class BrowserEventLoop
     {
         lock (_asyncGate)
         {
-            if (_asyncRequests.Count == 0 || HasWorkDueNow) return true;
+            if (_asyncRequests.Count == 0 || HasTaskDueBy(CurrentTime)) return true;
             // Wake for a network result, a due page timer, or host cancellation checks.
             var milliseconds = Math.Min(50, timeout.TotalMilliseconds);
             var now = CurrentTime;
@@ -110,7 +155,7 @@ internal sealed partial class BrowserEventLoop
                 milliseconds = Math.Min(milliseconds, Math.Max(0, timer.Deadline - now));
             if (milliseconds > 0)
                 Monitor.Wait(_asyncGate, TimeSpan.FromMilliseconds(milliseconds));
-            return _asyncRequests.Count == 0 || HasWorkDueNow;
+            return _asyncRequests.Count == 0 || HasTaskDueBy(CurrentTime);
         }
     }
 

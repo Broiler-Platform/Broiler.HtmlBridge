@@ -439,7 +439,7 @@ internal sealed partial class AttributesBinding(IAttributesHost host)
             return;
         }
 
-        DomBridgeUtils.SetAttr(element, attrName, attrVal);
+        _host.WriteAttribute(element, attrName, attrVal);
         if (string.Equals(attrName, "id", StringComparison.OrdinalIgnoreCase))
             element.Id = attrVal;
         else if (string.Equals(attrName, "class", StringComparison.OrdinalIgnoreCase))

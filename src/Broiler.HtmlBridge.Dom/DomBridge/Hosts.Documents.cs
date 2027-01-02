@@ -396,6 +396,8 @@ public sealed partial class DomBridge : ISubWindowHost
 
     JsValue ISubWindowHost.MainDocument => DocumentHandle.IsMissing ? JsValue.Undefined : DocumentHandle;
 
+    IReadOnlyList<string> ISubWindowHost.CanvasContextGlobals => _canvasContextGlobals;
+
     JsValue ISubWindowHost.TopLocation => _topLocation;
 
     JsValue ISubWindowHost.TopPostMessage => _topPostMessage;

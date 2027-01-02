@@ -15,5 +15,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Broiler.HtmlBridge.Scripting.Vm\Broiler.HtmlBridge.Scripting.Vm.csproj" />
+    <ProjectReference Include="..\..\src\Broiler.HtmlBridge.WebGL\Broiler.HtmlBridge.WebGL.csproj" />
   </ItemGroup>
 </Project>

@@ -34,8 +34,15 @@ internal interface IWorkInFlight
     bool HasWorkDueNow { get; }
 
     /// <summary>
+    /// Whether the event loop's next step runs nothing but animation frames, of a page whose host goes on with its animation
+    /// (<see cref="DomBridgeSessionOptions.AnimatesInRealTime"/>). There is always a next one, so nobody waits for the last.
+    /// </summary>
+    bool HasOnlyLiveFrames { get; }
+
+    /// <summary>
     /// Waits up to <paramref name="timeout"/> for work or a timer to become runnable. May return early
-    /// so the host can observe cancellation; callers recheck the work predicates.
+    /// so the host can observe cancellation; callers recheck the work predicates. An animation frame is no
+    /// reason to return: it can run at any time.
     /// </summary>
     bool AwaitWorkInFlight(TimeSpan timeout);
 }

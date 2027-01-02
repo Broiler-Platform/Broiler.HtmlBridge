@@ -31,6 +31,7 @@ public class PublicApiSnapshotTests
         ["Broiler.HtmlBridge.Dom"],
         ["Broiler.HtmlBridge.DomBridgeUtils"],
         ["Broiler.HtmlBridge.Scripting.Core"],
+        ["Broiler.HtmlBridge.WebGL"],
         [typeof(ScriptEngine).Assembly.GetName().Name!],
     ];
 

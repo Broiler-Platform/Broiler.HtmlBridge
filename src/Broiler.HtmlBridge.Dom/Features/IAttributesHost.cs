@@ -15,6 +15,10 @@ namespace Broiler.HtmlBridge.Dom.Features;
 /// </summary>
 internal interface IAttributesHost : IRealmHost, IStyleInvalidationHost
 {
+    /// <summary>Sets an attribute as a script does. A canvas is emptied by a size, and also by the one that it has: that changes
+    /// nothing in the tree, and nobody would hear of it.</summary>
+    void WriteAttribute(DomElement element, string name, string value);
+
     /// <summary>Applies a <c>style</c> attribute value to the element's inline style declaration
     /// (clearing and reparsing it). The caller invalidates the element's style scope.</summary>
     void ApplyStyleAttribute(DomElement element, string value);

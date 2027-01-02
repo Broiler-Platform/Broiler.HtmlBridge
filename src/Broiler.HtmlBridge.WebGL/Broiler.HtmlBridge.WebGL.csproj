@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Broiler.HtmlBridge</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Description>WebGL for the canvases of HtmlBridge's pages: connects Broiler.Graphics.WebGL with the contexts that the bridge lets a host supply. An early preview that does not conform to the specification yet.</Description>
+  </PropertyGroup>
+
+  <!-- A package of its own, so that a host without WebGL has nothing of it in its closure: no bindings of a graphics driver
+       and no front end for shaders. It names no JavaScript engine either; the binding speaks JSEAL, like the bridge. -->
+  <ItemGroup>
+    <PackageReference Include="Broiler.Graphics.WebGL.JSeal" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Broiler.HtmlBridge.Dom\Broiler.HtmlBridge.Dom.csproj" />
+  </ItemGroup>
+
+</Project>

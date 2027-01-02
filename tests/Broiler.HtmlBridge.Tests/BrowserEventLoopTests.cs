@@ -56,6 +56,36 @@ public class BrowserEventLoopTests
     }
 
     [Fact]
+    public void AllCallbacksOfAnAnimationFrameGetItsTimeOnThePagesClock()
+    {
+        // All callbacks of a frame get the same time, however long one of them takes, and the next frame a later one. It is
+        // one of performance.now(), so that a page can work out how far its animation has got.
+        using var session = new ScriptEngine().ExecuteInteractive(
+            [
+                """
+                var times = [], began = performance.now();
+                function record(time) { times.push(time); var now = performance.now(); while (performance.now() - now < 5); return time <= now; }
+                requestAnimationFrame(function(first) {
+                    var fits = record(first);
+                    requestAnimationFrame(function(third) {
+                        fits = fits && record(third);
+                        document.getElementById('out').textContent =
+                            [fits, began <= times[0], times[0] === times[1], times[2] - times[0] >= 10, times.length].join();
+                    });
+                });
+                requestAnimationFrame(record);
+                """
+            ],
+            [],
+            BaseHtml,
+            PageUrl);
+
+        Assert.NotNull(session);
+        session!.Step();
+        Assert.Equal("true,true,true,true,3", ExtractOut(session.Step()!));
+    }
+
+    [Fact]
     public void AnimationFrameCallback_CanCancel_LaterAnimationFrameCallbackInSameBatch()
     {
         // rAF callback 1 cancels rAF callback 2 in the same batch.
@@ -261,5 +291,138 @@ public class BrowserEventLoopTests
         var html = session!.SettleLoadWindow();
         Assert.NotNull(html);
         Assert.True(session.AsyncDrainLimitExhausted);
+    }
+
+    private static InteractiveSession OpenLive(string script)
+    {
+        var session = new ScriptEngine(new DomBridgeFactory(new() { AnimatesInRealTime = true })).ExecuteInteractive(
+            [
+                $$"""
+                var frames = 0, timers = 0, onFrame = function () {};
+                function say() { document.getElementById('out').textContent = 'frames ' + frames + ', timers ' + timers; }
+                function frame() { frames++; say(); onFrame(); requestAnimationFrame(frame); }
+                function timer() { timers++; say(); }
+                requestAnimationFrame(frame);
+                {{script}}
+                """
+            ],
+            [],
+            BaseHtml,
+            PageUrl);
+        Assert.NotNull(session);
+        return session;
+    }
+
+    /// <summary>
+    /// An animation never ends. If the host goes on with it, the page is settled when for some frames nothing else was due. It ran a
+    /// thousand of them before, and nobody could use the page until then. A timer that comes later comes later.
+    /// </summary>
+    [Theory]
+    [InlineData("", "frames 10, timers 0")]
+    [InlineData("setTimeout(timer, 0);", "frames 11, timers 1")]
+    [InlineData("setTimeout(timer, 60000); setInterval(timer, 60000);", "frames 10, timers 0")]
+    [InlineData("onFrame = function () { if (frames == 7) setTimeout(timer, 0); };", "frames 18, timers 1")]
+    [InlineData("onFrame = function () { if (frames == 7) window.onmessage = timer, postMessage(1, '*'); };", "frames 18, timers 1")]
+    public void AnAnimationDoesNotKeepAPageFromBeingSettled(string script, string expected)
+    {
+        using var session = OpenLive(script);
+
+        Assert.Equal(script != "setTimeout(timer, 0);", session.IsOnlyAnimating);
+        Assert.Equal(expected, ExtractOut(session.SettleLoadWindow()));
+        Assert.False(session.AsyncDrainLimitExhausted);
+        Assert.True(session.HasWorkDueInLoadWindow);
+        Assert.True(session.IsOnlyAnimating);
+    }
+
+    /// <summary>
+    /// While a page animates, its timers come when their time has come. They came with the next frame before, however late they were due,
+    /// and so they still do for a host that only makes a picture of the page.
+    /// </summary>
+    [Fact]
+    public void WhileAPageAnimatesItsClockIsTheRealOne()
+    {
+        using var session = OpenLive(
+            """
+            var began = performance.now(), ticks = 0, log = [];
+            setInterval(function () { ticks++; }, 100);
+            setTimeout(function () { log.push(performance.now() - began >= 340, ticks >= 1 && ticks <= 3, frames > 0); }, 350);
+            onFrame = function () { if (log.length) { document.getElementById('out').textContent = log.join(); frame = function () {}; } };
+            """);
+
+        var deadline = DateTime.UtcNow.AddMinutes(1);
+        while (session.RunStep() && !session.CurrentHtml().Contains("true", StringComparison.Ordinal) && DateTime.UtcNow < deadline)
+            Thread.Sleep(5);
+        Assert.Equal("true,true,true", ExtractOut(session.CurrentHtml()));
+    }
+
+    /// <summary>An interval does not make up for the ticks that it missed while nobody ran the page.</summary>
+    [Fact]
+    public void AnIntervalDoesNotMakeUpForWhatItHasMissed()
+    {
+        using var session = OpenLive("setInterval(timer, 20);");
+        session.SettleLoadWindow();
+        var before = ExtractOut(session.CurrentHtml());
+
+        Thread.Sleep(200);
+        for (var step = 0; step < 3; step++)
+            Assert.True(session.RunStep());
+
+        var ticks = new[] { before, ExtractOut(session.CurrentHtml()) }.Select(static text => int.Parse(text[(text.LastIndexOf(' ') + 1)..])).ToArray();
+        Assert.InRange(ticks[1] - ticks[0], 1, 3);
+        Assert.True(session.RunStep());
+    }
+
+    /// <summary>When the last frame is over, the clock goes to the next timer at once again, and so it does for a host that shows no animation.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WithoutAnAnimationNobodyWaitsForATimer(bool animatesInRealTime)
+    {
+        using var session = new ScriptEngine(new DomBridgeFactory(new() { AnimatesInRealTime = animatesInRealTime })).ExecuteInteractive(
+            [
+                """
+                var frames = 0;
+                function frame() { if (++frames < 30) requestAnimationFrame(frame); else setTimeout(done, 4000); }
+                function done() { document.getElementById('out').textContent = 'after ' + frames; }
+                requestAnimationFrame(frame);
+                """
+            ],
+            [],
+            BaseHtml,
+            PageUrl);
+
+        Assert.NotNull(session);
+        session.SettleLoadWindow();
+        for (var step = 0; step < 40 && session.RunStep(); step++) { }
+        Assert.Equal("after 30", ExtractOut(session.CurrentHtml()));
+        Assert.False(session.HasWorkDueInLoadWindow);
+        Assert.False(session.IsOnlyAnimating);
+    }
+
+    /// <summary>A window runs the page's tasks, and asks for the document when it needs one.</summary>
+    [Fact]
+    public void AStepDoesNotNeedToMakeADocument()
+    {
+        using var session = new ScriptEngine().ExecuteInteractive(
+            [
+                """
+                var seen = 0;
+                setTimeout(function () { seen = 1; }, 0);
+                setTimeout(function () { document.getElementById('out').textContent = 'seen-' + seen; }, 10);
+                """
+            ],
+            [],
+            BaseHtml,
+            PageUrl);
+
+        Assert.NotNull(session);
+        var version = session.RenderVersion;
+        Assert.True(session.RunStep());
+        Assert.Equal(version, session.RenderVersion);
+        Assert.True(session.RunStep());
+        Assert.NotEqual(version, session.RenderVersion);
+        Assert.Equal("seen-1", ExtractOut(session.CurrentHtml()));
+        Assert.False(session.RunStep());
+        Assert.Null(session.Step());
     }
 }

@@ -30,6 +30,24 @@ public sealed class InteractiveSession : IDisposable
     }
 
     /// <summary>
+    /// The page has got something to do from outside, which no step and no input has led to: a graphics card can be used again, for
+    /// example. A host that has stopped to step a page with nothing to do goes on with it. This comes on a thread of its own.
+    /// </summary>
+    public event Action? WorkArrived
+    {
+        add
+        {
+            if (_bridge is DomBridge bridge)
+                bridge.WorkArrived += value;
+        }
+        remove
+        {
+            if (_bridge is DomBridge bridge)
+                bridge.WorkArrived -= value;
+        }
+    }
+
+    /// <summary>
     /// Returns <c>true</c> when there are queued <c>setTimeout</c>,
     /// <c>setInterval</c>, or <c>requestAnimationFrame</c> callbacks
     /// waiting to execute, or network/worker work still in flight.
@@ -74,6 +92,14 @@ public sealed class InteractiveSession : IDisposable
         !_disposed &&
         (_bridge.HasPendingTimersDueBy(_horizonMs) ||
          _bridge is Dom.Runtime.IWorkInFlight { HasWorkInFlight: true });
+
+    /// <summary>
+    /// Whether the page has nothing to do now but to draw the next frame of an animation that the host shows
+    /// (<see cref="DomBridgeSessionOptions.AnimatesInRealTime"/>). There will always be another one, so to its user such a page is
+    /// finished, though the host goes on to step it.
+    /// </summary>
+    public bool IsOnlyAnimating =>
+        !_disposed && _bridge is Dom.Runtime.IWorkInFlight { HasOnlyLiveFrames: true, HasWorkInFlight: false };
 
     /// <summary>
     /// Delivers a user's pointer input to the page's scripts, as the trusted events a browser fires
@@ -488,6 +514,21 @@ public sealed class InteractiveSession : IDisposable
     public long RenderContentVersion => _disposed || _bridge is not DomBridge bridge ? 0 : bridge.RenderContentVersion;
 
     /// <summary>
+    /// What the canvases show in the document that this session has given last. The document names them by these numbers, and whoever
+    /// draws it needs them as well. To draw on a canvas does not move <see cref="RenderVersion"/>: the document stays as it is, and
+    /// the surface has another <see cref="Broiler.Graphics.Rendering.ILiveSurface.ContentVersion"/>.
+    /// </summary>
+    /// <remarks>
+    /// A host that draws the document when the page is gone takes <see cref="CopyCanvasPictures"/> while it is still there.
+    /// </remarks>
+    public IReadOnlyDictionary<ulong, Broiler.Graphics.Rendering.ILiveSurface> CanvasSurfaces =>
+        _bridge is DomBridge bridge ? bridge.CanvasSurfaces : System.Collections.ObjectModel.ReadOnlyDictionary<ulong, Broiler.Graphics.Rendering.ILiveSurface>.Empty;
+
+    /// <summary>The same with the pictures of now, which stay when the page goes on or is closed.</summary>
+    public IReadOnlyDictionary<ulong, Broiler.Graphics.Rendering.ILiveSurface> CopyCanvasPictures() =>
+        _bridge is DomBridge bridge ? bridge.CopyCanvasPictures() : CanvasSurfaces;
+
+    /// <summary>
     /// Sets the size, in CSS pixels, the page is shown at: what its scripts read as
     /// <c>innerWidth</c> and <c>innerHeight</c>, and what its layout -- and so the hit test of the
     /// next <see cref="DispatchPointer"/> -- is made at. A host calls it when its window is resized.
@@ -529,17 +570,24 @@ public sealed class InteractiveSession : IDisposable
     /// the current state.  Returns <c>null</c> if no callbacks were
     /// pending (nothing to do).
     /// </summary>
-    public string? Step()
+    public string? Step() => RunStep() ? _bridge.SerializeToHtml() : null;
+
+    /// <summary>
+    /// As <see cref="Step"/>, without a document. Answers whether there was something to run.
+    /// </summary>
+    /// <remarks>
+    /// For a window that shows an animation: most steps of one that draws on a canvas change nothing in the document. The host makes
+    /// one (<see cref="CurrentHtml"/>) if <see cref="RenderVersion"/> has moved, or <see cref="ViewportScroll"/>, which boxes placed by an
+    /// anchor follow. Otherwise it paints again what it has, if one of the <see cref="CanvasSurfaces"/> has another picture.
+    /// </remarks>
+    public bool RunStep()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         // A worker is answering the page and nothing is due before the clock would move on: the step
         // waits for the answer rather than run a later timer first, without blocking the caller --
         // the work in flight counts as pending work (HasWorkDueInLoadWindow), so a host keeps asking.
-        if (_bridge is Dom.Runtime.IWorkInFlight { HasWorkInFlight: true, HasWorkDueNow: false })
-            return null;
-
-        return RunTasks() ? _bridge.SerializeToHtml() : null;
+        return _bridge is not Dom.Runtime.IWorkInFlight { HasWorkInFlight: true, HasWorkDueNow: false } && RunTasks();
     }
 
     /// <summary>
@@ -579,6 +627,10 @@ public sealed class InteractiveSession : IDisposable
     /// <remarks>
     /// The callback runs on the settling thread, between batches, so it must not run the page's
     /// script or touch the DOM — read the document it is handed and return.
+    /// <para>
+    /// A page that animates is never done. If the host goes on with its animation
+    /// (<see cref="DomBridgeSessionOptions.AnimatesInRealTime"/>), the page is settled when nothing but that is left.
+    /// </para>
     /// </remarks>
     public string SettleLoadWindow(Action<Func<string>>? onIntermediateDocument, CancellationToken cancellationToken = default)
     {

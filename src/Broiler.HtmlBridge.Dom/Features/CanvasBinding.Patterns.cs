@@ -19,7 +19,7 @@ internal static partial class CanvasBinding
         if (call.Length < 2)
             throw realm.Error(JsErrorKind.TypeError, "2 arguments required.");
 
-        var image = host.ImageSource(call[0]);
+        var image = ReadImageSource(realm, host, call[0]);
         var (repeatX, repeatY) = (call[1].IsNull ? string.Empty : realm.ToJsString(call[1])) switch
         {
             "repeat" or "" => (true, true),
@@ -28,8 +28,6 @@ internal static partial class CanvasBinding
             "no-repeat" => (false, false),
             _ => throw realm.DomError("SyntaxError", "The repetition must be 'repeat', 'repeat-x', 'repeat-y' or 'no-repeat'."),
         };
-        if (image.CanvasSize is { Width: 0 } or { Height: 0 })
-            throw realm.DomError("InvalidStateError", "The canvas has no pixels.");
         if (image.Bitmap is null && image.CanvasSize is null)
             return JsValue.Null;
 
